@@ -655,6 +655,37 @@ export class PaperScene {
     return created;
   }
 
+  groupArtboardsIntoFlex(elements, direction = 'row') {
+    const valid = elements.filter((el) => el && el.isConnected && el.classList.contains('paper-artboard'));
+    if (valid.length < 2) return null;
+    this.snapshot();
+    let minX = Infinity, minY = Infinity;
+    for (const el of valid) {
+      minX = Math.min(minX, parseFloat(el.style.left) || 0);
+      minY = Math.min(minY, parseFloat(el.style.top) || 0);
+    }
+    const group = document.createElement('article');
+    group.className = 'paper-artboard';
+    group.dataset.nodeId = nextId('flex-group');
+    group.dataset.label = direction === 'row' ? 'Flex Row Group' : 'Flex Column Group';
+    group.style.cssText = `left:${Math.round(minX)}px;top:${Math.round(minY)}px;background:#FFFFFF;border-radius:16px;padding:16px;display:flex;flex-direction:${direction};gap:16px;align-items:flex-start;`;
+    group.innerHTML = `<div class="ab-label">${group.dataset.label}</div>`;
+    for (const el of valid) {
+      el.classList.remove('paper-artboard');
+      el.style.position = 'relative';
+      el.style.left = '';
+      el.style.top = '';
+      el.style.flexShrink = '0';
+      el.querySelector(':scope > .ab-label')?.remove();
+      group.appendChild(el);
+    }
+    this.worldEl.appendChild(group);
+    this.rehydrateCanvases();
+    this.select(group);
+    this.onChange('group-flex');
+    return group;
+  }
+
   #hydrateCanvases() {
     this.worldEl.querySelectorAll('[data-shader]').forEach((wrap) => {
       const canvas = wrap.querySelector(':scope > canvas.paper-gl-canvas');
@@ -663,7 +694,9 @@ export class PaperScene {
         type: wrap.dataset.shader,
         angle: Number(wrap.dataset.shaderAngle || 132),
         tilt: Number(wrap.dataset.shaderTilt || 58) / 100,
-        intensity: 0.62
+        intensity: 0.62,
+        speed: wrap.dataset.shaderSpeed != null ? Number(wrap.dataset.shaderSpeed) : 1.0,
+        tintHex: wrap.dataset.shaderTint || null
       });
     });
     this.worldEl.querySelectorAll('canvas[data-botanical="true"]').forEach((c) => this.#drawBotanical(c));

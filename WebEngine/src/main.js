@@ -446,6 +446,9 @@ class PaperApp {
     });
     document.getElementById('btnSkipOnboarding')?.addEventListener('click', closeOb);
     document.getElementById('btnShowOnboarding')?.addEventListener('click', openOb);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeOb();
+    });
 
     // Auto-show once on first launch
     let seen = false;
@@ -523,6 +526,7 @@ class PaperApp {
     const selectors = [
       '#thumbRail', '.canvas-top-pills', '#feedbackPopover:not(.hidden)',
       '#exportPopover:not(.hidden)', '#onboardingOverlay:not(.hidden)',
+      '#multiSelectBar:not(.hidden)',
       '#radialPalette:not(.hidden)', '#codeDrawer:not(.hidden)',
       '#agentPromptBar:not(.hidden)', '#mcpCalloutCard:not(.hidden)',
       '.sel-action-bar', '.comment-pin'
@@ -1175,6 +1179,60 @@ class PaperApp {
     bindStyle('inpBlurSlider', setBlur);
     bindStyle('inpBlur', setBlur);
 
+    // Responsive Breakpoint Preview Strip (Desktop 640 / Tablet 440 / Mobile 310 — live CSS reflow!)
+    document.getElementById('breakpointStrip')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-bp]');
+      if (!b) return;
+      const targetAb = this.scene.selectedEl?.closest('.paper-artboard') || this.worldEl.querySelector('.paper-artboard');
+      if (!targetAb) return;
+      const bp = Number(b.dataset.bp);
+      this.scene.snapshot();
+      document.querySelectorAll('#breakpointStrip button').forEach((x) => x.classList.toggle('active', x === b));
+      targetAb.style.width = `${bp}px`;
+      this.scene.select(targetAb);
+      this.tools.emitAudio('snap');
+      this.showToast(`Responsive reflow: ${b.textContent} (${bp}px)`);
+      setTimeout(() => this.tools.renderOverlay(), 260);
+    });
+
+    // Multi-Select Action Bar (Group Flex Row / Col, Align Top, Delete All)
+    const clearMultiSelect = () => {
+      this.tools.multiSelected = [];
+      document.getElementById('multiSelectBar')?.classList.add('hidden');
+      this.tools.renderOverlay();
+      this.#syncFloatingExcludedRects();
+    };
+    document.getElementById('btnGroupRow')?.addEventListener('click', () => {
+      const g = this.scene.groupArtboardsIntoFlex(this.tools.multiSelected, 'row');
+      clearMultiSelect();
+      if (g) { this.tools.emitAudio('commit'); this.showToast('Grouped into Flex Row'); }
+    });
+    document.getElementById('btnGroupCol')?.addEventListener('click', () => {
+      const g = this.scene.groupArtboardsIntoFlex(this.tools.multiSelected, 'column');
+      clearMultiSelect();
+      if (g) { this.tools.emitAudio('commit'); this.showToast('Grouped into Flex Column'); }
+    });
+    document.getElementById('btnAlignTop')?.addEventListener('click', () => {
+      const items = this.tools.multiSelected.filter((el) => el.isConnected && el.classList.contains('paper-artboard'));
+      if (items.length < 2) return;
+      this.scene.snapshot();
+      const minY = Math.min(...items.map((el) => parseFloat(el.style.top) || 0));
+      items.forEach((el) => { el.style.top = `${Math.round(minY)}px`; });
+      this.tools.emitAudio('snap');
+      this.onSceneMutated();
+      this.showToast('Aligned top edges');
+    });
+    document.getElementById('btnMultiDelete')?.addEventListener('click', () => {
+      const items = this.tools.multiSelected.filter((el) => el.isConnected);
+      if (!items.length) return;
+      this.scene.snapshot();
+      items.forEach((el) => el.remove());
+      clearMultiSelect();
+      this.scene.select(this.worldEl.querySelector('.paper-artboard'));
+      this.tools.emitAudio('snap');
+      this.showToast(`Deleted ${items.length} items`);
+    });
+
     // Flex Direction & 3x3 Matrix
     document.getElementById('flexDirSeg').addEventListener('click', (e) => {
       const b = e.target.closest('[data-dir]');
@@ -1248,6 +1306,38 @@ class PaperApp {
     document.getElementById('inpShaderTilt').addEventListener('input', (e) => {
       if (this.scene.selectedEl) this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(document.getElementById('inpShaderAngle').value || 132), 90 - Number(e.target.value) * 0.75);
     });
+    // Custom Shader Speed (0.0x paused -> 2.5x turbo) & Color Tint Swatches
+    const getActiveShaderWrap = () => this.scene.selectedEl?.closest('[data-shader]') || this.worldEl.querySelector('[data-shader]');
+    document.getElementById('inpShaderSpeed')?.addEventListener('input', (e) => {
+      const spd = Number(e.target.value) / 100;
+      document.getElementById('lblShaderSpeed').textContent = `${spd.toFixed(1)}×`;
+      const wrap = getActiveShaderWrap();
+      const canvas = wrap?.querySelector(':scope > canvas.paper-gl-canvas');
+      if (wrap && canvas) {
+        wrap.dataset.shaderSpeed = String(spd);
+        this.shaderEngine.update(canvas, { speed: spd });
+        this.#scheduleAutoSave();
+      }
+    });
+    const applyShaderTint = (hex) => {
+      const wrap = getActiveShaderWrap();
+      const canvas = wrap?.querySelector(':scope > canvas.paper-gl-canvas');
+      if (!wrap || !canvas) return;
+      wrap.dataset.shaderTint = hex === 'default' ? '' : hex;
+      this.shaderEngine.update(canvas, { tintHex: hex });
+      this.tools.emitAudio('snap');
+      this.#scheduleAutoSave();
+    };
+    document.getElementById('shaderTintRow')?.addEventListener('click', (e) => {
+      const dot = e.target.closest('[data-stint]');
+      if (!dot) return;
+      document.querySelectorAll('#shaderTintRow .tint-dot').forEach((d) => d.classList.toggle('active', d === dot));
+      applyShaderTint(dot.dataset.stint);
+    });
+    document.getElementById('inpShaderTintColor')?.addEventListener('input', (e) => {
+      document.querySelectorAll('#shaderTintRow .tint-dot').forEach((d) => d.classList.remove('active'));
+      applyShaderTint(e.target.value);
+    });
 
     // Zoom Reset (fits all artboards cleanly) & Copy Link
     document.getElementById('btnZoomReset').addEventListener('click', () => this.fitWorkspace());
@@ -1298,6 +1388,7 @@ class PaperApp {
     let scrubShader = null;
     let resizing = null;
     let creatingBox = null;
+    let marqueeStart = null;
     let startX = 0, startY = 0, origTx = 0, origTy = 0;
     let lastTapEl = null, lastTapTs = 0, lastTapX = 0, lastTapY = 0;
     let pendingEditText = null;
@@ -1346,10 +1437,11 @@ class PaperApp {
     });
 
     this.stageEl.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills, .comment-pin, .feedback-popover')) return;
+      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
       if (e.target.closest('[data-inline-editing="true"]')) return;
       this.tools.hideRadial();
       document.getElementById('feedbackPopover')?.classList.add('hidden');
+      document.getElementById('exportPopover')?.classList.add('hidden');
       this.tools.hoverState.active = false;
       document.getElementById('pencilTooltip')?.classList.remove('visible');
 
@@ -1496,7 +1588,14 @@ class PaperApp {
         }
       } else {
         lastTapEl = null;
+        this.tools.multiSelected = [];
+        document.getElementById('multiSelectBar')?.classList.add('hidden');
         this.scene.select(null);
+        // Drag on empty canvas in Select mode -> rubber-band marquee multi-select!
+        if (this.tools.activeTool === 'select') {
+          const sr2 = this.stageEl.getBoundingClientRect();
+          marqueeStart = { sx: e.clientX - sr2.left, sy: e.clientY - sr2.top };
+        }
       }
     });
 
@@ -1529,6 +1628,26 @@ class PaperApp {
           resizing.el.style.top = `${Math.round(nt)}px`;
         }
         this.onSceneMutated();
+        return;
+      }
+      if (marqueeStart) {
+        const sr = this.stageEl.getBoundingClientRect();
+        const cx = e.clientX - sr.left;
+        const cy = e.clientY - sr.top;
+        const rx = Math.min(marqueeStart.sx, cx);
+        const ry = Math.min(marqueeStart.sy, cy);
+        const rw = Math.abs(cx - marqueeStart.sx);
+        const rh = Math.abs(cy - marqueeStart.sy);
+        if (rw > 6 || rh > 6) {
+          this.tools.marqueeRect = { x: rx, y: ry, w: rw, h: rh };
+          const hitAbs = [...this.worldEl.querySelectorAll('.paper-artboard')].filter((ab) => {
+            const r = ab.getBoundingClientRect();
+            const ax = r.left - sr.left, ay = r.top - sr.top;
+            return ax < rx + rw && ax + r.width > rx && ay < ry + rh && ay + r.height > ry;
+          });
+          this.tools.multiSelected = hitAbs;
+          this.tools.renderOverlay();
+        }
         return;
       }
       if (creatingBox) {
@@ -1681,6 +1800,26 @@ class PaperApp {
         resizing = null;
         this.tools.emitAudio('snap');
       }
+      if (marqueeStart) {
+        const sr = this.stageEl.getBoundingClientRect();
+        const cx = e.clientX - sr.left;
+        const cy = e.clientY - sr.top;
+        const rx = Math.min(marqueeStart.sx, cx);
+        const ry = Math.min(marqueeStart.sy, cy);
+        const rw = Math.abs(cx - marqueeStart.sx);
+        const rh = Math.abs(cy - marqueeStart.sy);
+        if (rw > 6 || rh > 6) {
+          this.tools.marqueeRect = { x: rx, y: ry, w: rw, h: rh };
+          const hitAbs = [...this.worldEl.querySelectorAll('.paper-artboard')].filter((ab) => {
+            const r = ab.getBoundingClientRect();
+            const ax = r.left - sr.left, ay = r.top - sr.top;
+            return ax < rx + rw && ax + r.width > rx && ay < ry + rh && ay + r.height > ry;
+          });
+          this.tools.multiSelected = hitAbs;
+          this.tools.renderOverlay();
+        }
+        return;
+      }
       if (creatingBox) {
         const r = this.tools.draftRect;
         this.tools.draftRect = null;
@@ -1695,6 +1834,25 @@ class PaperApp {
           this.tools.setTool('select');
         }
         creatingBox = null;
+      }
+      if (marqueeStart) {
+        marqueeStart = null;
+        this.tools.marqueeRect = null;
+        const count = this.tools.multiSelected.length;
+        const bar = document.getElementById('multiSelectBar');
+        if (count >= 2 && bar) {
+          document.getElementById('msCountLbl').textContent = `${count} selected`;
+          bar.classList.remove('hidden');
+          this.tools.emitAudio('snap');
+        } else if (count === 1) {
+          this.scene.select(this.tools.multiSelected[0]);
+          this.tools.multiSelected = [];
+          bar?.classList.add('hidden');
+        } else {
+          bar?.classList.add('hidden');
+        }
+        this.tools.renderOverlay();
+        this.#syncFloatingExcludedRects();
       }
       if (this.tools.isDrawing) this.tools.endStroke();
       if (this.tools.snapGuides.length) {

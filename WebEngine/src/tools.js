@@ -24,6 +24,8 @@ export class PencilTools {
     this._lastHoverRenderKey = '';
     this.drillState = { active: false, stack: [], level: 0, force: 0 };
     this.draftRect = null;
+    this.marqueeRect = null;
+    this.multiSelected = [];
     this.snapGuides = [];
     this.lassoTarget = null;
     this.lastSnapAngle = null;
@@ -559,6 +561,19 @@ export class PencilTools {
       const { x, y, w, h } = this.draftRect;
       svgMarkup += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgba(103,158,238,0.10)" stroke="#4C8EEF" stroke-width="1.5" stroke-dasharray="4 3" rx="6" />`;
       hudMarkup += `<div class="xray-pill blue" style="left:${x + w / 2 - 34}px;top:${y + h + 8}px;">${Math.round(w / this.app.camera.scale)} × ${Math.round(h / this.app.camera.scale)}</div>`;
+    }
+
+    // 1c. Rubber-band Marquee Selection Box + Multi-Selected Artboard Outlines
+    if (this.marqueeRect) {
+      const { x, y, w, h } = this.marqueeRect;
+      svgMarkup += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgba(76,142,239,0.12)" stroke="#4C8EEF" stroke-width="1.25" rx="4" />`;
+    }
+    if (this.multiSelected.length > 1) {
+      for (const el of this.multiSelected) {
+        if (!el.isConnected) continue;
+        const r = el.getBoundingClientRect();
+        svgMarkup += `<rect x="${r.left - sr.left}" y="${r.top - sr.top}" width="${r.width}" height="${r.height}" fill="rgba(76,142,239,0.06)" stroke="#4C8EEF" stroke-width="1.5" stroke-dasharray="5 3" rx="8" />`;
+      }
     }
 
     // 2. Shader Tilt/Azimuth Live Feedback Pill (when Shader tool active)

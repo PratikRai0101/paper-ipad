@@ -333,11 +333,18 @@ export class PaperShaderEngine {
       angle: config.angle ?? 132,
       tilt: config.tilt ?? 0.52,
       intensity: config.intensity ?? 0.58,
+      speed: config.speed ?? 1.0,
+      tintHex: config.tintHex || null,
+      tintRgb: [1, 1, 1],
+      tintMix: 0.0,
+      phaseSec: 0,
+      lastFrameMs: performance.now(),
       gl: null,
       programs: {},
       ctx2d: null,
       useWebGL: false
     };
+    if (config.tintHex) this.#applyTintHex(inst, config.tintHex);
 
     const gl = canvas.getContext('webgl2', {
       alpha: false,
@@ -345,7 +352,7 @@ export class PaperShaderEngine {
       depth: false,
       stencil: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: false
+      preserveDrawingBuffer: true
     });
 
     if (gl) {
@@ -365,6 +372,24 @@ export class PaperShaderEngine {
     this.instances.delete(canvas);
   }
 
+  #applyTintHex(inst, hex) {
+    if (!hex || hex === 'default') {
+      inst.tintHex = null;
+      inst.tintRgb = [1, 1, 1];
+      inst.tintMix = 0.0;
+      return;
+    }
+    const clean = hex.replace('#', '');
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return;
+    inst.tintHex = `#${clean.toUpperCase()}`;
+    inst.tintRgb = [
+      parseInt(clean.slice(0, 2), 16) / 255,
+      parseInt(clean.slice(2, 4), 16) / 255,
+      parseInt(clean.slice(4, 6), 16) / 255
+    ];
+    inst.tintMix = 0.62;
+  }
+
   update(canvas, patch) {
     const inst = this.instances.get(canvas);
     if (!inst) return;
@@ -375,21 +400,25 @@ export class PaperShaderEngine {
     if (patch.angle != null) inst.angle = patch.angle;
     if (patch.tilt != null) inst.tilt = patch.tilt;
     if (patch.intensity != null) inst.intensity = patch.intensity;
-    // Draw immediately on the spot so Pencil tilt/azimuth steering has zero rAF queue latency
+    if (patch.speed != null) inst.speed = Math.max(0, Math.min(3, Number(patch.speed)));
+    if (patch.tintHex !== undefined) this.#applyTintHex(inst, patch.tintHex);
+    // Draw immediately on the spot so Pencil tilt/azimuth & tint/speed steering has zero rAF queue latency
     if (canvas.isConnected) {
-      this.#renderInstance(inst, (performance.now() - this.startTime) * 0.001);
+      this.#renderInstance(inst, inst.phaseSec);
     }
   }
 
   renderAll(nowMs) {
     const t0 = performance.now();
-    const tSec = (nowMs - this.startTime) * 0.001;
     for (const [canvas, inst] of this.instances) {
       if (!canvas.isConnected) {
         this.instances.delete(canvas);
         continue;
       }
-      this.#renderInstance(inst, tSec);
+      const dt = Math.min(0.05, Math.max(0, (nowMs - (inst.lastFrameMs || nowMs)) * 0.001));
+      inst.lastFrameMs = nowMs;
+      inst.phaseSec += dt * (inst.speed ?? 1.0);
+      this.#renderInstance(inst, inst.phaseSec);
     }
     const elapsed = performance.now() - t0;
     this.lastDrawMs = this.lastDrawMs * 0.85 + elapsed * 0.15;
@@ -399,7 +428,17 @@ export class PaperShaderEngine {
   #compileProgram(inst, type) {
     if (inst.programs[type]) return inst.programs[type];
     const gl = inst.gl;
-    const fragSrc = FRAG_SHADERS[type] || FRAG_SHADERS['fluted-glass'];
+    const rawFrag = FRAG_SHADERS[type] || FRAG_SHADERS['fluted-glass'];
+    // Inject live custom color tint uniform cleanly across all 8 WebGL2 shaders
+    const fragSrc = rawFrag
+      .replace(
+        'uniform float u_intensity;',
+        'uniform float u_intensity;\nuniform vec3 u_tint;\nuniform float u_tintMix;'
+      )
+      .replace(
+        /outColor\s*=\s*([^;]+);/,
+        'vec4 _rawCol = $1;\n  vec3 _graded = clamp(_rawCol.rgb * (0.38 + 1.24 * u_tint) + u_tint * 0.14, 0.0, 1.0);\n  outColor = vec4(mix(_rawCol.rgb, _graded, u_tintMix), _rawCol.a);'
+      );
     const vs = this.#shader(gl, gl.VERTEX_SHADER, VERT_SRC);
     const fs = this.#shader(gl, gl.FRAGMENT_SHADER, fragSrc);
     if (!vs || !fs) return null;
@@ -419,7 +458,9 @@ export class PaperShaderEngine {
       u_time: gl.getUniformLocation(prog, 'u_time'),
       u_angle: gl.getUniformLocation(prog, 'u_angle'),
       u_tilt: gl.getUniformLocation(prog, 'u_tilt'),
-      u_intensity: gl.getUniformLocation(prog, 'u_intensity')
+      u_intensity: gl.getUniformLocation(prog, 'u_intensity'),
+      u_tint: gl.getUniformLocation(prog, 'u_tint'),
+      u_tintMix: gl.getUniformLocation(prog, 'u_tintMix')
     };
     inst.programs[type] = record;
     return record;
@@ -458,6 +499,8 @@ export class PaperShaderEngine {
       gl.uniform1f(rec.u_angle, inst.angle);
       gl.uniform1f(rec.u_tilt, inst.tilt);
       gl.uniform1f(rec.u_intensity, inst.intensity);
+      if (rec.u_tint) gl.uniform3f(rec.u_tint, inst.tintRgb[0], inst.tintRgb[1], inst.tintRgb[2]);
+      if (rec.u_tintMix) gl.uniform1f(rec.u_tintMix, inst.tintMix);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       return;
     }

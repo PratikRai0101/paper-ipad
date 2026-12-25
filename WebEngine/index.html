@@ -388,6 +388,15 @@
         </div>
       </div>
 
+      <!-- Floating Multi-Select Action Bar (Marquee Rubber-Band -> Group into Flex) -->
+      <div class="multi-select-bar hidden" id="multiSelectBar">
+        <span class="ms-count" id="msCountLbl">2 selected</span>
+        <button class="ms-btn primary" id="btnGroupRow">Group Flex Row</button>
+        <button class="ms-btn primary" id="btnGroupCol">Group Flex Col</button>
+        <button class="ms-btn" id="btnAlignTop">Align Top</button>
+        <button class="ms-btn danger" id="btnMultiDelete">Delete</button>
+      </div>
+
       <!-- Export & Native iPadOS Share Sheet Popover -->
       <div class="export-popover hidden" id="exportPopover">
         <div class="fb-head">
@@ -406,29 +415,6 @@
           <strong>Copy JSX + Tailwind</strong>
           <span>Zero-loss component code straight to clipboard</span>
         </button>
-      </div>
-
-      <!-- First-Run Interactive Onboarding Modal (Paper Monochrome Aesthetic) -->
-      <div class="onboarding-backdrop hidden" id="onboardingOverlay">
-        <div class="onboarding-card">
-          <div class="ob-top">
-            <div class="ob-brand">
-              <svg width="16" height="16" viewBox="0 0 21 21" fill="none"><path d="M3 0H21V13H13V3H3ZM0 3H3V13H13V21H0Z" fill="#81ACEC" shape-rendering="crispEdges" /></svg>
-              <span>Paper for iPad</span>
-            </div>
-            <button class="p-btn-ghost" id="btnSkipOnboarding">Skip</button>
-          </div>
-          <div class="ob-stage" id="obStage"></div>
-          <div class="ob-foot">
-            <div class="ob-dots" id="obDots">
-              <i class="active"></i><i></i><i></i><i></i>
-            </div>
-            <div class="ob-nav-btns">
-              <button class="p-btn-ghost hidden" id="btnObBack">Back</button>
-              <button class="p-btn-primary" id="btnObNext">Next</button>
-            </div>
-          </div>
-        </div>
       </div>
 
       <!-- Force-to-Drill Breadcrumb Popover -->
@@ -546,6 +532,13 @@
             <div class="grid-2">
               <label class="p-field"><span class="lbl">W</span><input type="text" id="inpW" /></label>
               <label class="p-field"><span class="lbl">H</span><input type="text" id="inpH" /></label>
+            </div>
+
+            <!-- Responsive Breakpoint Preview Strip (Live Real-DOM CSS Reflow!) -->
+            <div class="bp-strip" id="breakpointStrip">
+              <button data-bp="640">Desktop</button>
+              <button data-bp="440" class="active">Tablet</button>
+              <button data-bp="310">Mobile</button>
             </div>
 
             <!-- Flex Subsection with Exact 3x3 Alignment Matrix -->
@@ -685,6 +678,20 @@
                 <label class="p-field"><span class="lbl">Az°</span><input type="number" id="inpShaderAngle" min="0" max="360" value="132" /></label>
                 <label class="p-field"><span class="lbl">Tilt</span><input type="number" id="inpShaderTilt" min="0" max="100" value="58" /></label>
               </div>
+              <div class="slider-row">
+                <span class="prop-lbl">Speed</span>
+                <input type="range" class="p-slider" id="inpShaderSpeed" min="0" max="250" value="100" />
+                <span class="shader-speed-lbl" id="lblShaderSpeed">1.0×</span>
+              </div>
+              <div class="shader-tint-row" id="shaderTintRow">
+                <button class="tint-dot active" data-stint="default" title="Original Shader Palette" style="background:conic-gradient(#F25D3D,#4C8EEF,#E052B4,#F25D3D);"></button>
+                <button class="tint-dot" data-stint="#4C8EEF" title="Paper Cobalt" style="background:#4C8EEF;"></button>
+                <button class="tint-dot" data-stint="#F25D3D" title="Vermilion" style="background:#F25D3D;"></button>
+                <button class="tint-dot" data-stint="#22C58B" title="Emerald" style="background:#22C58B;"></button>
+                <button class="tint-dot" data-stint="#E052B4" title="Magenta" style="background:#E052B4;"></button>
+                <button class="tint-dot" data-stint="#D4D4D8" title="Monochrome" style="background:#D4D4D8;"></button>
+                <input type="color" class="swatch-in" id="inpShaderTintColor" value="#4C8EEF" title="Custom Shader Tint" />
+              </div>
             </div>
           </section>
 
@@ -719,6 +726,29 @@
         </div>
       </div>
     </aside>
+  </div>
+
+  <!-- First-Run Interactive Onboarding Modal (Top-level outside #canvasStage so taps always work!) -->
+  <div class="onboarding-backdrop hidden" id="onboardingOverlay">
+    <div class="onboarding-card">
+      <div class="ob-top">
+        <div class="ob-brand">
+          <svg width="16" height="16" viewBox="0 0 21 21" fill="none"><path d="M3 0H21V13H13V3H3ZM0 3H3V13H13V21H0Z" fill="#81ACEC" shape-rendering="crispEdges" /></svg>
+          <span>Paper for iPad</span>
+        </div>
+        <button class="p-btn-ghost" id="btnSkipOnboarding">Skip</button>
+      </div>
+      <div class="ob-stage" id="obStage"></div>
+      <div class="ob-foot">
+        <div class="ob-dots" id="obDots">
+          <i class="active"></i><i></i><i></i><i></i>
+        </div>
+        <div class="ob-nav-btns">
+          <button class="p-btn-ghost hidden" id="btnObBack">Back</button>
+          <button class="p-btn-primary" id="btnObNext">Next</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="./src/main.js"></script>

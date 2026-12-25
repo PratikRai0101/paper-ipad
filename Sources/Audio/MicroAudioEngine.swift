@@ -46,7 +46,9 @@ final class MicroAudioEngine {
     private func configureAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.ambient, options: [.mixWithOthers])
+            // Use .playback + .mixWithOthers so tactile micro-clicks remain audible even when
+            // iPadOS Control Center Silent Mode is toggled on (controlled via app Sound On/Off toggle).
+            try session.setCategory(.playback, options: [.mixWithOthers])
             try session.setPreferredIOBufferDuration(0.005)
             try session.setActive(true)
             try engine.start()
