@@ -40,12 +40,31 @@ export class PencilTools {
     window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'toolChanged', tool });
   }
 
-  /** 1. Progressive 3D Z-Depth Hover ("CSS X-Ray") */
+  /** 1. Progressive 3D Z-Depth Hover ("CSS X-Ray") + M2 Pencil Hover Tooltips */
   handleHover(clientX, clientY, zOffset, altitudeDeg, azimuthDeg, phase = 'moved') {
+    const tipEl = document.getElementById('pencilTooltip');
     if (phase === 'ended') {
+      this.hoverState.active = false;
+      tipEl?.classList.add('hidden');
+      this.renderOverlay();
+      return;
+    }
+
+    // Check for any UI button/control with [data-tip] under the hovered Apple Pencil 2 nib
+    const topEl = document.elementFromPoint(clientX, clientY);
+    const tipTarget = topEl?.closest?.('[data-tip]');
+    if (tipTarget && tipEl) {
+      const r = tipTarget.getBoundingClientRect();
+      tipEl.textContent = tipTarget.dataset.tip;
+      tipEl.classList.remove('hidden');
+      const placeRight = r.left < window.innerWidth - 240;
+      tipEl.style.left = placeRight ? `${Math.round(r.right + 10)}px` : `${Math.round(Math.max(12, r.left - tipEl.offsetWidth - 10))}px`;
+      tipEl.style.top = `${Math.round(r.top + r.height / 2)}px`;
       this.hoverState.active = false;
       this.renderOverlay();
       return;
+    } else if (tipEl) {
+      tipEl.classList.add('hidden');
     }
 
     const hit = this.#hitNode(clientX, clientY);

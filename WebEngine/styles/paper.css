@@ -164,16 +164,26 @@ button, input, select { font-family: inherit; }
 }
 .p-btn-ghost:hover { color: var(--c-ink); }
 
-/* Segmented Controls (Exact Paper Soft Pill Track) */
+/* Segmented Controls (Exact Paper Soft Pill Track with Proportional Tabs) */
 .p-seg-3, .p-seg-2 {
-  height: 28px;
+  height: 30px;
   padding: 2.5px;
-  border-radius: 7px;
+  border-radius: 7.5px;
   background: var(--c-seg);
   display: grid;
   gap: 2px;
 }
 .p-seg-3 { grid-template-columns: repeat(3, 1fr); }
+.left-tabs-wrap .p-seg-3 {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+.left-tabs-wrap .p-seg-3 button {
+  flex: 1 1 auto;
+  padding: 0 7px;
+  white-space: nowrap;
+}
 .p-seg-2 { grid-template-columns: repeat(2, 1fr); }
 
 .p-seg-3 button, .p-seg-2 button {
@@ -756,15 +766,15 @@ button, input, select { font-family: inherit; }
 .telemetry-chip { font-family: var(--font-mono); font-size: 10.5px; }
 .chip-muted { color: var(--c-ink-2); }
 
-/* Left-Edge Thumb Modifier Rail */
+/* Left-Edge Draggable Thumb Modifier Rail */
 .thumb-rail {
   position: absolute;
-  left: 12px;
+  left: 14px;
   top: 50%;
   transform: translateY(-50%);
-  width: 40px;
-  padding: 5px 4px;
-  border-radius: 11px;
+  width: 44px;
+  padding: 5px 4px 6px;
+  border-radius: 12px;
   background: var(--c-float);
   box-shadow: var(--c-shadow);
   backdrop-filter: blur(16px);
@@ -773,6 +783,48 @@ button, input, select { font-family: inherit; }
   align-items: center;
   gap: 3px;
   z-index: 24;
+  touch-action: none;
+}
+.thumb-rail.dragging {
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22), 0 0 0 1.5px var(--paper-blue-fill);
+}
+.thumb-grip {
+  width: 28px;
+  height: 14px;
+  display: grid;
+  grid-template-columns: repeat(3, 3px);
+  grid-template-rows: repeat(2, 3px);
+  gap: 2.5px;
+  place-content: center;
+  cursor: grab;
+  border-radius: 5px;
+  margin-bottom: 1px;
+}
+.thumb-grip:active { cursor: grabbing; }
+.thumb-grip i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--c-ink-3);
+  opacity: 0.7;
+  display: block;
+}
+
+/* M2 Apple Pencil 2 Hover Tooltip */
+.pencil-tooltip {
+  position: fixed;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: rgba(24, 24, 27, 0.94);
+  color: #F4F4F2;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 90;
+  transform: translateY(-50%);
 }
 .thumb-btn {
   width: 32px;
@@ -876,13 +928,16 @@ body[data-theme="dark"] .mcp-callout-banner {
 .mcp-callout-body h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.015em; }
 .mcp-callout-body p { font-size: 12px; line-height: 1.45; color: var(--c-ink-2); }
 .mcp-endpoint-pill {
-  padding: 6px 9px;
+  padding: 7px 9px;
   border-radius: 7px;
   background: var(--c-input);
   border: 1px solid var(--c-input-b);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10px;
+  line-height: 1.4;
   color: var(--c-row-blue-ink);
+  overflow-wrap: anywhere;
+  word-break: break-all;
   user-select: text;
 }
 .mcp-callout-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }

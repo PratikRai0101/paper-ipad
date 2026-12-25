@@ -32,9 +32,77 @@ class PaperApp {
     this.#exposeNativeBridge();
 
     this.scene.seedWorkspace('barley');
-    this.applyCamera();
+    this.fitWorkspace();
     this.renderThemeTokens();
+    this.#bindDraggableThumbRail();
     this.#startRenderLoop();
+    window.addEventListener('resize', () => this.tools.renderOverlay());
+  }
+
+  /** Fits all artboards cleanly into the visible canvas viewport on launch or ⌘0 */
+  fitWorkspace() {
+    const sr = this.stageEl.getBoundingClientRect();
+    const abs = [...this.worldEl.querySelectorAll('.paper-artboard')];
+    if (!abs.length || sr.width < 120) {
+      this.applyCamera();
+      return;
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const ab of abs) {
+      const x = parseFloat(ab.style.left) || 0;
+      const y = parseFloat(ab.style.top) || 0;
+      const w = ab.offsetWidth || parseFloat(ab.style.width) || 300;
+      const h = ab.offsetHeight || 360;
+      minX = Math.min(minX, x); minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+    }
+    const contentW = Math.max(100, maxX - minX);
+    const contentH = Math.max(100, maxY - minY);
+    const padX = 72, padY = 64;
+    const scale = Math.min(1.0, Math.max(0.38, Math.min((sr.width - padX * 2) / contentW, (sr.height - padY * 2) / contentH)));
+    this.camera.scale = scale;
+    this.camera.tx = Math.round((sr.width - contentW * scale) / 2 - minX * scale);
+    this.camera.ty = Math.round(Math.max(44, (sr.height - contentH * scale) / 2 - minY * scale));
+    this.applyCamera();
+  }
+
+  #bindDraggableThumbRail() {
+    const rail = document.getElementById('thumbRail');
+    const grip = document.getElementById('thumbRailGrip');
+    if (!rail || !grip) return;
+    let dragging = false, offX = 0, offY = 0;
+
+    grip.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      dragging = true;
+      rail.classList.add('dragging');
+      const rr = rail.getBoundingClientRect();
+      const sr = this.stageEl.getBoundingClientRect();
+      // Convert from CSS transform-centered to explicit left/top on first drag
+      rail.style.transform = 'none';
+      rail.style.left = `${rr.left - sr.left}px`;
+      rail.style.top = `${rr.top - sr.top}px`;
+      offX = e.clientX - rr.left;
+      offY = e.clientY - rr.top;
+      grip.setPointerCapture?.(e.pointerId);
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const sr = this.stageEl.getBoundingClientRect();
+      const maxX = Math.max(8, sr.width - rail.offsetWidth - 8);
+      const maxY = Math.max(8, sr.height - rail.offsetHeight - 8);
+      const nx = Math.min(maxX, Math.max(8, e.clientX - sr.left - offX));
+      const ny = Math.min(maxY, Math.max(8, e.clientY - sr.top - offY));
+      rail.style.left = `${Math.round(nx)}px`;
+      rail.style.top = `${Math.round(ny)}px`;
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (!dragging) return;
+      dragging = false;
+      rail.classList.remove('dragging');
+    });
   }
 
   applyCamera() {
@@ -253,6 +321,7 @@ class PaperApp {
       const ed = document.getElementById('paperEditor');
       const isFocus = ed.classList.toggle('focus-mode');
       document.getElementById('btnRestorePanels').classList.toggle('hidden', !isFocus);
+      window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'panelsChanged', hidden: isFocus });
       setTimeout(() => this.tools.renderOverlay(), 190);
     };
     document.getElementById('btnCollapsePanels').addEventListener('click', toggleFocus);
@@ -319,6 +388,25 @@ class PaperApp {
     });
     document.getElementById('btnUndo').addEventListener('click', () => this.scene.undo());
     document.getElementById('btnRedo').addEventListener('click', () => this.scene.redo());
+    document.getElementById('btnRailRadial').addEventListener('click', () => this.tools.toggleRadial());
+
+    // Desktop mouse hover tooltips on all [data-tip] controls
+    document.addEventListener('pointerover', (e) => {
+      const target = e.target.closest?.('[data-tip]');
+      if (!target) return;
+      const tip = document.getElementById('pencilTooltip');
+      const r = target.getBoundingClientRect();
+      tip.textContent = target.dataset.tip;
+      tip.classList.remove('hidden');
+      const placeRight = r.left < window.innerWidth - 240;
+      tip.style.left = placeRight ? `${Math.round(r.right + 10)}px` : `${Math.round(Math.max(12, r.left - tip.offsetWidth - 10))}px`;
+      tip.style.top = `${Math.round(r.top + r.height / 2)}px`;
+    });
+    document.addEventListener('pointerout', (e) => {
+      if (e.target.closest?.('[data-tip]')) {
+        document.getElementById('pencilTooltip')?.classList.add('hidden');
+      }
+    });
 
     // Radial Palette Items
     document.getElementById('radialPalette').addEventListener('click', (e) => {
@@ -448,11 +536,8 @@ class PaperApp {
       if (this.scene.selectedEl) this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(document.getElementById('inpShaderAngle').value || 132), 90 - Number(e.target.value) * 0.75);
     });
 
-    // Zoom Reset & Copy Link
-    document.getElementById('btnZoomReset').addEventListener('click', () => {
-      this.camera = { tx: 24, ty: 20, scale: 1.0 };
-      this.applyCamera();
-    });
+    // Zoom Reset (fits all artboards cleanly) & Copy Link
+    document.getElementById('btnZoomReset').addEventListener('click', () => this.fitWorkspace());
     document.getElementById('btnCopyLink').addEventListener('click', () => {
       navigator.clipboard?.writeText(window.location.href);
       const btn = document.getElementById('btnCopyLink');
@@ -605,6 +690,20 @@ class PaperApp {
       },
       camera: (tx, ty, scale) => {
         this.camera.tx = tx; this.camera.ty = ty; this.camera.scale = scale;
+        this.applyCamera();
+      },
+      panZoom: (dx, dy, scaleFactor, clientX, clientY) => {
+        const sr = this.stageEl.getBoundingClientRect();
+        const cx = clientX - sr.left;
+        const cy = clientY - sr.top;
+        const nextScale = Math.min(3.5, Math.max(0.25, this.camera.scale * scaleFactor));
+        if (scaleFactor !== 1.0) {
+          this.camera.tx = cx - (cx - this.camera.tx) * (nextScale / this.camera.scale);
+          this.camera.ty = cy - (cy - this.camera.ty) * (nextScale / this.camera.scale);
+          this.camera.scale = nextScale;
+        }
+        this.camera.tx += dx;
+        this.camera.ty += dy;
         this.applyCamera();
       },
       hover: (x, y, z, altDeg, azDeg, phase) => this.tools.handleHover(x, y, z, altDeg, azDeg, phase),
