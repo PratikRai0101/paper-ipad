@@ -441,7 +441,7 @@ export class PencilTools {
     const x1i = cx + Math.cos(a1) * rIn,  y1i = cy + Math.sin(a1) * rIn;
     wedge.setAttribute('d', `M ${x1o.toFixed(1)} ${y1o.toFixed(1)} A ${rOut} ${rOut} 0 0 1 ${x2o.toFixed(1)} ${y2o.toFixed(1)} L ${x2i.toFixed(1)} ${y2i.toFixed(1)} A ${rIn} ${rIn} 0 0 0 ${x1i.toFixed(1)} ${y1i.toFixed(1)} Z`);
     const meta = RADIAL_ACTIONS.find((a) => a.id === this.radialSlots[idx]);
-    if (kicker) kicker.textContent = 'TAP';
+    if (kicker) kicker.textContent = 'TAP · 2×';
     if (lbl) lbl.textContent = meta?.label || '';
   }
 
@@ -513,7 +513,17 @@ export class PencilTools {
     const pal = document.getElementById('radialPalette');
     const backdrop = document.getElementById('radialBackdrop');
     const editor = document.getElementById('radialEditor');
-    if (!pal.classList.contains('hidden') || (editor && !editor.classList.contains('hidden'))) {
+    if (!pal.classList.contains('hidden')) {
+      // Mid-air Pencil 2 double-tap confirm: if hovering a wedge, select it without touching glass!
+      if (clientX != null && clientY != null) this.#updateRadialHover(clientX, clientY);
+      if (this.hoveredRadialIdx >= 0 && this.radialSlots[this.hoveredRadialIdx]) {
+        this.executeRadialAction(this.radialSlots[this.hoveredRadialIdx]);
+      } else {
+        this.hideRadial();
+      }
+      return;
+    }
+    if (editor && !editor.classList.contains('hidden')) {
       this.hideRadial();
       return;
     }
