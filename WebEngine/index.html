@@ -33,11 +33,11 @@
         </button>
       </nav>
       <div class="home-foot">
-        <button class="home-profile-btn" id="btnHomeProfile" aria-label="Creator Profile &amp; Specs">
-          <div class="avatar-badge">P</div>
+        <button class="home-profile-btn" id="btnHomeProfile" aria-label="Account &amp; Links">
+          <img class="avatar-img" src="./assets/avatar.jpg" alt="Pratik Rai" />
           <div class="home-user-meta">
             <strong>Pratik Rai</strong>
-            <span>iPad Pro M2 · 120Hz</span>
+            <span>Personal</span>
           </div>
         </button>
         <button class="p-icon-btn" id="btnHomeTheme" title="Toggle Theme" aria-label="Toggle Theme">
@@ -47,7 +47,7 @@
         <div class="profile-menu hidden" id="profilePopover">
           <div class="pm-header">
             <strong>Pratik Rai</strong>
-            <span>Paper for iPad · M2 120Hz</span>
+            <span>Personal Workspace</span>
           </div>
           <div class="pm-div"></div>
           <button class="pm-item" id="btnProfGuide">
@@ -124,6 +124,12 @@
           </div>
         </button>
       </div>
+      </div>
+
+      <!-- Dedicated All Projects View (User's own saved files + New Blank File card, zero duplicate templates!) -->
+      <div class="hidden" id="homeAllProjectsSection">
+        <div class="home-section-label" id="allProjectsCountHead">Your Files</div>
+        <div class="projects-grid" id="allProjectsGrid"></div>
       </div>
 
       <!-- Dedicated Live 8-Shader Gallery View (shown when clicking "Shader Kit" in Home sidebar) -->

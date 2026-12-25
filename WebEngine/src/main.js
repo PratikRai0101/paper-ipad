@@ -422,23 +422,42 @@ class PaperApp {
       },
       {
         title: 'Steer 8 Live WebGL2 Shaders with Pencil Tilt',
-        body: 'Zero-dependency GLSL 300 es shaders built right into the canvas. Select the Shader tool and tilt or rotate Apple Pencil 2 — move your pointer or Pencil above to try Fluted Glass live.',
+        body: 'Zero-dependency GLSL 300 es shaders built right into the canvas. Select the Shader tool and tilt or rotate Apple Pencil 2 — move your pointer or switch shaders above to try them live.',
         mediaHTML: `
           <div class="ob-shader-stage" id="obShaderStage">
             <canvas class="ob-shader-canvas" id="obShaderCanvas"></canvas>
-            <div class="ob-shader-caption" id="obShaderHud">fluted-glass · 132° · Move pointer to steer</div>
+            <div class="ob-shader-caption" id="obShaderHud">fluted-glass · 132° · Move to steer</div>
+            <div class="ob-shader-pills" id="obShaderPills">
+              <button class="active" data-obsh="fluted-glass">Fluted</button>
+              <button data-obsh="liquid-metal">Metal</button>
+              <button data-obsh="mesh-gradient">Mesh</button>
+              <button data-obsh="halftone-cmyk">CMYK</button>
+            </div>
           </div>
         `,
         onMount: () => {
           const canvas = document.getElementById('obShaderCanvas');
           const box = document.getElementById('obShaderStage');
           const hud = document.getElementById('obShaderHud');
+          const pills = document.getElementById('obShaderPills');
           if (!canvas || !box) return;
           obShaderCanvas = canvas;
-          this.shaderEngine.register(canvas, { type: 'fluted-glass', angle: 132, tilt: 0.56, intensity: 0.64 });
+          let activeSh = 'fluted-glass';
+          this.shaderEngine.register(canvas, { type: activeSh, angle: 132, tilt: 0.56, intensity: 0.64 });
           let userSteerUntil = 0;
 
+          pills?.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-obsh]');
+            if (!b) return;
+            e.stopPropagation();
+            activeSh = b.dataset.obsh;
+            pills.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+            this.shaderEngine.update(canvas, { type: activeSh });
+            if (hud) hud.textContent = `${activeSh} · Move to steer`;
+          });
+
           box.addEventListener('pointermove', (e) => {
+            if (e.target.closest('#obShaderPills')) return;
             const r = box.getBoundingClientRect();
             const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
             const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
@@ -446,7 +465,7 @@ class PaperApp {
             const tilt = 0.08 + ny * 0.88;
             userSteerUntil = performance.now() + 2600;
             this.shaderEngine.update(canvas, { angle: ang, tilt });
-            if (hud) hud.textContent = `fluted-glass · ${ang}° · tilt ${Math.round(tilt * 100)}%`;
+            if (hud) hud.textContent = `${activeSh} · ${ang}° · tilt ${Math.round(tilt * 100)}%`;
           });
 
           const tick = (now) => {
@@ -456,7 +475,7 @@ class PaperApp {
               const ang = Math.round((132 + Math.sin(t * 0.65) * 70 + 360) % 360);
               const tilt = 0.18 + (Math.sin(t * 1.05) * 0.5 + 0.5) * 0.68;
               this.shaderEngine.update(canvas, { angle: ang, tilt });
-              if (hud) hud.textContent = `fluted-glass · ${ang}° · tilt ${Math.round(tilt * 100)}% · Move to steer`;
+              if (hud) hud.textContent = `${activeSh} · ${ang}° · Move to steer`;
             }
             obAnimRaf = requestAnimationFrame(tick);
           };
@@ -527,6 +546,13 @@ class PaperApp {
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) closeOb();
     });
+    // Arrow keys & Esc navigate the Guide cleanly on Mac / iPad Magic Keyboard
+    window.addEventListener('keydown', (e) => {
+      if (overlay.classList.contains('hidden')) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeOb(); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); btnNext.click(); }
+      else if (e.key === 'ArrowLeft' && idx > 0) { e.preventDefault(); btnBack.click(); }
+    });
 
     // Auto-show once on first launch
     let seen = false;
@@ -543,17 +569,14 @@ class PaperApp {
   renderSavedProjectsList(listJSON) {
     const head = document.getElementById('savedProjectsHead');
     const grid = document.getElementById('savedProjectsGrid');
+    const allGrid = document.getElementById('allProjectsGrid');
+    const allHead = document.getElementById('allProjectsCountHead');
     if (!head || !grid) return;
     let items = [];
     try { items = JSON.parse(listJSON) || []; } catch {}
-    if (!items.length) {
-      head.classList.add('hidden');
-      grid.classList.add('hidden');
-      return;
-    }
-    head.classList.remove('hidden');
-    grid.classList.remove('hidden');
-    grid.innerHTML = items.map((p, idx) => {
+    this._savedProjectsCache = items;
+
+    const buildCardsHTML = (list) => list.map((p, idx) => {
       const dt = new Date(p.updatedAt || Date.now());
       const stamp = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const previewMarkup = p.thumbnail
@@ -571,61 +594,89 @@ class PaperApp {
       `;
     }).join('');
 
-    // Hydrate live miniature DOM previews for any saved project that doesn't have a native snapshot yet
-    items.forEach((p, idx) => {
-      if (p.thumbnail || !p.previewHtml) return;
-      const wrap = grid.querySelector(`[data-live-prev-idx="${idx}"]`);
-      const world = wrap?.querySelector('.saved-live-world');
-      if (!wrap || !world) return;
-      world.innerHTML = p.previewHtml;
-      // Strip interactive comment cards / empty raw canvases get a Paper shader gradient stand-in
-      world.querySelectorAll('.comment-pin').forEach((el) => el.remove());
-      world.querySelectorAll('canvas.paper-gl-canvas').forEach((c) => {
-        c.style.background = 'repeating-linear-gradient(96deg, rgba(255,255,255,0.14) 0 3px, rgba(0,0,0,0.22) 3px 9px), radial-gradient(circle at 30% 45%, #EB6B47, transparent 60%), radial-gradient(circle at 75% 58%, #4C8EEF, transparent 60%), #18181A';
-      });
-      world.querySelectorAll('canvas[data-botanical]').forEach((c) => {
-        c.style.background = 'radial-gradient(circle at 40% 55%, #EB5E3C 0 22px, transparent 23px), radial-gradient(circle at 65% 62%, #F5B547 0 18px, transparent 19px), #F4F2E9';
-      });
-      // Auto-fit artboards cleanly inside the 260x152 thumbnail viewport
-      const abs = [...world.querySelectorAll('.paper-artboard')];
-      if (abs.length) {
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        for (const ab of abs) {
-          const x = parseFloat(ab.style.left) || 0;
-          const y = parseFloat(ab.style.top) || 0;
-          const w = parseFloat(ab.style.width) || 340;
-          const h = parseFloat(ab.style.height) || 320;
-          minX = Math.min(minX, x); minY = Math.min(minY, y);
-          maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+    const hydrateSavedGrid = (container, list) => {
+      list.forEach((p, idx) => {
+        if (p.thumbnail || !p.previewHtml) return;
+        const wrap = container.querySelector(`[data-live-prev-idx="${idx}"]`);
+        const world = wrap?.querySelector('.saved-live-world');
+        if (!wrap || !world) return;
+        world.innerHTML = p.previewHtml;
+        world.querySelectorAll('.comment-pin').forEach((el) => el.remove());
+        world.querySelectorAll('canvas.paper-gl-canvas').forEach((c) => {
+          c.style.background = 'repeating-linear-gradient(96deg, rgba(255,255,255,0.14) 0 3px, rgba(0,0,0,0.22) 3px 9px), radial-gradient(circle at 30% 45%, #EB6B47, transparent 60%), radial-gradient(circle at 75% 58%, #4C8EEF, transparent 60%), #18181A';
+        });
+        world.querySelectorAll('canvas[data-botanical]').forEach((c) => {
+          c.style.background = 'radial-gradient(circle at 40% 55%, #EB5E3C 0 22px, transparent 23px), radial-gradient(circle at 65% 62%, #F5B547 0 18px, transparent 19px), #F4F2E9';
+        });
+        const abs = [...world.querySelectorAll('.paper-artboard')];
+        if (abs.length) {
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          for (const ab of abs) {
+            const x = parseFloat(ab.style.left) || 0;
+            const y = parseFloat(ab.style.top) || 0;
+            const w = parseFloat(ab.style.width) || 340;
+            const h = parseFloat(ab.style.height) || 320;
+            minX = Math.min(minX, x); minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+          }
+          const cw = Math.max(220, maxX - minX);
+          const ch = Math.max(180, maxY - minY);
+          const targetW = wrap.clientWidth || 256;
+          const targetH = wrap.clientHeight || 152;
+          const scale = Math.min(0.45, Math.min((targetW - 20) / cw, (targetH - 18) / ch));
+          const tx = Math.round((targetW - cw * scale) / 2 - minX * scale);
+          const ty = Math.round((targetH - ch * scale) / 2 - minY * scale);
+          world.style.transform = `matrix(${scale}, 0, 0, ${scale}, ${tx}, ${ty})`;
         }
-        const cw = Math.max(220, maxX - minX);
-        const ch = Math.max(180, maxY - minY);
-        const targetW = wrap.clientWidth || 256;
-        const targetH = wrap.clientHeight || 152;
-        const scale = Math.min(0.45, Math.min((targetW - 20) / cw, (targetH - 18) / ch));
-        const tx = Math.round((targetW - cw * scale) / 2 - minX * scale);
-        const ty = Math.round((targetH - ch * scale) / 2 - minY * scale);
-        world.style.transform = `matrix(${scale}, 0, 0, ${scale}, ${tx}, ${ty})`;
-      }
-    });
+      });
 
-    grid.querySelectorAll('[data-saved-project]').forEach((card) => {
-      card.addEventListener('click', (e) => {
-        const del = e.target.closest('[data-del-project]');
-        if (del) {
-          e.stopPropagation();
-          const name = del.dataset.delProject;
-          window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'deleteProject', name });
-          this.showToast(`Deleted "${name}"`);
-          return;
-        }
-        const name = card.dataset.savedProject;
-        document.getElementById('projectsHome').classList.add('hidden');
-        document.getElementById('paperEditor').classList.remove('hidden');
-        window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'openProject', name });
-        this.showToast(`Opened "${name}"`);
+      container.querySelectorAll('[data-saved-project]').forEach((card) => {
+        card.addEventListener('click', (e) => {
+          const del = e.target.closest('[data-del-project]');
+          if (del) {
+            e.stopPropagation();
+            const name = del.dataset.delProject;
+            window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'deleteProject', name });
+            this.showToast(`Deleted "${name}"`);
+            return;
+          }
+          const name = card.dataset.savedProject;
+          document.getElementById('projectsHome').classList.add('hidden');
+          document.getElementById('paperEditor').classList.remove('hidden');
+          window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'openProject', name });
+          this.showToast(`Opened "${name}"`);
+        });
       });
-    });
+    };
+
+    // 1. Recents view -> Saved on this iPad strip (top 4 recent)
+    if (!items.length) {
+      head.classList.add('hidden');
+      grid.classList.add('hidden');
+    } else {
+      head.classList.remove('hidden');
+      grid.classList.remove('hidden');
+      grid.innerHTML = buildCardsHTML(items);
+      hydrateSavedGrid(grid, items);
+    }
+
+    // 2. All Projects view -> User's own saved files ONLY + "+ New Blank File" card (distinct from Recents!)
+    if (allGrid) {
+      if (allHead) {
+        allHead.textContent = items.length ? `Saved on this iPad · ${items.length} ${items.length === 1 ? 'file' : 'files'}` : 'Your Workspace';
+      }
+      allGrid.innerHTML = buildCardsHTML(items) + `
+        <button class="new-file-card" id="btnAllProjNew">
+          <span class="new-file-plus">+</span>
+          <strong>New Blank File</strong>
+          <span>Plain HTML &amp; CSS Flexbox</span>
+        </button>
+      `;
+      hydrateSavedGrid(allGrid, items);
+      document.getElementById('btnAllProjNew')?.addEventListener('click', () => {
+        document.getElementById('btnNewFile')?.click();
+      });
+    }
   }
 
   syncNativeExclusions() {
@@ -782,7 +833,7 @@ class PaperApp {
     if (!sel) {
       unEl.classList.remove('hidden');
       selEl.classList.add('hidden');
-      headerLeft.innerHTML = `<div class="avatar-badge" style="width:20px;height:20px;font-size:10px;">P</div>`;
+      headerLeft.innerHTML = `<img class="avatar-img" src="./assets/avatar.jpg" alt="Pratik Rai" style="width:20px;height:20px;" />`;
       return;
     }
 
@@ -874,7 +925,7 @@ class PaperApp {
   }
 
   #bindUI() {
-    // Home Sidebar Navigation: Recents | All Projects | Shader Kit (0ms instant switch, zero WebGL context churn!)
+    // Home Sidebar Navigation: Recents | All Projects (your files only) | Shader Kit (real WebGL2 art captures, 0ms switch!)
     let homeShadersRendered = false;
     const ensureHomeShaderKit = () => {
       if (homeShadersRendered) return;
@@ -882,19 +933,19 @@ class PaperApp {
       const grid = document.getElementById('homeShadersGrid');
       if (!grid) return;
       const catalog = [
-        { id: 'fluted-glass', cls: 'sh-fluted', label: 'FlutedGlass', desc: 'Ribbed optical refraction' },
-        { id: 'liquid-metal', cls: 'sh-metal', label: 'LiquidMetal', desc: 'Brushed titanium specular' },
-        { id: 'mesh-gradient', cls: 'sh-mesh', label: 'MeshGradient', desc: 'Wide-gamut warped mesh' },
-        { id: 'halftone-dither', cls: 'sh-dither', label: 'HalftoneDither', desc: 'Bayer 4×4 ordered matrix' },
-        { id: 'grain-gradient', cls: 'sh-grain', label: 'GrainGradient', desc: 'Analog film grain wash' },
-        { id: 'halftone-cmyk', cls: 'sh-cmyk', label: 'HalftoneCMYK', desc: 'Retro 4-plate print dots' },
-        { id: 'god-rays', cls: 'sh-rays', label: 'GodRays', desc: 'Volumetric light shafts' },
-        { id: 'paper-texture', cls: 'sh-paper', label: 'PaperTexture', desc: 'Deckled fiber raking light' }
+        { id: 'fluted-glass', label: 'FlutedGlass', desc: 'Ribbed optical refraction' },
+        { id: 'liquid-metal', label: 'LiquidMetal', desc: 'Brushed titanium specular' },
+        { id: 'mesh-gradient', label: 'MeshGradient', desc: 'Wide-gamut warped mesh' },
+        { id: 'halftone-dither', label: 'HalftoneDither', desc: 'Bayer 4×4 ordered matrix' },
+        { id: 'grain-gradient', label: 'GrainGradient', desc: 'Analog film grain wash' },
+        { id: 'halftone-cmyk', label: 'HalftoneCMYK', desc: 'Retro 4-plate print dots' },
+        { id: 'god-rays', label: 'GodRays', desc: 'Volumetric light shafts' },
+        { id: 'paper-texture', label: 'PaperTexture', desc: 'Deckled fiber raking light' }
       ];
       grid.innerHTML = catalog.map((sh) => `
         <button class="project-card" data-launch-shader="${sh.id}">
           <div class="project-preview shader-prev">
-            <div class="sh-prev-fill ${sh.cls}"></div>
+            <img class="sh-prev-img" src="./assets/shaders/${sh.id}.jpg" alt="${sh.label}" />
             <span class="prev-tag" style="position:absolute;bottom:8px;left:8px;">${sh.id}</span>
           </div>
           <div class="project-meta">
@@ -928,27 +979,27 @@ class PaperApp {
       });
       const titleEl = document.getElementById('homeTitle');
       const subEl = document.getElementById('homeSubtitle');
-      const projSec = document.getElementById('homeProjectsSection');
+      const recentsSec = document.getElementById('homeProjectsSection');
+      const allSec = document.getElementById('homeAllProjectsSection');
       const shSec = document.getElementById('homeShadersSection');
-      const tplHead = document.getElementById('templatesHead');
+
+      recentsSec?.classList.toggle('hidden', tab !== 'recents');
+      allSec?.classList.toggle('hidden', tab !== 'projects');
+      shSec?.classList.toggle('hidden', tab !== 'shaders');
+
       if (tab === 'shaders') {
         if (titleEl) titleEl.textContent = 'Shader Kit';
         if (subEl) subEl.textContent = '8 zero-dependency GLSL 300 es shaders — tap any card to open and steer with Apple Pencil tilt.';
         ensureHomeShaderKit();
-        projSec?.classList.add('hidden');
-        shSec?.classList.remove('hidden');
-      } else {
-        shSec?.classList.add('hidden');
-        projSec?.classList.remove('hidden');
-        if (tab === 'projects') {
-          if (titleEl) titleEl.textContent = 'All Projects';
-          if (subEl) subEl.textContent = 'Saved Paper documents on this iPad alongside starter templates.';
-          if (tplHead) tplHead.textContent = 'Starter Templates';
-        } else {
-          if (titleEl) titleEl.textContent = 'Recents';
-          if (subEl) subEl.textContent = 'Plain HTML, CSS & WebGL2 canvases — synced live over local Paper MCP.';
-          if (tplHead) tplHead.textContent = 'Fresh Templates';
+      } else if (tab === 'projects') {
+        if (titleEl) titleEl.textContent = 'All Projects';
+        if (subEl) subEl.textContent = 'Documents saved on this device as plain HTML, CSS & WebGL2.';
+        if (!document.getElementById('allProjectsGrid')?.children.length) {
+          this.renderSavedProjectsList(JSON.stringify(this._savedProjectsCache || []));
         }
+      } else {
+        if (titleEl) titleEl.textContent = 'Recents';
+        if (subEl) subEl.textContent = 'Plain HTML, CSS & WebGL2 canvases — synced live over local Paper MCP.';
       }
     };
     document.querySelectorAll('.home-nav-item[data-hnav]').forEach((btn) => {
