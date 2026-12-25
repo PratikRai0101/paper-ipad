@@ -33,22 +33,43 @@
         </button>
       </nav>
       <div class="home-foot">
-        <div class="avatar-badge">P</div>
-        <div class="home-user-meta">
-          <strong>Pratik Rai</strong>
-          <span>iPad Pro M2 · 120Hz</span>
-        </div>
+        <button class="home-profile-btn" id="btnHomeProfile" aria-label="Creator Profile &amp; Specs">
+          <div class="avatar-badge">P</div>
+          <div class="home-user-meta">
+            <strong>Pratik Rai</strong>
+            <span>iPad Pro M2 · 120Hz</span>
+          </div>
+        </button>
         <button class="p-icon-btn" id="btnHomeTheme" title="Toggle Theme" aria-label="Toggle Theme">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.3" /><path d="M8 1.8V3M8 13V14.2M1.8 8H3M13 8H14.2M3.6 3.6L4.5 4.5M11.5 11.5L12.4 12.4M12.4 3.6L11.5 4.5M4.5 11.5L3.6 12.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
         </button>
+        <!-- Creator Profile & Build Popover -->
+        <div class="profile-popover hidden" id="profilePopover">
+          <div class="prof-head">
+            <div class="avatar-badge">P</div>
+            <div>
+              <strong>Pratik Rai</strong>
+              <span>Paper for iPad · Design Eng Prototype</span>
+            </div>
+            <button class="p-mini-btn" id="btnCloseProfile">×</button>
+          </div>
+          <div class="prof-specs">
+            <span>120Hz Metal</span><span>0-dep WebGL2</span><span>MCP :4318</span>
+          </div>
+          <div class="prof-actions">
+            <a class="prof-link-btn" href="https://github.com/PratikRai0101/paper-ipad" target="_blank" rel="noopener">View Source on GitHub ↗</a>
+            <button class="prof-link-btn" id="btnProfGuide">Replay Interactive Guide</button>
+            <button class="prof-link-btn" id="btnProfMcp">Universal MCP Setup</button>
+          </div>
+        </div>
       </div>
     </aside>
 
     <main class="home-main">
       <div class="home-header">
         <div>
-          <h1>Recents</h1>
-          <p class="home-sub">Plain HTML, CSS &amp; WebGL2 canvases — synced live over local Paper MCP.</p>
+          <h1 id="homeTitle">Recents</h1>
+          <p class="home-sub" id="homeSubtitle">Plain HTML, CSS &amp; WebGL2 canvases — synced live over local Paper MCP.</p>
         </div>
         <div class="home-actions">
           <button class="p-btn-ghost" id="btnHomeGuide">Guide</button>
@@ -57,11 +78,12 @@
         </div>
       </div>
 
-      <div class="home-section-label hidden" id="savedProjectsHead">Saved on this iPad</div>
-      <div class="projects-grid saved-grid hidden" id="savedProjectsGrid"></div>
+      <div id="homeProjectsSection">
+        <div class="home-section-label hidden" id="savedProjectsHead">Saved on this iPad</div>
+        <div class="projects-grid saved-grid hidden" id="savedProjectsGrid"></div>
 
-      <div class="home-section-label">Fresh Templates</div>
-      <div class="projects-grid" id="projectsGrid">
+        <div class="home-section-label" id="templatesHead">Fresh Templates</div>
+        <div class="projects-grid" id="projectsGrid">
         <button class="project-card" data-open-project="barley">
           <div class="project-preview barley-prev">
             <div class="prev-editorial">
@@ -99,6 +121,13 @@
             <span>Fluted Glass · Liquid Metal · Mesh</span>
           </div>
         </button>
+      </div>
+      </div>
+
+      <!-- Dedicated Live 8-Shader Gallery View (shown when clicking "Shader Kit" in Home sidebar) -->
+      <div class="hidden" id="homeShadersSection">
+        <div class="home-section-label">Live WebGL2 Shaders · Zero Runtime Dependencies</div>
+        <div class="projects-grid" id="homeShadersGrid"></div>
       </div>
     </main>
   </div>

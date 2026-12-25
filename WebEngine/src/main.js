@@ -394,43 +394,151 @@ class PaperApp {
     const btnNext = document.getElementById('btnObNext');
     if (!overlay || !stage) return;
 
+    let obAnimRaf = null;
+    let obShaderCanvas = null;
+
+    const cleanupObVisual = () => {
+      if (obAnimRaf) {
+        cancelAnimationFrame(obAnimRaf);
+        obAnimRaf = null;
+      }
+      if (obShaderCanvas) {
+        this.shaderEngine.unregister(obShaderCanvas);
+        obShaderCanvas = null;
+      }
+    };
+
     const steps = [
       {
         chips: ['120Hz ProMotion', 'M2 3D Hover', '2-Finger Pan'],
         title: 'Real HTML & CSS at 120Hz',
-        body: 'Hover Apple Pencil 2 above any layer for a live CSS X-Ray (padding, flex gaps, OKLCH). Use two fingers to pan and pinch-zoom, 2-finger tap to Undo, and 3-finger tap to Redo.'
+        body: 'Hover Apple Pencil 2 between 2–12mm above any layer for a live CSS X-Ray (padding bands, Flexbox gaps, OKLCH). Two fingers pan & zoom; 2-finger tap undoes, 3-finger tap redoes.',
+        visualHTML: `
+          <div class="ob-xray-card">
+            <div class="ob-xray-pad"></div>
+            <div class="ob-xray-outline"></div>
+            <div class="ob-xray-pill-top">z 3mm · oklch(92% 0.01)</div>
+            <div class="ob-xray-pill-gap">gap: 10px · col</div>
+            <div class="ob-xray-title">Writing that feels like thinking.</div>
+            <div class="ob-xray-btn">Start free trial</div>
+          </div>
+          <div class="ob-pencil-nib"></div>
+        `
       },
       {
-        chips: ['WebGL2 · 0 Deps', 'Tilt + Azimuth', '8 Shaders'],
+        chips: ['8 Live WebGL2 Shaders', 'Tilt + 360° Azimuth', '0 Runtime Deps'],
         title: 'Steer Live Shaders with Pencil Tilt',
-        body: 'Tap the 3D Cube (Shader) tool, hover above any shader card, and tilt your Apple Pencil upright or flatter while twisting its angle to reshape glass ribs and light live.'
+        body: 'Select the 3D Cube (Shader) tool, hover above any shader card, and tilt or twist Apple Pencil 2 to morph glass ribs and specular light live at 60–120fps. Try moving over the preview above!',
+        visualHTML: `
+          <div class="ob-shader-stage" id="obShaderStage">
+            <canvas class="ob-shader-canvas" id="obShaderCanvas"></canvas>
+            <div class="ob-shader-hud" id="obShaderHud">fluted-glass · 132° · tilt 58%</div>
+            <div class="ob-shader-hint">Move pointer / Pencil here to steer live</div>
+            <div class="ob-tilt-pencil" id="obTiltPencil"></div>
+          </div>
+        `,
+        onMount: () => {
+          const canvas = document.getElementById('obShaderCanvas');
+          const box = document.getElementById('obShaderStage');
+          const hud = document.getElementById('obShaderHud');
+          const pen = document.getElementById('obTiltPencil');
+          if (!canvas || !box) return;
+          obShaderCanvas = canvas;
+          this.shaderEngine.register(canvas, { type: 'fluted-glass', angle: 132, tilt: 0.58, intensity: 0.65 });
+          let userSteerUntil = 0;
+
+          box.addEventListener('pointermove', (e) => {
+            const r = box.getBoundingClientRect();
+            const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+            const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
+            const ang = Math.round(nx * 360);
+            const tilt = 0.08 + ny * 0.90;
+            userSteerUntil = performance.now() + 2600;
+            this.shaderEngine.update(canvas, { angle: ang, tilt });
+            if (hud) hud.textContent = `fluted-glass · ${ang}° · tilt ${Math.round(tilt * 100)}%`;
+            if (pen) pen.style.transform = `translateX(${Math.round((nx - 0.5) * 180)}px) rotate(${Math.round((ny - 0.5) * 70)}deg)`;
+          });
+
+          const tick = (now) => {
+            if (!obShaderCanvas) return;
+            if (now > userSteerUntil) {
+              const t = now * 0.0011;
+              const ang = Math.round((132 + Math.sin(t * 0.7) * 85 + 360) % 360);
+              const tilt = 0.16 + (Math.sin(t * 1.15) * 0.5 + 0.5) * 0.76;
+              this.shaderEngine.update(canvas, { angle: ang, tilt });
+              if (hud) hud.textContent = `fluted-glass · ${ang}° · tilt ${Math.round(tilt * 100)}%`;
+              if (pen) pen.style.transform = `rotate(${Math.round((tilt - 0.5) * 68)}deg)`;
+            }
+            obAnimRaf = requestAnimationFrame(tick);
+          };
+          obAnimRaf = requestAnimationFrame(tick);
+        }
       },
       {
-        chips: ['Sketch → Flexbox', 'Force-to-Drill', '2× Tap Wheel'],
+        chips: ['Sketch → Flexbox', 'Force-to-Drill', 'Mid-Air 2× Tap Wheel'],
         title: 'Sketch Real Flex Layouts & Drill Layers',
-        body: 'Draw boxes, divider slashes, pills, or squiggles with Sketch to create real Flexbox DOM. In Pointer mode, press firmer with Pencil 2 to peel down through nested layers.'
+        body: 'Draw boxes, vertical/horizontal slashes (2→3→4 cols), circles, or pills to create real Flexbox DOM. Press firmer or hold to open the Layer Stack, or double-tap Pencil 2 for the customizable Radial Wheel.',
+        visualHTML: `
+          <div class="ob-split-demo">
+            <div class="ob-sketch-card">
+              <div class="ob-sketch-head">Sketched Flex</div>
+              <div class="ob-sketch-cols"><div>Col 1</div><div>Col 2</div></div>
+              <div class="ob-sketch-slash"></div>
+            </div>
+            <div class="ob-drill-demo">
+              <div class="ob-drill-k">LAYER STACK · 4 LAYERS</div>
+              <div class="ob-drill-item">▭ Barley</div>
+              <div class="ob-drill-item" style="padding-left:12px;">↳ Hero</div>
+              <div class="ob-drill-item l2" style="padding-left:18px;">↳ CTA Row</div>
+              <div class="ob-drill-item" style="padding-left:24px;">↳ Start free trial</div>
+            </div>
+          </div>
+        `
       },
       {
-        chips: ['MCP JSON-RPC 2.0', 'Claude · Cursor · Codex', 'Port 4318'],
-        title: 'Connect Any Coding Agent via Paper MCP',
-        body: 'Tap MCP live (bottom left) to connect Claude Code, Cursor, Windsurf, Codex, or any MCP agent over Wi-Fi — and stream live HTML, styles, and shaders straight to your iPad.'
+        chips: ['MCP JSON-RPC 2.0', 'Claude · T3 · Codex · Pi', 'Port 4318'],
+        title: 'One Universal On-Device Paper MCP',
+        body: 'An embedded Swift MCP server runs directly on your iPad at port 4318. Point Claude Code, T3 Code, Cursor, Codex, OpenCode, or Pi at one URL to inspect the live DOM and stream HTML, styles & shaders over Wi-Fi.',
+        visualHTML: `
+          <div class="ob-mcp-demo">
+            <div class="ob-mcp-agent">
+              <strong>AGENT · MCP</strong>
+              <span>paper_get_tree()</span>
+              <span>paper_write_html()</span>
+              <span>paper_apply_shader()</span>
+            </div>
+            <div class="ob-mcp-wire"><div class="ob-mcp-pulse"></div></div>
+            <div class="ob-mcp-ipad">
+              <div style="font-family:var(--font-mono);font-size:8px;color:var(--c-ink-3);">iPad Pro · :4318/mcp</div>
+              <div class="ob-mcp-ipad-card">
+                <strong>Live MCP Card</strong>
+                <span>✓ 200 OK · real DOM</span>
+              </div>
+              <div style="font-family:var(--font-mono);font-size:8px;color:var(--paper-green);">● 120Hz · synced</div>
+            </div>
+          </div>
+        `
       }
     ];
     let idx = 0;
 
     const renderStep = () => {
+      cleanupObVisual();
       const s = steps[idx];
       stage.innerHTML = `
-        <div class="ob-visual">${s.chips.map((c) => `<span class="ob-chip">${c}</span>`).join('')}</div>
+        <div class="ob-visual">${s.visualHTML}</div>
+        <div class="ob-chips-row">${s.chips.map((c) => `<span class="ob-chip">${c}</span>`).join('')}</div>
         <h2>${s.title}</h2>
         <p>${s.body}</p>
       `;
       dots.forEach((d, i) => d.classList.toggle('active', i === idx));
       btnBack.classList.toggle('hidden', idx === 0);
       btnNext.textContent = idx === steps.length - 1 ? 'Start Designing' : 'Next';
+      s.onMount?.();
     };
 
     const closeOb = () => {
+      cleanupObVisual();
       overlay.classList.add('hidden');
       try { localStorage.setItem('paperpad.onboarded', '1'); } catch {}
       this.#syncFloatingExcludedRects();
@@ -457,6 +565,10 @@ class PaperApp {
     document.getElementById('btnSkipOnboarding')?.addEventListener('click', closeOb);
     document.getElementById('btnShowOnboarding')?.addEventListener('click', openOb);
     document.getElementById('btnHomeGuide')?.addEventListener('click', openOb);
+    document.getElementById('btnProfGuide')?.addEventListener('click', () => {
+      document.getElementById('profilePopover')?.classList.add('hidden');
+      openOb();
+    });
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) closeOb();
     });
@@ -807,6 +919,119 @@ class PaperApp {
   }
 
   #bindUI() {
+    // Home Sidebar Navigation: Recents | All Projects | Shader Kit (Live 8-Shader WebGL2 Gallery!)
+    const homeShaderCanvases = [];
+    const clearHomeShaders = () => {
+      while (homeShaderCanvases.length) this.shaderEngine.unregister(homeShaderCanvases.pop());
+    };
+    const renderHomeShaderKit = () => {
+      clearHomeShaders();
+      const grid = document.getElementById('homeShadersGrid');
+      if (!grid) return;
+      const catalog = [
+        { id: 'fluted-glass', label: 'FlutedGlass', angle: 132, tilt: 58, desc: 'Ribbed optical refraction' },
+        { id: 'liquid-metal', label: 'LiquidMetal', angle: 42, tilt: 64, desc: 'Brushed titanium specular' },
+        { id: 'mesh-gradient', label: 'MeshGradient', angle: 110, tilt: 48, desc: 'Wide-gamut warped mesh' },
+        { id: 'halftone-dither', label: 'HalftoneDither', angle: 90, tilt: 52, desc: 'Bayer 4×4 ordered matrix' },
+        { id: 'grain-gradient', label: 'GrainGradient', angle: 35, tilt: 50, desc: 'Analog film grain wash' },
+        { id: 'halftone-cmyk', label: 'HalftoneCMYK', angle: 24, tilt: 42, desc: 'Retro 4-plate print dots' },
+        { id: 'god-rays', label: 'GodRays', angle: 125, tilt: 55, desc: 'Volumetric light shafts' },
+        { id: 'paper-texture', label: 'PaperTexture', angle: 140, tilt: 60, desc: 'Deckled fiber raking light' }
+      ];
+      grid.innerHTML = catalog.map((sh) => `
+        <button class="project-card" data-launch-shader="${sh.id}">
+          <div class="project-preview shader-prev">
+            <canvas class="home-shader-canvas" data-home-sh="${sh.id}" data-ang="${sh.angle}" data-tilt="${sh.tilt}"></canvas>
+            <span class="prev-tag" style="position:absolute;bottom:8px;left:8px;">${sh.id}</span>
+          </div>
+          <div class="project-meta">
+            <strong>${sh.label}</strong>
+            <span>${sh.desc} · WebGL2</span>
+          </div>
+        </button>
+      `).join('');
+
+      grid.querySelectorAll('canvas[data-home-sh]').forEach((c) => {
+        this.shaderEngine.register(c, {
+          type: c.dataset.homeSh,
+          angle: Number(c.dataset.ang || 132),
+          tilt: Number(c.dataset.tilt || 55) / 100,
+          intensity: 0.62
+        });
+        homeShaderCanvases.push(c);
+      });
+
+      grid.querySelectorAll('[data-launch-shader]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const shId = btn.dataset.launchShader;
+          clearHomeShaders();
+          document.getElementById('projectsHome').classList.add('hidden');
+          document.getElementById('paperEditor').classList.remove('hidden');
+          document.getElementById('docName').textContent = 'Shader Kit';
+          this.activePage = 'page2';
+          document.querySelectorAll('#pagesList .page-row').forEach((r) => r.classList.toggle('active', r.dataset.page === 'page2'));
+          this.scene.seedShaderKitPage();
+          const picked = this.worldEl.querySelector(`[data-shader="${shId}"]`);
+          if (picked) this.scene.select(picked);
+          this.tools.setTool('shader');
+          this.fitWorkspace();
+          this.onSceneMutated();
+        });
+      });
+    };
+
+    const setHomeTab = (tab) => {
+      document.querySelectorAll('.home-nav-item[data-hnav]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.hnav === tab);
+      });
+      const titleEl = document.getElementById('homeTitle');
+      const subEl = document.getElementById('homeSubtitle');
+      const projSec = document.getElementById('homeProjectsSection');
+      const shSec = document.getElementById('homeShadersSection');
+      const tplHead = document.getElementById('templatesHead');
+      if (tab === 'shaders') {
+        if (titleEl) titleEl.textContent = 'Shader Kit';
+        if (subEl) subEl.textContent = '8 live zero-dependency GLSL 300 es shaders — click any shader to steer with Apple Pencil tilt.';
+        projSec?.classList.add('hidden');
+        shSec?.classList.remove('hidden');
+        renderHomeShaderKit();
+      } else {
+        clearHomeShaders();
+        shSec?.classList.add('hidden');
+        projSec?.classList.remove('hidden');
+        if (tab === 'projects') {
+          if (titleEl) titleEl.textContent = 'All Projects';
+          if (subEl) subEl.textContent = 'Saved Paper documents on this iPad alongside starter templates.';
+          if (tplHead) tplHead.textContent = 'Starter Templates';
+        } else {
+          if (titleEl) titleEl.textContent = 'Recents';
+          if (subEl) subEl.textContent = 'Plain HTML, CSS & WebGL2 canvases — synced live over local Paper MCP.';
+          if (tplHead) tplHead.textContent = 'Fresh Templates';
+        }
+        window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'listProjects' });
+      }
+      this.tools.emitAudio('snap');
+    };
+    document.querySelectorAll('.home-nav-item[data-hnav]').forEach((btn) => {
+      btn.addEventListener('click', () => setHomeTab(btn.dataset.hnav));
+    });
+
+    // Bottom-Left Creator Profile Popover (Pratik Rai)
+    const profPop = document.getElementById('profilePopover');
+    document.getElementById('btnHomeProfile')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      profPop?.classList.toggle('hidden');
+      this.tools.emitAudio('snap');
+    });
+    document.getElementById('btnCloseProfile')?.addEventListener('click', () => profPop?.classList.add('hidden'));
+    document.getElementById('btnProfMcp')?.addEventListener('click', () => {
+      profPop?.classList.add('hidden');
+      document.getElementById('btnHomeMcp')?.click();
+    });
+    document.getElementById('projectsHome')?.addEventListener('click', (e) => {
+      if (!e.target.closest('.home-foot')) profPop?.classList.add('hidden');
+    });
+
     // Home / Editor navigation + Multi-Project Disk Switcher (captures clean canvas snapshot first!)
     document.getElementById('btnGoHome').addEventListener('click', () => {
       const snap = this.#saveCurrentProjectNow();
