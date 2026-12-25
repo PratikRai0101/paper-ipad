@@ -203,6 +203,31 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             let js = "window.__paperBridge && window.__paperBridge.mcpUpsertHtml(\(self.jsString(id)), \(self.jsString(name)), \(self.jsString(html)));"
             self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
+        mcpServer.onUpdateStyles = { [weak self] nodeId, stylesJSON in
+            guard let self else { return }
+            self.audioEngine.play(.snap)
+            let js = "window.__paperBridge && window.__paperBridge.mcpUpdateStyles(\(self.jsString(nodeId)), \(stylesJSON));"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+        mcpServer.onApplyShader = { [weak self] nodeId, shader, angle, tilt in
+            guard let self else { return }
+            self.audioEngine.play(.commit)
+            let js = "window.__paperBridge && window.__paperBridge.mcpApplyShader(\(self.jsString(nodeId)), \(self.jsString(shader)), \(angle), \(tilt));"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+        mcpServer.onGetTree = { [weak self] completion in
+            guard let self, self.isWebReady else {
+                completion(#"{"ok":false,"nodes":[]}"#)
+                return
+            }
+            self.webView.evaluateJavaScript("window.__paperBridge ? window.__paperBridge.mcpGetTree() : '{\"ok\":false,\"nodes\":[]}'") { result, _ in
+                if let str = result as? String {
+                    completion(str)
+                } else {
+                    completion(#"{"ok":true,"nodes":[]}"#)
+                }
+            }
+        }
     }
 
     private func loadWebEngine() {

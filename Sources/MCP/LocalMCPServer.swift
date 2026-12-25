@@ -2,13 +2,21 @@ import Foundation
 import Network
 
 /// Embedded local HTTP / Paper MCP bridge running directly on the iPad Pro (port 4318).
-/// Lets Claude Code or Cursor on your Mac stream live `.html` artboards straight onto
-/// the iPad Paper canvas over local Wi-Fi or USB.
+/// Exposes:
+/// - GET  /health
+/// - GET  /mcp/tree
+/// - POST /mcp/write_html      { id, name, html }
+/// - POST /mcp/update_styles   { nodeId, styles }
+/// - POST /mcp/apply_shader    { nodeId, shader, angle, tilt }
 final class LocalMCPServer {
     let port: UInt16
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.pratikrai.paperpad.mcp", qos: .userInitiated)
+
     var onWriteHTML: ((_ id: String, _ name: String, _ html: String) -> Void)?
+    var onUpdateStyles: ((_ nodeId: String, _ stylesJSON: String) -> Void)?
+    var onApplyShader: ((_ nodeId: String, _ shader: String, _ angle: Double, _ tilt: Double) -> Void)?
+    var onGetTree: ((_ completion: @escaping (String) -> Void) -> Void)?
 
     init(port: UInt16 = 4318) {
         self.port = port
@@ -19,7 +27,7 @@ final class LocalMCPServer {
         params.allowLocalEndpointReuse = true
         guard let nwPort = NWEndpoint.Port(rawValue: port),
               let listener = try? NWListener(using: params, on: nwPort) else {
-            return "http://127.0.0.1:\(port)/mcp/write_html"
+            return "http://127.0.0.1:\(port)/mcp"
         }
 
         self.listener = listener
@@ -28,12 +36,29 @@ final class LocalMCPServer {
         }
         listener.start(queue: queue)
         let ip = Self.localWiFiIPAddress() ?? "127.0.0.1"
-        return "http://\(ip):\(port)/mcp/write_html"
+        return "http://\(ip):\(port)/mcp"
     }
 
     func stop() {
         listener?.cancel()
         listener = nil
+    }
+
+    private func sendJSON(_ connection: NWConnection, status: String = "200 OK", body: String) {
+        let http = """
+        HTTP/1.1 \(status)\r
+        Content-Type: application/json\r
+        Access-Control-Allow-Origin: *\r
+        Access-Control-Allow-Methods: GET, POST, OPTIONS\r
+        Access-Control-Allow-Headers: Content-Type\r
+        Content-Length: \(body.utf8.count)\r
+        Connection: close\r
+        \r
+        \(body)
+        """
+        connection.send(content: http.data(using: .utf8), completion: .contentProcessed { _ in
+            connection.cancel()
+        })
     }
 
     private func handle(connection: NWConnection) {
@@ -44,44 +69,79 @@ final class LocalMCPServer {
                 return
             }
 
-            let responseBody: String
-            var status = "200 OK"
-
-            if raw.hasPrefix("GET /health") {
-                responseBody = #"{"status":"ok","app":"Paper for iPad","mcp":"ready","port":4318}"#
-            } else if raw.hasPrefix("POST /mcp/write_html"),
-                      let split = raw.range(of: "\r\n\r\n") {
-                let bodyStr = String(raw[split.upperBound...])
-                if let bodyData = bodyStr.data(using: .utf8),
-                   let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
-                   let html = json["html"] as? String {
-                    let id = (json["id"] as? String) ?? "mcp-\(Int(Date().timeIntervalSince1970))"
-                    let name = (json["name"] as? String) ?? "MCP Artboard"
-                    DispatchQueue.main.async {
-                        self.onWriteHTML?(id, name, html)
-                    }
-                    responseBody = #"{"ok":true,"action":"write_html","id":"\#(id)"}"#
-                } else {
-                    status = "400 Bad Request"
-                    responseBody = #"{"ok":false,"error":"Expected JSON {id, name, html}"}"#
-                }
-            } else {
-                status = "404 Not Found"
-                responseBody = #"{"ok":false,"endpoints":["GET /health","POST /mcp/write_html"]}"#
+            if raw.hasPrefix("OPTIONS ") {
+                self.sendJSON(connection, body: "{}")
+                return
             }
 
-            let http = """
-            HTTP/1.1 \(status)\r
-            Content-Type: application/json\r
-            Access-Control-Allow-Origin: *\r
-            Content-Length: \(responseBody.utf8.count)\r
-            Connection: close\r
-            \r
-            \(responseBody)
-            """
-            connection.send(content: http.data(using: .utf8), completion: .contentProcessed { _ in
-                connection.cancel()
-            })
+            if raw.hasPrefix("GET /health") {
+                self.sendJSON(connection, body: #"{"status":"ok","app":"Paper for iPad","mcp":"ready","port":4318,"tools":["write_html","update_styles","apply_shader","tree"]}"#)
+                return
+            }
+
+            if raw.hasPrefix("GET /mcp/tree") {
+                guard let onGetTree = self.onGetTree else {
+                    self.sendJSON(connection, body: #"{"ok":true,"nodes":[]}"#)
+                    return
+                }
+                DispatchQueue.main.async {
+                    onGetTree { treeJSON in
+                        self.sendJSON(connection, body: treeJSON)
+                    }
+                }
+                return
+            }
+
+            guard let split = raw.range(of: "\r\n\r\n") else {
+                self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Missing HTTP body"}"#)
+                return
+            }
+            let bodyStr = String(raw[split.upperBound...])
+            guard let bodyData = bodyStr.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] else {
+                self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Invalid JSON body"}"#)
+                return
+            }
+
+            if raw.hasPrefix("POST /mcp/write_html") {
+                guard let html = json["html"] as? String else {
+                    self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Missing html"}"#)
+                    return
+                }
+                let id = (json["id"] as? String) ?? "mcp-\(Int(Date().timeIntervalSince1970))"
+                let name = (json["name"] as? String) ?? "MCP Artboard"
+                DispatchQueue.main.async { self.onWriteHTML?(id, name, html) }
+                self.sendJSON(connection, body: #"{"ok":true,"action":"write_html","id":"\#(id)"}"#)
+                return
+            }
+
+            if raw.hasPrefix("POST /mcp/update_styles") {
+                guard let nodeId = json["nodeId"] as? String,
+                      let styles = json["styles"] as? [String: Any],
+                      let stylesData = try? JSONSerialization.data(withJSONObject: styles),
+                      let stylesJSON = String(data: stylesData, encoding: .utf8) else {
+                    self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Expected {nodeId, styles}"}"#)
+                    return
+                }
+                DispatchQueue.main.async { self.onUpdateStyles?(nodeId, stylesJSON) }
+                self.sendJSON(connection, body: #"{"ok":true,"action":"update_styles","nodeId":"\#(nodeId)"}"#)
+                return
+            }
+
+            if raw.hasPrefix("POST /mcp/apply_shader") {
+                guard let nodeId = json["nodeId"] as? String,
+                      let shader = json["shader"] as? String else {
+                    self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Expected {nodeId, shader, angle?, tilt?}"}"#)
+                    return
+                }
+                let angle = (json["angle"] as? Double) ?? 132.0
+                let tilt = (json["tilt"] as? Double) ?? 58.0
+                DispatchQueue.main.async { self.onApplyShader?(nodeId, shader, angle, tilt) }
+                self.sendJSON(connection, body: #"{"ok":true,"action":"apply_shader","nodeId":"\#(nodeId)","shader":"\#(shader)"}"#)
+                return
+            }
+
+            self.sendJSON(connection, status: "404 Not Found", body: #"{"ok":false,"endpoints":["GET /health","GET /mcp/tree","POST /mcp/write_html","POST /mcp/update_styles","POST /mcp/apply_shader"]}"#)
         }
     }
 

@@ -1005,6 +1005,50 @@ class PaperApp {
           <div>✓ mcp.write_html("${name}") · live</div>
           <div>✓ layout_reflow() · 1.2ms</div>
         `;
+      },
+      mcpUpdateStyles: (nodeId, styles) => {
+        const el = this.worldEl.querySelector(`[data-node-id="${nodeId}"]`) || this.scene.selectedEl;
+        if (!el || !styles) return false;
+        this.scene.snapshot();
+        Object.assign(el.style, styles);
+        this.scene.select(el);
+        const traceCard = document.getElementById('mcpTraceCard');
+        traceCard.classList.remove('hidden');
+        document.getElementById('mcpTraceLines').innerHTML = `
+          <div>✓ mcp.update_styles("${el.dataset.label || nodeId}")</div>
+          <div>✓ keys: ${Object.keys(styles).join(', ')}</div>
+        `;
+        return true;
+      },
+      mcpApplyShader: (nodeId, shader, angle = 132, tilt = 58) => {
+        const el = this.worldEl.querySelector(`[data-node-id="${nodeId}"]`) || this.scene.selectedEl;
+        if (!el) return false;
+        this.scene.applyShaderToNode(el, shader, angle, tilt);
+        this.scene.select(el);
+        const traceCard = document.getElementById('mcpTraceCard');
+        traceCard.classList.remove('hidden');
+        document.getElementById('mcpTraceLines').innerHTML = `
+          <div>✓ mcp.apply_shader("${shader}", { angle: ${Math.round(angle)} })</div>
+          <div>✓ WebGL2 live on iPad Pro</div>
+        `;
+        return true;
+      },
+      mcpGetTree: () => {
+        const nodes = this.scene.getNodeTree().map((n) => {
+          const r = n.el.getBoundingClientRect();
+          return {
+            nodeId: n.id,
+            label: n.label,
+            depth: n.depth,
+            tag: n.el.tagName.toLowerCase(),
+            isArtboard: n.isArtboard,
+            isComponent: n.isComponent,
+            shader: n.el.dataset.shader || null,
+            width: Math.round(r.width / this.camera.scale),
+            height: Math.round(r.height / this.camera.scale)
+          };
+        });
+        return JSON.stringify({ ok: true, page: this.activePage, count: nodes.length, nodes });
       }
     };
   }
