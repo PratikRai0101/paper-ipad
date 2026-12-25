@@ -546,6 +546,21 @@ class PaperApp {
     this.tools.renderOverlay();
   }
 
+  /** Ultra-fast 120fps update path during live resize/drag — updates only overlay + 4 numeric inputs (no Layers/OKLCH/Code DOM thrash!) */
+  onFastGeometryMove(el) {
+    if (el) {
+      const inpX = document.getElementById('inpX');
+      const inpY = document.getElementById('inpY');
+      const inpW = document.getElementById('inpW');
+      const inpH = document.getElementById('inpH');
+      if (inpX) inpX.value = Math.round(parseFloat(el.style.left) || 0);
+      if (inpY) inpY.value = Math.round(parseFloat(el.style.top) || 0);
+      if (inpW) inpW.value = el.style.width ? Math.round(parseFloat(el.style.width)) : 'Fit';
+      if (inpH) inpH.value = el.style.height ? Math.round(parseFloat(el.style.height)) : 'Fit';
+    }
+    this.tools.renderOverlay();
+  }
+
   onSceneMutated() {
     this.renderLayersTree();
     this.syncInspectorValues();
@@ -1186,11 +1201,15 @@ class PaperApp {
       const bp = Number(b.dataset.bp);
       this.scene.snapshot();
       document.querySelectorAll('#breakpointStrip button').forEach((x) => x.classList.toggle('active', x === b));
+      targetAb.classList.add('animating-bp');
       targetAb.style.width = `${bp}px`;
       this.scene.select(targetAb);
       this.tools.emitAudio('snap');
       this.showToast(`Responsive reflow: ${b.textContent} (${bp}px)`);
-      setTimeout(() => this.tools.renderOverlay(), 260);
+      setTimeout(() => {
+        targetAb.classList.remove('animating-bp');
+        this.tools.renderOverlay();
+      }, 260);
     });
 
     // Multi-Select Action Bar (Group Flex Row / Col, Align Top, Delete All)
@@ -1456,6 +1475,16 @@ class PaperApp {
       }
     };
 
+    // Globally clear any stuck hover X-Ray or tooltip whenever a tap/contact starts anywhere in the app
+    document.addEventListener('pointerdown', () => {
+      document.getElementById('pencilTooltip')?.classList.remove('visible');
+      if (this.tools.hoverState.active) {
+        this.tools.hoverState.active = false;
+        this.tools.hoverState.target = null;
+        this.tools._lastHoverRenderKey = '';
+      }
+    }, true);
+
     this.stageEl.addEventListener('pointerdown', (e) => {
       // Multi-touch (2-finger pan/pinch) immediately cancels any single-pointer drag or marquee!
       if (!e.isPrimary) {
@@ -1597,14 +1626,25 @@ class PaperApp {
         const wasAlreadySelected = (this.scene.selectedEl === hit);
         this.scene.select(hit);
         const parentAb = hit.closest('.paper-artboard');
+        // Immediate Force-to-Drill if user presses firmly onto a nested element with Apple Pencil 2
+        if (e.pointerType === 'pen' && e.pressure >= 0.40 && parentAb) {
+          const mapped = Math.min(1, Math.max(0, (e.pressure - 0.34) / 0.50));
+          forceDrilling = true;
+          this.tools.handleForceDrill(e.clientX, e.clientY, mapped, 'began');
+          return;
+        }
         if (parentAb) {
           startX = e.clientX; startY = e.clientY;
           dragMoved = false;
-          // 1. Artboard title or Artboard background -> drag the whole Artboard immediately
+          // 1. Artboard title or Artboard background -> drag the whole Artboard immediately (after 5px if pen so Force-to-Drill still works!)
           if (e.target.classList.contains('ab-label') || hit.classList.contains('paper-artboard')) {
             origTx = parseFloat(parentAb.style.left) || 0;
             origTy = parseFloat(parentAb.style.top) || 0;
-            dragArtboard = parentAb;
+            if (e.pointerType === 'pen' && !e.target.classList.contains('ab-label')) {
+              pendingDragAb = parentAb;
+            } else {
+              dragArtboard = parentAb;
+            }
           // 2. Child layer ALREADY selected (via tap or Force-to-Drill) -> drag ONLY this child independently!
           } else if (wasAlreadySelected) {
             origTx = parseFloat(hit.style.left) || 0;
@@ -1661,7 +1701,7 @@ class PaperApp {
           resizing.el.style.left = `${Math.round(nl)}px`;
           resizing.el.style.top = `${Math.round(nt)}px`;
         }
-        this.onSceneMutated();
+        this.onFastGeometryMove(resizing.el);
         return;
       }
       if (marqueeStart) {
@@ -1686,15 +1726,18 @@ class PaperApp {
         }
         return;
       }
-      // Pure WebKit Apple Pencil 2 Force-to-Drill (zero UIKit gesture blocking!)
+      // Pure WebKit Apple Pencil 2 Force-to-Drill (natural 0.34+ pressure threshold, remapped 0..1 across DOM stack)
       if (e.pointerType === 'pen' && this.tools.activeTool === 'select' && !dragArtboard && !dragChild && (pendingDragAb || pendingDragChild || forceDrilling)) {
         const movedDist = Math.hypot(e.clientX - startX, e.clientY - startY);
-        if ((forceDrilling || movedDist < 12) && e.pressure >= 0.52) {
+        const sensorEl = document.getElementById('pencilSensorLive');
+        if (sensorEl) sensorEl.textContent = `pressure ${e.pressure.toFixed(2)} · move ${Math.round(movedDist)}px`;
+        if ((forceDrilling || movedDist < 14) && e.pressure >= 0.34) {
           pendingDragAb = null;
           pendingDragChild = null;
           const phase = forceDrilling ? 'moved' : 'began';
           forceDrilling = true;
-          this.tools.handleForceDrill(e.clientX, e.clientY, Math.min(1, e.pressure), phase);
+          const mapped = Math.min(1, Math.max(0, (e.pressure - 0.34) / 0.50));
+          this.tools.handleForceDrill(e.clientX, e.clientY, mapped, phase);
           return;
         }
       }
@@ -1755,7 +1798,7 @@ class PaperApp {
         }
         dragChild.style.left = `${nx}px`;
         dragChild.style.top = `${ny}px`;
-        this.onSceneMutated();
+        this.onFastGeometryMove(dragChild);
         return;
       }
       if (pendingDragAb && Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
@@ -1823,7 +1866,7 @@ class PaperApp {
 
         dragArtboard.style.left = `${nx}px`;
         dragArtboard.style.top = `${ny}px`;
-        this.onSceneMutated();
+        this.onFastGeometryMove(dragArtboard);
         return;
       }
       // On iPadOS native host, UIHoverGestureRecognizer owns hover (never overwrite real M2 sensors with desktop sliders!)
@@ -1841,6 +1884,7 @@ class PaperApp {
         pendingEditText = null;
         startInlineTextEdit(el);
       }
+      const didGeomChange = Boolean(resizing || dragMoved);
       pendingDragAb = null;
       pendingDragChild = null;
       dragChild = null;
@@ -1851,6 +1895,10 @@ class PaperApp {
       if (resizing) {
         resizing = null;
         this.tools.emitAudio('snap');
+      }
+      if (didGeomChange) {
+        dragMoved = false;
+        this.onSceneMutated();
       }
       if (creatingBox) {
         const r = this.tools.draftRect;

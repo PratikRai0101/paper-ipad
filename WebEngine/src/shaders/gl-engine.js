@@ -352,7 +352,7 @@ export class PaperShaderEngine {
       depth: false,
       stencil: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true
+      preserveDrawingBuffer: false
     });
 
     if (gl) {
@@ -402,10 +402,7 @@ export class PaperShaderEngine {
     if (patch.intensity != null) inst.intensity = patch.intensity;
     if (patch.speed != null) inst.speed = Math.max(0, Math.min(3, Number(patch.speed)));
     if (patch.tintHex !== undefined) this.#applyTintHex(inst, patch.tintHex);
-    // Draw immediately on the spot so Pencil tilt/azimuth & tint/speed steering has zero rAF queue latency
-    if (canvas.isConnected) {
-      this.#renderInstance(inst, inst.phaseSec);
-    }
+    // Let the single vsync rAF renderAll() pass draw once per frame (zero double-draw stutter!)
   }
 
   renderAll(nowMs) {
@@ -415,6 +412,7 @@ export class PaperShaderEngine {
         this.instances.delete(canvas);
         continue;
       }
+      if (canvas.offsetWidth === 0 || canvas.offsetHeight === 0) continue;
       const dt = Math.min(0.05, Math.max(0, (nowMs - (inst.lastFrameMs || nowMs)) * 0.001));
       inst.lastFrameMs = nowMs;
       inst.phaseSec += dt * (inst.speed ?? 1.0);

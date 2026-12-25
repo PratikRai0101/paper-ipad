@@ -713,13 +713,19 @@ button, input, select { font-family: inherit; }
 .sel-outline.component { border-color: var(--paper-magenta); }
 .sel-handle {
   position: absolute;
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   background: #FFFFFF;
   border: 1.5px solid var(--paper-blue-text);
   pointer-events: auto;
-  border-radius: 1.5px;
+  border-radius: 2px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+/* Invisible 37x37px Apple Pencil / touch hit target around every 9x9px corner handle */
+.sel-handle::after {
+  content: '';
+  position: absolute;
+  inset: -14px;
 }
 .sel-handle[data-handle="nw"], .sel-handle[data-handle="se"] { cursor: nwse-resize; }
 .sel-handle[data-handle="ne"], .sel-handle[data-handle="sw"] { cursor: nesw-resize; }
@@ -1397,10 +1403,12 @@ button, input, select { font-family: inherit; }
 .ob-dots i.active { width: 18px; background: var(--paper-blue-fill); }
 .ob-nav-btns { display: flex; align-items: center; gap: 6px; }
 
-/* Responsive Breakpoint Strip + Smooth CSS Reflow */
+/* Responsive Breakpoint Strip + Smooth CSS Reflow (only transition during breakpoint clicks — NEVER during live Pencil resize!) */
 .paper-artboard {
-  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
   container-type: inline-size;
+}
+.paper-artboard.animating-bp {
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .bp-strip {
   display: grid;

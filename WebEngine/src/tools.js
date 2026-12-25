@@ -63,6 +63,8 @@ export class PencilTools {
     if (phase === 'ended') {
       const wasActive = this.hoverState.active;
       this.hoverState.active = false;
+      this.hoverState.target = null;
+      this._lastHoverRenderKey = '';
       tipEl?.classList.remove('visible');
       if (wasActive) this.renderOverlay();
       return;
@@ -94,6 +96,8 @@ export class PencilTools {
       tipEl.classList.add('visible');
       if (this.hoverState.active) {
         this.hoverState.active = false;
+        this.hoverState.target = null;
+        this._lastHoverRenderKey = '';
         this.renderOverlay();
       }
       return;

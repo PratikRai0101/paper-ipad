@@ -137,10 +137,10 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         default: phase = "ended"
         }
 
-        // Coalesce hover IPC to 120Hz (8ms) for fluid, zero-lag Pencil hover & shader tilt,
-        // while always delivering .began and .ended immediately so nothing ever sticks.
+        // Coalesce hover IPC to ~83Hz (12ms) so WebKit never queues overlapping evaluateJavaScript frames
+        // (eliminating WebGL micro-stutter during rapid Pencil tilt) while delivering .began/.ended immediately.
         let now = CACurrentMediaTime()
-        if phase == "moved" && (now - lastHoverDispatchTime) < 0.008 {
+        if phase == "moved" && (now - lastHoverDispatchTime) < 0.012 {
             return
         }
         lastHoverDispatchTime = now
