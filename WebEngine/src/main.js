@@ -129,7 +129,10 @@ class PaperApp {
       if (!data || !data.pages) return;
       // Clear undo/redo history so previous project states can NEVER leak into this project!
       this.scene.clearHistory();
-      if (data.name) document.getElementById('docName').textContent = data.name;
+      if (data.name) {
+        document.getElementById('docName').textContent = data.name;
+        this._lastSavedDocName = data.name;
+      }
       if (data.theme) document.body.dataset.theme = data.theme;
       if (Array.isArray(data.tokens) && data.tokens.length) {
         this.scene.tokens = data.tokens;
@@ -1107,6 +1110,7 @@ class PaperApp {
         } else {
           this.scene.clearHistory();
           document.getElementById('docName').textContent = name;
+          this._lastSavedDocName = name;
           this.pageSnapshots = {};
           this.activePage = 'page1';
           this.#rebuildPagesList(null);
@@ -1126,6 +1130,7 @@ class PaperApp {
 
       this.scene.clearHistory();
       document.getElementById('docName').textContent = name;
+      this._lastSavedDocName = name;
       this.pageSnapshots = {};
       this.activePage = 'page1';
       this.#rebuildPagesList(null);
@@ -1139,6 +1144,32 @@ class PaperApp {
       this.#saveCurrentProjectNow();
       this.showToast(`Created "${name}"`);
     });
+
+    // Rename project in-place on disk instead of leaving an orphaned duplicate
+    const docNameEl = document.getElementById('docName');
+    if (docNameEl) {
+      this._lastSavedDocName = docNameEl.textContent?.trim() || 'Barley';
+      docNameEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          docNameEl.blur();
+        }
+      });
+      docNameEl.addEventListener('blur', () => {
+        const nextName = docNameEl.textContent?.trim() || 'Untitled';
+        docNameEl.textContent = nextName;
+        const prevName = this._lastSavedDocName;
+        if (prevName && prevName !== nextName) {
+          this._lastSavedDocName = nextName;
+          window.webkit?.messageHandlers?.paperNative?.postMessage({
+            type: 'renameProject',
+            oldName: prevName,
+            newName: nextName
+          });
+          this.#saveCurrentProjectNow();
+        }
+      });
+    }
 
     // Export & Native iPadOS Share Sheet Popover
     const exportPop = document.getElementById('exportPopover');
@@ -2541,6 +2572,7 @@ class PaperApp {
       openNewProject: (name) => {
         this.scene.clearHistory();
         document.getElementById('docName').textContent = name;
+        this._lastSavedDocName = name;
         const key = this._pendingTemplateKey || (name === 'Sunlight App' ? 'sunlight' : (name === 'Shader Kit' ? 'shaders' : 'barley'));
         this._pendingTemplateKey = null;
         this.pageSnapshots = {};

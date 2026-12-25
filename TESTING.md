@@ -62,14 +62,16 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 - Every edit auto-saves after ~450ms to `Documents/PaperProjects/<ProjectName>/` as both `index.html` (plain HTML you can inspect in the **Apple Files** app under *On My iPad → Paper*) and `project.paper.json`.
 - Force-quit and reopen Paper — your artboards, edits, pages, and theme automatically restore where you left off.
 
-## 8. Live Mac-to-iPad Paper MCP Streaming (Claude Code / Cursor)
-1. Tap **`MCP live`** in the bottom-left footer of Paper on your iPad to see your iPad’s LAN URL (e.g. `http://192.168.1.42:4318/mcp`).
+## 8. Live Mac-to-iPad Paper MCP Streaming (Any MCP Agent)
+1. Tap **`MCP live`** in the bottom-left footer of Paper on your iPad to view your iPad’s LAN Streamable HTTP endpoint (`http://<YOUR_IPAD_IP>:4318/mcp`) and per-session **Bearer token** (`paper_...`).
 2. **Quick terminal smoke test from your Mac:**
    ```bash
-   ./scripts/test-mcp-push.sh <YOUR_IPAD_IP>
+   ./scripts/test-mcp-push.sh <YOUR_IPAD_IP> <SESSION_TOKEN>
    ```
-3. **Connect Claude Code directly to your iPad Pro:**
+3. **Connect directly via Streamable HTTP (Claude Code, Cursor, T3 Code, Pi, Windsurf, Codex):**
+   Tap **`Copy JSON`** in the `MCP live` popover (includes the `Authorization: Bearer <SESSION_TOKEN>` header).
+4. **Optional stdio bridge (for stdio-only MCP clients):**
    ```bash
-   claude mcp add paper-ipad -- node "$(pwd)/scripts/paper-ipad-mcp.mjs" <YOUR_IPAD_IP>
+   PAPER_MCP_TOKEN=<SESSION_TOKEN> claude mcp add paper-ipad -- node "$(pwd)/scripts/paper-ipad-mcp.mjs" <YOUR_IPAD_IP> <SESSION_TOKEN>
    ```
-   Claude can then call `paper_get_tree`, `paper_write_html`, `paper_update_styles`, and `paper_apply_shader` live onto your iPad screen over Wi-Fi.
+   Your agent can then call `paper_get_tree`, `paper_get_selection`, `paper_write_html`, `paper_update_styles`, and `paper_apply_shader` live against your iPad canvas over Wi-Fi.

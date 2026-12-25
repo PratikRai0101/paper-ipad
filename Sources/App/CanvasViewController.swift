@@ -549,7 +549,10 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             if let name = body["name"] as? String,
                let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
-                projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML)
+                if let err = projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML) {
+                    let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString(err)));"
+                    webView.evaluateJavaScript(js, completionHandler: nil)
+                }
                 let now = CACurrentMediaTime()
                 if let rectDict = body["rect"] as? [String: Double],
                    (now - lastAutoThumbTime) > 6.0 {
@@ -557,11 +560,22 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                     captureCanvasThumbnail(projectName: name, rectDict: rectDict, completion: nil)
                 }
             }
+        case "renameProject":
+            if let oldName = body["oldName"] as? String,
+               let newName = body["newName"] as? String {
+                if let err = projectStore.renameProject(from: oldName, to: newName) {
+                    let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString(err)));"
+                    webView.evaluateJavaScript(js, completionHandler: nil)
+                }
+            }
         case "captureThumbnailAndGoHome":
             let name = (body["name"] as? String) ?? "Barley"
             if let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
-                projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML)
+                if let err = projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML) {
+                    let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString(err)));"
+                    webView.evaluateJavaScript(js, completionHandler: nil)
+                }
             }
             let rectDict = body["rect"] as? [String: Double]
             captureCanvasThumbnail(projectName: name, rectDict: rectDict) { [weak self] in

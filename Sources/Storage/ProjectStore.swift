@@ -36,12 +36,13 @@ final class ProjectStore {
         try? jpegData.write(to: url, options: .atomic)
     }
 
-    /// Saves a project snapshot (plain .html for Apple Files inspection + JSON state for lossless restore)
-    func save(projectName: String, stateJSON: String, plainHTML: String) {
+    /// Saves a project snapshot (plain .html for Apple Files inspection + JSON state for lossless restore).
+    /// Returns nil on success or a human-readable error message on disk failure.
+    @discardableResult
+    func save(projectName: String, stateJSON: String, plainHTML: String) -> String? {
         let dir = projectDir(named: projectName)
         let stateURL = dir.appendingPathComponent("project.paper.json")
         let htmlURL = dir.appendingPathComponent("index.html")
-        try? stateJSON.data(using: .utf8)?.write(to: stateURL, options: .atomic)
         let fullHTML = """
         <!DOCTYPE html>
         <html lang="en">
@@ -60,8 +61,37 @@ final class ProjectStore {
         </body>
         </html>
         """
-        try? fullHTML.data(using: .utf8)?.write(to: htmlURL, options: .atomic)
-        UserDefaults.standard.set(projectName, forKey: "paper.lastProject")
+        do {
+            try Data(stateJSON.utf8).write(to: stateURL, options: .atomic)
+            try Data(fullHTML.utf8).write(to: htmlURL, options: .atomic)
+            UserDefaults.standard.set(projectName, forKey: "paper.lastProject")
+            return nil
+        } catch {
+            return "Could not save \"\(projectName)\": \(error.localizedDescription)"
+        }
+    }
+
+    /// Renames a project folder on disk so renaming in the header doesn't leave an orphaned duplicate.
+    @discardableResult
+    func renameProject(from oldName: String, to newName: String) -> String? {
+        let safeOld = oldName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "[^A-Za-z0-9._ -]", with: "-", options: .regularExpression)
+        let safeNew = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "[^A-Za-z0-9._ -]", with: "-", options: .regularExpression)
+        guard !safeOld.isEmpty, !safeNew.isEmpty, safeOld != safeNew else { return nil }
+        let oldDir = rootDir.appendingPathComponent(safeOld, isDirectory: true)
+        let newDir = rootDir.appendingPathComponent(safeNew, isDirectory: true)
+        guard fm.fileExists(atPath: oldDir.path) else { return nil }
+        do {
+            if fm.fileExists(atPath: newDir.path) {
+                try fm.removeItem(at: newDir)
+            }
+            try fm.moveItem(at: oldDir, to: newDir)
+            UserDefaults.standard.set(newName, forKey: "paper.lastProject")
+            return nil
+        } catch {
+            return "Could not rename project: \(error.localizedDescription)"
+        }
     }
 
     func loadProjectState(named projectName: String) -> String? {
