@@ -433,6 +433,10 @@ class PaperApp {
     const openOb = () => {
       idx = 0;
       renderStep();
+      // Show Onboarding over the Projects Home dashboard so finishing lands cleanly on Home
+      document.getElementById('paperEditor')?.classList.add('hidden');
+      document.getElementById('projectsHome')?.classList.remove('hidden');
+      window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'listProjects' });
       overlay.classList.remove('hidden');
       this.#syncFloatingExcludedRects();
     };
@@ -446,6 +450,7 @@ class PaperApp {
     });
     document.getElementById('btnSkipOnboarding')?.addEventListener('click', closeOb);
     document.getElementById('btnShowOnboarding')?.addEventListener('click', openOb);
+    document.getElementById('btnHomeGuide')?.addEventListener('click', openOb);
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) closeOb();
     });
@@ -1222,6 +1227,7 @@ class PaperApp {
       this.onSceneMutated();
       this.showToast('Aligned top edges');
     });
+    document.getElementById('btnClearMulti')?.addEventListener('click', clearMultiSelect);
     document.getElementById('btnMultiDelete')?.addEventListener('click', () => {
       const items = this.tools.multiSelected.filter((el) => el.isConnected);
       if (!items.length) return;
@@ -1436,9 +1442,34 @@ class PaperApp {
       }
     });
 
+    const resetPointerModes = () => {
+      draggingPan = false;
+      dragArtboard = null;
+      pendingDragAb = null;
+      dragChild = null;
+      pendingDragChild = null;
+      scrubShader = null;
+      resizing = null;
+      creatingBox = null;
+      marqueeStart = null;
+      if (this.tools.marqueeRect || this.tools.draftRect || this.tools.snapGuides.length) {
+        this.tools.marqueeRect = null;
+        this.tools.draftRect = null;
+        this.tools.snapGuides = [];
+        this._lastSnapKey = '';
+        this.tools.renderOverlay();
+      }
+    };
+
     this.stageEl.addEventListener('pointerdown', (e) => {
+      // Multi-touch (2-finger pan/pinch) immediately cancels any single-pointer drag or marquee!
+      if (!e.isPrimary) {
+        resetPointerModes();
+        return;
+      }
       if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
       if (e.target.closest('[data-inline-editing="true"]')) return;
+      resetPointerModes();
       this.tools.hideRadial();
       document.getElementById('feedbackPopover')?.classList.add('hidden');
       document.getElementById('exportPopover')?.classList.add('hidden');
@@ -1591,10 +1622,10 @@ class PaperApp {
         this.tools.multiSelected = [];
         document.getElementById('multiSelectBar')?.classList.add('hidden');
         this.scene.select(null);
-        // Drag on empty canvas in Select mode -> rubber-band marquee multi-select!
-        if (this.tools.activeTool === 'select') {
+        // Drag on empty canvas in Select mode -> rubber-band marquee multi-select (single primary pointer only!)
+        if (this.tools.activeTool === 'select' && e.isPrimary) {
           const sr2 = this.stageEl.getBoundingClientRect();
-          marqueeStart = { sx: e.clientX - sr2.left, sy: e.clientY - sr2.top };
+          marqueeStart = { sx: e.clientX - sr2.left, sy: e.clientY - sr2.top, pointerId: e.pointerId };
         }
       }
     });
@@ -1631,6 +1662,13 @@ class PaperApp {
         return;
       }
       if (marqueeStart) {
+        // Safety guard: never stay stuck if pen/mouse lifted/hovered (buttons === 0) or changed pointerId
+        if (!e.isPrimary || e.pointerId !== marqueeStart.pointerId || (e.pointerType !== 'touch' && e.buttons === 0)) {
+          marqueeStart = null;
+          this.tools.marqueeRect = null;
+          this.tools.renderOverlay();
+          return;
+        }
         const sr = this.stageEl.getBoundingClientRect();
         const cx = e.clientX - sr.left;
         const cy = e.clientY - sr.top;
@@ -1638,7 +1676,7 @@ class PaperApp {
         const ry = Math.min(marqueeStart.sy, cy);
         const rw = Math.abs(cx - marqueeStart.sx);
         const rh = Math.abs(cy - marqueeStart.sy);
-        if (rw > 6 || rh > 6) {
+        if (rw > 12 || rh > 12) {
           this.tools.marqueeRect = { x: rx, y: ry, w: rw, h: rh };
           const hitAbs = [...this.worldEl.querySelectorAll('.paper-artboard')].filter((ab) => {
             const r = ab.getBoundingClientRect();
@@ -1800,26 +1838,6 @@ class PaperApp {
         resizing = null;
         this.tools.emitAudio('snap');
       }
-      if (marqueeStart) {
-        const sr = this.stageEl.getBoundingClientRect();
-        const cx = e.clientX - sr.left;
-        const cy = e.clientY - sr.top;
-        const rx = Math.min(marqueeStart.sx, cx);
-        const ry = Math.min(marqueeStart.sy, cy);
-        const rw = Math.abs(cx - marqueeStart.sx);
-        const rh = Math.abs(cy - marqueeStart.sy);
-        if (rw > 6 || rh > 6) {
-          this.tools.marqueeRect = { x: rx, y: ry, w: rw, h: rh };
-          const hitAbs = [...this.worldEl.querySelectorAll('.paper-artboard')].filter((ab) => {
-            const r = ab.getBoundingClientRect();
-            const ax = r.left - sr.left, ay = r.top - sr.top;
-            return ax < rx + rw && ax + r.width > rx && ay < ry + rh && ay + r.height > ry;
-          });
-          this.tools.multiSelected = hitAbs;
-          this.tools.renderOverlay();
-        }
-        return;
-      }
       if (creatingBox) {
         const r = this.tools.draftRect;
         this.tools.draftRect = null;
@@ -1849,6 +1867,7 @@ class PaperApp {
           this.tools.multiSelected = [];
           bar?.classList.add('hidden');
         } else {
+          this.tools.multiSelected = [];
           bar?.classList.add('hidden');
         }
         this.tools.renderOverlay();
@@ -1864,6 +1883,13 @@ class PaperApp {
       dragArtboard = null;
       scrubShader = null;
     });
+
+    // CRITICAL for iPadOS: clear all active drag/marquee modes on pointercancel or window blur so nothing ever locks!
+    window.addEventListener('pointercancel', () => {
+      if (this.tools.isDrawing) this.tools.endStroke();
+      resetPointerModes();
+    });
+    window.addEventListener('blur', () => resetPointerModes());
 
     // Smooth Trackpad Pinch & Pan
     this.stageEl.addEventListener('wheel', (e) => {

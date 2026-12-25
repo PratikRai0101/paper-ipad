@@ -51,6 +51,7 @@
           <p class="home-sub">Plain HTML, CSS &amp; WebGL2 canvases — synced live over local Paper MCP.</p>
         </div>
         <div class="home-actions">
+          <button class="p-btn-ghost" id="btnHomeGuide">Guide</button>
           <button class="p-btn-secondary" id="btnHomeMcp">Connect MCP</button>
           <button class="p-btn-primary" id="btnNewFile">+ New file</button>
         </div>
@@ -59,7 +60,7 @@
       <div class="home-section-label hidden" id="savedProjectsHead">Saved on this iPad</div>
       <div class="projects-grid saved-grid hidden" id="savedProjectsGrid"></div>
 
-      <div class="home-section-label">Starter Workspaces</div>
+      <div class="home-section-label">Fresh Templates</div>
       <div class="projects-grid" id="projectsGrid">
         <button class="project-card" data-open-project="barley">
           <div class="project-preview barley-prev">
@@ -395,6 +396,7 @@
         <button class="ms-btn primary" id="btnGroupCol">Group Flex Col</button>
         <button class="ms-btn" id="btnAlignTop">Align Top</button>
         <button class="ms-btn danger" id="btnMultiDelete">Delete</button>
+        <button class="p-mini-btn" id="btnClearMulti" title="Clear Selection">×</button>
       </div>
 
       <!-- Export & Native iPadOS Share Sheet Popover -->
