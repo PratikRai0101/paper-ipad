@@ -509,6 +509,30 @@ export class PaperScene {
     return true;
   }
 
+  /** Reorders selected Flex child earlier/later, or moves Artboard forward/back in DOM order */
+  reorderSelected(direction) {
+    const sel = this.selectedEl;
+    if (!sel || !sel.parentElement) return false;
+    const parent = sel.parentElement;
+    const siblings = [...parent.children].filter((c) => !c.classList.contains('ab-label') && c.tagName !== 'CANVAS');
+    const idx = siblings.indexOf(sel);
+    if (idx < 0) return false;
+
+    if (direction === 'up' && idx > 0) {
+      this.snapshot();
+      parent.insertBefore(sel, siblings[idx - 1]);
+      this.onChange('reorder');
+      return true;
+    }
+    if (direction === 'down' && idx < siblings.length - 1) {
+      this.snapshot();
+      parent.insertBefore(siblings[idx + 1], sel);
+      this.onChange('reorder');
+      return true;
+    }
+    return false;
+  }
+
   addCommentPin(worldX, worldY, targetNode, onApplyMcp) {
     const num = this.worldEl.querySelectorAll('.comment-pin').length + 1;
     const pin = document.createElement('div');

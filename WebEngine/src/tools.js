@@ -21,6 +21,7 @@ export class PencilTools {
     this.hoverState = { x: 0, y: 0, z: 0.28, alt: 46, az: 132, active: false, target: null };
     this.drillState = { active: false, stack: [], level: 0, force: 0 };
     this.draftRect = null;
+    this.snapGuides = [];
     this.lassoTarget = null;
     this.lastSnapAngle = null;
   }
@@ -407,6 +408,12 @@ export class PencilTools {
       const dimTxt = `${Math.round(w / this.app.camera.scale)} × ${sel.style.height ? Math.round(h / this.app.camera.scale) : `Fit ${Math.round(h / this.app.camera.scale)}`}`;
       hudMarkup += `
         <div class="sel-outline ${isComp ? 'component' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;">
+          <div class="sel-action-bar">
+            <button class="sel-act-btn" data-sel-act="up" title="Move Up / Earlier">↑</button>
+            <button class="sel-act-btn" data-sel-act="down" title="Move Down / Later">↓</button>
+            <button class="sel-act-btn" data-sel-act="dup" title="Duplicate">Dup</button>
+            <button class="sel-act-btn danger" data-sel-act="del" title="Delete">Delete</button>
+          </div>
           <span class="sel-handle" data-handle="nw" style="top:-4.5px;left:-4.5px;"></span>
           <span class="sel-handle" data-handle="ne" style="top:-4.5px;right:-4.5px;"></span>
           <span class="sel-handle" data-handle="sw" style="bottom:-4.5px;left:-4.5px;"></span>
@@ -414,6 +421,17 @@ export class PencilTools {
           <span class="sel-dim-pill">${dimTxt}</span>
         </div>
       `;
+    }
+
+    // 1a. Smart Magnetic Alignment Snap Guides (magenta hairlines while dragging artboards)
+    for (const g of this.snapGuides) {
+      if (g.axis === 'x') {
+        const sx = g.pos * this.app.camera.scale + this.app.camera.tx;
+        svgMarkup += `<line x1="${sx}" y1="0" x2="${sx}" y2="${sr.height}" stroke="#E052B4" stroke-width="1" stroke-dasharray="4 3" />`;
+      } else {
+        const sy = g.pos * this.app.camera.scale + this.app.camera.ty;
+        svgMarkup += `<line x1="0" y1="${sy}" x2="${sr.width}" y2="${sy}" stroke="#E052B4" stroke-width="1" stroke-dasharray="4 3" />`;
+      }
     }
 
     // 1b. Live Artboard / Frame creation marquee draft box

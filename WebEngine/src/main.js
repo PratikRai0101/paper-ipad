@@ -206,11 +206,20 @@ class PaperApp {
         : item.isFlexCol ? '⫵'
         : item.isText ? 'Aa' : '□';
       const padLeft = 8 + item.depth * 14;
-      return `<button class="${cls}" style="padding-left:${padLeft}px" data-lid="${item.id}"><span>${glyph}</span><span>${item.label}</span></button>`;
+      const moveBtns = isSel
+        ? `<span class="layer-row-actions"><span class="layer-mini-act" data-lmove="up" title="Move Up">↑</span><span class="layer-mini-act" data-lmove="down" title="Move Down">↓</span></span>`
+        : '';
+      return `<button class="${cls}" style="padding-left:${padLeft}px" data-lid="${item.id}"><span>${glyph}</span><span>${item.label}</span>${moveBtns}</button>`;
     }).join('');
 
     container.querySelectorAll('.layer-row').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        const mv = e.target.closest?.('[data-lmove]');
+        if (mv) {
+          e.stopPropagation();
+          if (this.scene.reorderSelected(mv.dataset.lmove)) this.tools.emitAudio('snap');
+          return;
+        }
         const target = this.worldEl.querySelector(`[data-node-id="${btn.dataset.lid}"]`);
         if (target) this.scene.select(target);
       });
@@ -784,6 +793,21 @@ class PaperApp {
       this.tools.hoverState.active = false;
       document.getElementById('pencilTooltip')?.classList.add('hidden');
 
+      // 0. Floating Selection Action Bar (Up / Down / Dup / Delete)
+      const selAct = e.target.closest('.sel-act-btn[data-sel-act]');
+      if (selAct) {
+        e.stopPropagation();
+        const act = selAct.dataset.selAct;
+        if (act === 'up' || act === 'down') {
+          if (this.scene.reorderSelected(act)) this.tools.emitAudio('snap');
+        } else if (act === 'dup') {
+          if (this.scene.duplicateSelected()) this.tools.emitAudio('commit');
+        } else if (act === 'del') {
+          if (this.scene.deleteSelected()) this.tools.emitAudio('snap');
+        }
+        return;
+      }
+
       // 1. Corner Resize Handle Drag
       const handleEl = e.target.closest('.sel-handle[data-handle]');
       if (handleEl && this.scene.selectedEl) {
@@ -944,8 +968,59 @@ class PaperApp {
         return;
       }
       if (dragArtboard) {
-        dragArtboard.style.left = `${Math.round(origTx + (e.clientX - startX) / this.camera.scale)}px`;
-        dragArtboard.style.top = `${Math.round(origTy + (e.clientY - startY) / this.camera.scale)}px`;
+        let nx = Math.round(origTx + (e.clientX - startX) / this.camera.scale);
+        let ny = Math.round(origTy + (e.clientY - startY) / this.camera.scale);
+        const w = dragArtboard.offsetWidth || parseFloat(dragArtboard.style.width) || 240;
+        const h = dragArtboard.offsetHeight || 240;
+
+        // Smart Magnetic Alignment Snapping (6px world threshold against sibling artboards)
+        const snapThreshold = 6;
+        const guides = [];
+        const siblings = [...this.worldEl.querySelectorAll('.paper-artboard')].filter((ab) => ab !== dragArtboard);
+        let snappedX = false, snappedY = false;
+        for (const sib of siblings) {
+          const sx = parseFloat(sib.style.left) || 0;
+          const sy = parseFloat(sib.style.top) || 0;
+          const sw = sib.offsetWidth || parseFloat(sib.style.width) || 240;
+          const sh = sib.offsetHeight || 240;
+
+          if (!snappedX) {
+            const xPairs = [
+              [nx, sx, sx], [nx, sx + sw, sx + sw], [nx + w, sx, sx - w], [nx + w, sx + sw, sx + sw - w],
+              [nx + w / 2, sx + sw / 2, sx + sw / 2 - w / 2]
+            ];
+            for (const [edge, target, adjusted] of xPairs) {
+              if (Math.abs(edge - target) <= snapThreshold) {
+                nx = Math.round(adjusted);
+                guides.push({ axis: 'x', pos: target });
+                snappedX = true;
+                break;
+              }
+            }
+          }
+          if (!snappedY) {
+            const yPairs = [
+              [ny, sy, sy], [ny, sy + sh, sy + sh], [ny + h, sy, sy - h], [ny + h, sy + sh, sy + sh - h],
+              [ny + h / 2, sy + sh / 2, sy + sh / 2 - h / 2]
+            ];
+            for (const [edge, target, adjusted] of yPairs) {
+              if (Math.abs(edge - target) <= snapThreshold) {
+                ny = Math.round(adjusted);
+                guides.push({ axis: 'y', pos: target });
+                snappedY = true;
+                break;
+              }
+            }
+          }
+        }
+
+        const snapKey = guides.map((g) => `${g.axis}:${Math.round(g.pos)}`).join('|');
+        if (snapKey && snapKey !== this._lastSnapKey) this.tools.emitAudio('snap');
+        this._lastSnapKey = snapKey;
+        this.tools.snapGuides = guides;
+
+        dragArtboard.style.left = `${nx}px`;
+        dragArtboard.style.top = `${ny}px`;
         this.onSceneMutated();
         return;
       }
@@ -976,6 +1051,11 @@ class PaperApp {
         creatingBox = null;
       }
       if (this.tools.isDrawing) this.tools.endStroke();
+      if (this.tools.snapGuides.length) {
+        this.tools.snapGuides = [];
+        this._lastSnapKey = '';
+        this.tools.renderOverlay();
+      }
       draggingPan = false;
       dragArtboard = null;
       scrubShader = null;
@@ -1012,6 +1092,8 @@ class PaperApp {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         document.getElementById('btnRailCode').click();
+      } else if (e.key === 'Backspace' || e.key === 'Delete') {
+        if (this.scene.deleteSelected()) { e.preventDefault(); this.tools.emitAudio('snap'); }
       } else if (e.key === 'v') this.tools.setTool('select');
       else if (e.key === 'h') this.tools.setTool('hand');
       else if (e.key === 'p') this.tools.setTool('sketch');
