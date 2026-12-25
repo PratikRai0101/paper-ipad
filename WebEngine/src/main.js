@@ -18,6 +18,7 @@ class PaperApp {
     this.activePage = 'page1';
     this.pageSnapshots = {};
     this.nativeHz = 0;
+    this._allowAutoSave = false;
     this.isNativeHost = Boolean(window.webkit?.messageHandlers?.paperNative);
 
     if (this.isNativeHost) {
@@ -34,15 +35,22 @@ class PaperApp {
     this.#exposeNativeBridge();
 
     this.scene.seedWorkspace('barley');
-    this.#restoreLocalFallback();
     this.fitWorkspace();
     this.renderThemeTokens();
     this.#bindDraggableThumbRail();
     this.#startRenderLoop();
     window.addEventListener('resize', () => this.tools.renderOverlay());
+
+    if (this.isNativeHost) {
+      window.webkit.messageHandlers.paperNative.postMessage({ type: 'engineReady' });
+    } else {
+      this.#restoreLocalFallback();
+      this._allowAutoSave = true;
+    }
   }
 
   #scheduleAutoSave() {
+    if (!this._allowAutoSave) return;
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => {
       const name = document.getElementById('docName')?.textContent?.trim() || 'Barley';
@@ -75,6 +83,9 @@ class PaperApp {
   }
 
   restoreProjectState(stateJSON) {
+    const prevAllow = this._allowAutoSave;
+    this._allowAutoSave = false;
+    clearTimeout(this._saveTimer);
     try {
       const data = JSON.parse(stateJSON);
       if (!data || !data.pages) return;
@@ -94,8 +105,10 @@ class PaperApp {
         this.scene.rehydrateCanvases();
         this.scene.select(this.worldEl.querySelector('.paper-artboard'));
         this.fitWorkspace();
+        this.onSceneMutated();
       }
     } catch {}
+    this._allowAutoSave = prevAllow;
   }
 
   /** Fits all artboards cleanly into the visible canvas viewport on launch or ⌘0 */
@@ -1170,7 +1183,11 @@ class PaperApp {
       commitStroke: (flatCoords, tool) => this.tools.commitNativeStroke(flatCoords, tool),
       undo: () => this.scene.undo(),
       redo: () => this.scene.redo(),
-      restoreProject: (stateJSON) => this.restoreProjectState(stateJSON),
+      restoreProject: (stateJSON) => {
+        this.restoreProjectState(stateJSON);
+        this._allowAutoSave = true;
+      },
+      enableAutoSave: () => { this._allowAutoSave = true; },
       insertImage: (dataURL) => this.scene.insertImageDataURL(dataURL),
       pasteContent: (rawText) => this.scene.pasteClipboardText(rawText),
       mcpUpsertHtml: (id, name, html) => {

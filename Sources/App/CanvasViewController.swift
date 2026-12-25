@@ -242,11 +242,6 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         isWebReady = true
         let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)));"
         webView.evaluateJavaScript(js, completionHandler: nil)
-
-        if let savedJSON = projectStore.loadLastProjectState() {
-            let restoreJS = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(savedJSON)));"
-            webView.evaluateJavaScript(restoreJS, completionHandler: nil)
-        }
     }
 
     // MARK: - WKScriptMessageHandler (WebEngine -> Native)
@@ -258,6 +253,16 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         }
 
         switch type {
+        case "engineReady":
+            isWebReady = true
+            let metricsJS = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)));"
+            webView.evaluateJavaScript(metricsJS, completionHandler: nil)
+            if let savedJSON = projectStore.loadLastProjectState() {
+                let restoreJS = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(savedJSON)));"
+                webView.evaluateJavaScript(restoreJS, completionHandler: nil)
+            } else {
+                webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.enableAutoSave();", completionHandler: nil)
+            }
         case "microAudio":
             if let kindRaw = body["kind"] as? String,
                let kind = MicroAudioEngine.ClickKind(rawValue: kindRaw) {
