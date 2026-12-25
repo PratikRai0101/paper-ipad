@@ -74,11 +74,17 @@ class PaperApp {
       };
       const stateJSON = JSON.stringify(payload);
       try { localStorage.setItem('paperpad.lastProject', stateJSON); } catch {}
+      const sr = this.stageEl?.getBoundingClientRect();
+      const editorVisible = !document.getElementById('paperEditor')?.classList.contains('hidden');
+      const rect = (editorVisible && sr && sr.width > 80 && sr.height > 80)
+        ? { x: sr.left, y: sr.top, w: sr.width, h: sr.height }
+        : null;
       window.webkit?.messageHandlers?.paperNative?.postMessage({
         type: 'saveProject',
         name,
         stateJSON,
-        plainHTML: this.worldEl.innerHTML
+        plainHTML: this.worldEl.innerHTML,
+        rect
       });
     }, 450);
   }
@@ -480,16 +486,16 @@ class PaperApp {
     }
     head.classList.remove('hidden');
     grid.classList.remove('hidden');
-    grid.innerHTML = items.map((p) => {
+    grid.innerHTML = items.map((p, idx) => {
       const dt = new Date(p.updatedAt || Date.now());
       const stamp = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const previewMarkup = p.thumbnail
+        ? `<div class="project-preview saved-thumb-wrap"><img class="saved-thumb-img" src="${p.thumbnail}" alt="${p.name}" /></div>`
+        : `<div class="project-preview saved-live-wrap ${p.theme === 'dark' ? 'is-dark' : ''}" data-live-prev-idx="${idx}"><div class="saved-live-world"></div></div>`;
       return `
         <div class="project-card" data-saved-project="${p.name}">
           <button class="project-del-btn" data-del-project="${p.name}" title="Delete Project">×</button>
-          <div class="project-preview saved-prev">
-            <strong>${p.name}</strong>
-            <span>index.html · saved</span>
-          </div>
+          ${previewMarkup}
           <div class="project-meta">
             <strong>${p.name}</strong>
             <span>On My iPad · ${stamp}</span>
@@ -497,6 +503,44 @@ class PaperApp {
         </div>
       `;
     }).join('');
+
+    // Hydrate live miniature DOM previews for any saved project that doesn't have a native snapshot yet
+    items.forEach((p, idx) => {
+      if (p.thumbnail || !p.previewHtml) return;
+      const wrap = grid.querySelector(`[data-live-prev-idx="${idx}"]`);
+      const world = wrap?.querySelector('.saved-live-world');
+      if (!wrap || !world) return;
+      world.innerHTML = p.previewHtml;
+      // Strip interactive comment cards / empty raw canvases get a Paper shader gradient stand-in
+      world.querySelectorAll('.comment-pin').forEach((el) => el.remove());
+      world.querySelectorAll('canvas.paper-gl-canvas').forEach((c) => {
+        c.style.background = 'repeating-linear-gradient(96deg, rgba(255,255,255,0.14) 0 3px, rgba(0,0,0,0.22) 3px 9px), radial-gradient(circle at 30% 45%, #EB6B47, transparent 60%), radial-gradient(circle at 75% 58%, #4C8EEF, transparent 60%), #18181A';
+      });
+      world.querySelectorAll('canvas[data-botanical]').forEach((c) => {
+        c.style.background = 'radial-gradient(circle at 40% 55%, #EB5E3C 0 22px, transparent 23px), radial-gradient(circle at 65% 62%, #F5B547 0 18px, transparent 19px), #F4F2E9';
+      });
+      // Auto-fit artboards cleanly inside the 260x152 thumbnail viewport
+      const abs = [...world.querySelectorAll('.paper-artboard')];
+      if (abs.length) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const ab of abs) {
+          const x = parseFloat(ab.style.left) || 0;
+          const y = parseFloat(ab.style.top) || 0;
+          const w = parseFloat(ab.style.width) || 340;
+          const h = parseFloat(ab.style.height) || 320;
+          minX = Math.min(minX, x); minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+        }
+        const cw = Math.max(220, maxX - minX);
+        const ch = Math.max(180, maxY - minY);
+        const targetW = wrap.clientWidth || 256;
+        const targetH = wrap.clientHeight || 152;
+        const scale = Math.min(0.45, Math.min((targetW - 20) / cw, (targetH - 18) / ch));
+        const tx = Math.round((targetW - cw * scale) / 2 - minX * scale);
+        const ty = Math.round((targetH - ch * scale) / 2 - minY * scale);
+        world.style.transform = `matrix(${scale}, 0, 0, ${scale}, ${tx}, ${ty})`;
+      }
+    });
 
     grid.querySelectorAll('[data-saved-project]').forEach((card) => {
       card.addEventListener('click', (e) => {
@@ -759,12 +803,26 @@ class PaperApp {
   }
 
   #bindUI() {
-    // Home / Editor navigation + Multi-Project Disk Switcher
+    // Home / Editor navigation + Multi-Project Disk Switcher (captures clean canvas snapshot first!)
     document.getElementById('btnGoHome').addEventListener('click', () => {
-      this.#saveCurrentProjectNow();
-      document.getElementById('paperEditor').classList.add('hidden');
-      document.getElementById('projectsHome').classList.remove('hidden');
-      window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'listProjects' });
+      const snap = this.#saveCurrentProjectNow();
+      if (this.isNativeHost) {
+        // Hide selection chrome & floating pills for 1 frame so thumbnail is pure, crisp artboards!
+        this.stageEl.classList.add('capturing-thumb');
+        const sr = this.stageEl.getBoundingClientRect();
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          window.webkit.messageHandlers.paperNative.postMessage({
+            type: 'captureThumbnailAndGoHome',
+            name: snap?.name || document.getElementById('docName')?.textContent?.trim() || 'Barley',
+            stateJSON: snap?.stateJSON || '{}',
+            plainHTML: snap?.plainHTML || this.worldEl.innerHTML,
+            rect: { x: sr.left, y: sr.top, w: sr.width, h: sr.height }
+          });
+        }));
+      } else {
+        document.getElementById('paperEditor').classList.add('hidden');
+        document.getElementById('projectsHome').classList.remove('hidden');
+      }
     });
     document.querySelectorAll('[data-open-project]').forEach((card) => {
       card.addEventListener('click', () => {
@@ -2047,6 +2105,12 @@ class PaperApp {
         }
       },
       receiveProjectsList: (listJSON) => this.renderSavedProjectsList(listJSON),
+      enterProjectsHome: (listJSON) => {
+        this.stageEl.classList.remove('capturing-thumb');
+        document.getElementById('paperEditor').classList.add('hidden');
+        document.getElementById('projectsHome').classList.remove('hidden');
+        if (listJSON) this.renderSavedProjectsList(listJSON);
+      },
       openNewProject: (name) => {
         document.getElementById('docName').textContent = name;
         const key = this._pendingTemplateKey || (name === 'Sunlight App' ? 'sunlight' : (name === 'Shader Kit' ? 'shaders' : 'barley'));

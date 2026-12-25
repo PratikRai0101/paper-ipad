@@ -1,7 +1,7 @@
 import Foundation
 
-/// Persists Paper for iPad documents as plain `.html` files inside the app's Documents directory
-/// (exposed to the Apple Files app via UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace).
+/// Persists Paper for iPad documents as plain `.html` files + real canvas JPEG thumbnails
+/// inside the app's Documents directory (exposed to Apple Files via UIFileSharingEnabled).
 final class ProjectStore {
     private let fm = FileManager.default
     private let rootDir: URL
@@ -24,6 +24,16 @@ final class ProjectStore {
 
     func htmlFileURL(named rawName: String) -> URL {
         return projectDir(named: rawName).appendingPathComponent("index.html")
+    }
+
+    func thumbnailFileURL(named rawName: String) -> URL {
+        return projectDir(named: rawName).appendingPathComponent("thumbnail.jpg")
+    }
+
+    /// Saves a crisp JPEG snapshot of the live canvas for the Projects Home preview card.
+    func saveThumbnail(projectName: String, jpegData: Data) {
+        let url = thumbnailFileURL(named: projectName)
+        try? jpegData.write(to: url, options: .atomic)
     }
 
     /// Saves a project snapshot (plain .html for Apple Files inspection + JSON state for lossless restore)
@@ -89,10 +99,29 @@ final class ProjectStore {
             let stateURL = url.appendingPathComponent("project.paper.json")
             guard fm.fileExists(atPath: stateURL.path) else { continue }
             let modDate = (try? stateURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? vals?.contentModificationDate ?? Date()
-            rows.append([
+
+            var row: [String: Any] = [
                 "name": url.lastPathComponent,
                 "updatedAt": Int(modDate.timeIntervalSince1970 * 1000)
-            ])
+            ]
+
+            // Tier 1: Real native WKWebView snapshot (includes live WebGL2 shaders, photos, real CSS)
+            let thumbURL = url.appendingPathComponent("thumbnail.jpg")
+            if let thumbData = try? Data(contentsOf: thumbURL), !thumbData.isEmpty {
+                row["thumbnail"] = "data:image/jpeg;base64,\(thumbData.base64EncodedString())"
+            } else if let stateData = try? Data(contentsOf: stateURL),
+                      let parsed = try? JSONSerialization.jsonObject(with: stateData) as? [String: Any] {
+                // Tier 2: Instant live miniature DOM preview fallback for projects saved before thumbnail capture
+                let theme = (parsed["theme"] as? String) ?? "light"
+                let activePage = (parsed["activePage"] as? String) ?? "page1"
+                if let pages = parsed["pages"] as? [String: String],
+                   let html = pages[activePage], !html.isEmpty {
+                    row["theme"] = theme
+                    row["previewHtml"] = html
+                }
+            }
+
+            rows.append(row)
         }
         rows.sort { (($0["updatedAt"] as? Int) ?? 0) > (($1["updatedAt"] as? Int) ?? 0) }
         guard let data = try? JSONSerialization.data(withJSONObject: rows),

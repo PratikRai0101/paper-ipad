@@ -223,6 +223,7 @@ button, input, select { font-family: inherit; }
   display: flex;
   min-height: 0;
   background: var(--c-panel);
+  color: var(--c-ink);
 }
 .home-sidebar {
   width: 224px;
@@ -290,6 +291,7 @@ button, input, select { font-family: inherit; }
 .home-main {
   flex: 1;
   background: var(--c-canvas);
+  color: var(--c-ink);
   padding: 28px 32px;
   display: flex;
   flex-direction: column;
@@ -302,7 +304,7 @@ button, input, select { font-family: inherit; }
   justify-content: space-between;
   gap: 16px;
 }
-.home-header h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.025em; }
+.home-header h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.025em; color: var(--c-ink); }
 .home-sub { font-size: 12.5px; color: var(--c-ink-2); margin-top: 3px; }
 .home-actions { display: flex; align-items: center; gap: 8px; }
 
@@ -1309,17 +1311,51 @@ button, input, select { font-family: inherit; }
   cursor: pointer;
   z-index: 4;
 }
-.saved-prev {
-  background: linear-gradient(135deg, rgba(129, 172, 236, 0.16), rgba(224, 82, 180, 0.08));
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  color: var(--c-ink);
+.saved-thumb-wrap {
+  background: var(--c-canvas);
+  padding: 0;
 }
-.saved-prev strong { font-size: 15px; font-weight: 600; }
-.saved-prev span { font-family: var(--font-mono); font-size: 10px; color: var(--c-ink-2); }
+.saved-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.saved-live-wrap {
+  background: #EEEEEE;
+  display: block;
+  position: relative;
+  overflow: hidden;
+}
+.saved-live-wrap.is-dark {
+  background: #282828;
+}
+.saved-live-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+  user-select: none;
+}
+.saved-live-world .ab-label {
+  display: none;
+}
+
+/* Hide transient canvas UI overlays during the 1-frame native thumbnail capture */
+.canvas-stage.capturing-thumb .overlay-svg,
+.canvas-stage.capturing-thumb .overlay-hud,
+.canvas-stage.capturing-thumb .thumb-rail,
+.canvas-stage.capturing-thumb .canvas-top-pills,
+.canvas-stage.capturing-thumb .paper-toast,
+.canvas-stage.capturing-thumb .multi-select-bar,
+.canvas-stage.capturing-thumb .feedback-popover,
+.canvas-stage.capturing-thumb .export-popover,
+.canvas-stage.capturing-thumb .drill-popover,
+.canvas-stage.capturing-thumb .mcp-trace-card {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
 
 /* Right Inspector Export/Share Button + Popover */
 .insp-top-actions { display: flex; align-items: center; gap: 6px; }

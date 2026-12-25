@@ -102,6 +102,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private var lastHoverPoint: CGPoint = CGPoint(x: 540, y: 380)
     private var lastHoverDispatchTime: CFTimeInterval = 0
     private var lastForceDispatchTime: CFTimeInterval = 0
+    private var lastAutoThumbTime: CFTimeInterval = 0
     private var activeTool: String = "select"
     private var isForceDrillActive: Bool = false
     private var lastPanTranslation: CGPoint = .zero
@@ -468,6 +469,25 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
                 projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML)
+                let now = CACurrentMediaTime()
+                if let rectDict = body["rect"] as? [String: Double],
+                   (now - lastAutoThumbTime) > 6.0 {
+                    lastAutoThumbTime = now
+                    captureCanvasThumbnail(projectName: name, rectDict: rectDict, completion: nil)
+                }
+            }
+        case "captureThumbnailAndGoHome":
+            let name = (body["name"] as? String) ?? "Barley"
+            if let stateJSON = body["stateJSON"] as? String,
+               let plainHTML = body["plainHTML"] as? String {
+                projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML)
+            }
+            let rectDict = body["rect"] as? [String: Double]
+            captureCanvasThumbnail(projectName: name, rectDict: rectDict) { [weak self] in
+                guard let self else { return }
+                let listJSON = self.projectStore.listProjectSummariesJSON()
+                let js = "window.__paperBridge && window.__paperBridge.enterProjectsHome(\(self.jsString(listJSON)));"
+                self.webView.evaluateJavaScript(js, completionHandler: nil)
             }
         case "listProjects":
             let listJSON = projectStore.listProjectSummariesJSON()
@@ -574,6 +594,23 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     func canvasDidThreeFingerRedo() {
         audioEngine.play(.snap)
         webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.redo();", completionHandler: nil)
+    }
+
+    private func captureCanvasThumbnail(projectName: String, rectDict: [String: Double]?, completion: (() -> Void)?) {
+        let snapConfig = WKSnapshotConfiguration()
+        if let r = rectDict,
+           let x = r["x"], let y = r["y"], let w = r["w"], let h = r["h"], w > 40, h > 40 {
+            snapConfig.rect = CGRect(x: x, y: y, width: w, height: h)
+        }
+        snapConfig.snapshotWidth = 520
+        webView.takeSnapshot(with: snapConfig) { [weak self] image, _ in
+            defer { completion?() }
+            guard let self, let image else { return }
+            let thumb = Self.downscale(image: image, maxDimension: 520)
+            if let jpeg = thumb.jpegData(compressionQuality: 0.78) {
+                self.projectStore.saveThumbnail(projectName: projectName, jpegData: jpeg)
+            }
+        }
     }
 
     private func presentShareSheet(items: [Any]) {
