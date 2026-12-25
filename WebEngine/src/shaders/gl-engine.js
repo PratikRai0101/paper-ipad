@@ -413,12 +413,17 @@ export class PaperShaderEngine {
 
   renderAll(nowMs) {
     const t0 = performance.now();
+    const vw = window.innerWidth || 1400;
+    const vh = window.innerHeight || 1024;
     for (const [canvas, inst] of this.instances) {
       if (!canvas.isConnected) {
         this.instances.delete(canvas);
         continue;
       }
       if (canvas.offsetWidth === 0 || canvas.offsetHeight === 0) continue;
+      // Pause offscreen WebGL2 shaders cleanly to preserve battery & frame budget when panned away
+      const r = canvas.getBoundingClientRect();
+      if (r.right < -40 || r.left > vw + 40 || r.bottom < -40 || r.top > vh + 40) continue;
       const dt = Math.min(0.05, Math.max(0, (nowMs - (inst.lastFrameMs || nowMs)) * 0.001));
       inst.lastFrameMs = nowMs;
       inst.phaseSec += dt * (inst.speed ?? 1.0);

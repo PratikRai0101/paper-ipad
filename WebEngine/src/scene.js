@@ -331,7 +331,27 @@ export class PaperScene {
     return node;
   }
 
-  /** Napkin-inspired MCP live HTML artboard ingestion */
+  /** Strips scripts, embeds, inline event handlers (on*=), and javascript: URLs before DOM ingestion */
+  sanitizeHtml(rawHtml) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = String(rawHtml || '');
+    const blockedTags = 'script,iframe,object,embed,applet,link,meta,base,form';
+    tpl.content.querySelectorAll(blockedTags).forEach((el) => el.remove());
+    const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_ELEMENT);
+    let node;
+    while ((node = walker.nextNode())) {
+      for (const attr of [...node.attributes]) {
+        const name = attr.name.toLowerCase();
+        const val = (attr.value || '').trim().toLowerCase();
+        if (name.startsWith('on') || val.startsWith('javascript:') || val.startsWith('vbscript:') || (name === 'href' && val.startsWith('data:text/html'))) {
+          node.removeAttribute(attr.name);
+        }
+      }
+    }
+    return tpl.innerHTML;
+  }
+
+  /** Napkin-inspired MCP live HTML artboard ingestion (sanitized) */
   upsertHtmlArtboard(id, name, htmlString) {
     this.snapshot();
     let ab = this.worldEl.querySelector(`[data-node-id="${id}"]`);
@@ -352,7 +372,7 @@ export class PaperScene {
     wrap.style.display = 'flex';
     wrap.style.flexDirection = 'column';
     wrap.style.gap = '10px';
-    wrap.innerHTML = htmlString;
+    wrap.innerHTML = this.sanitizeHtml(htmlString);
     ab.appendChild(wrap);
     this.#hydrateCanvases();
     this.select(ab);
@@ -634,7 +654,7 @@ export class PaperScene {
       wrap.dataset.nodeId = nextId('svg');
       wrap.dataset.label = 'Pasted SVG';
       wrap.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;padding:8px;';
-      wrap.innerHTML = text;
+      wrap.innerHTML = this.sanitizeHtml(text);
       const host = this.selectedEl?.closest('.paper-artboard');
       if (host) host.appendChild(wrap);
       else {

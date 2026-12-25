@@ -107,6 +107,11 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private var activeTool: String = "select"
     private var isForceDrillActive: Bool = false
     private var lastPanTranslation: CGPoint = .zero
+    private var isPanZoomJSInFlight: Bool = false
+    private var pendingPanDx: CGFloat = 0
+    private var pendingPanDy: CGFloat = 0
+    private var pendingZoomFactor: CGFloat = 1.0
+    private var pendingZoomCenter: CGPoint = .zero
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -117,6 +122,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
 
         setupWebView()
         setupMetalAndPencilOverlay()
+        audioEngine.attach(to: view)
         setupRootHardwareGestures()
         startMCPServer()
         loadWebEngine()
@@ -152,7 +158,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         metalRenderer = OverlayMetalRenderer(mtkView: metalView)
         metalRenderer?.onMeasuredHz = { [weak self] hz in
             guard let self, self.isWebReady else { return }
-            let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(\(String(format: "%.1f", hz)), \(self.jsString(self.mcpEndpointURL)));"
+            let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(\(String(format: "%.1f", hz)), \(self.jsString(self.mcpEndpointURL)), \(self.jsString(self.mcpServer.sessionToken)));"
             self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
@@ -387,6 +393,19 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 }
             }
         }
+        mcpServer.onGetSelection = { [weak self] completion in
+            guard let self, self.isWebReady else {
+                completion(#"{"ok":false,"selected":null}"#)
+                return
+            }
+            self.webView.evaluateJavaScript("window.__paperBridge ? window.__paperBridge.mcpGetSelection() : '{\"ok\":false,\"selected\":null}'") { result, _ in
+                if let str = result as? String {
+                    completion(str)
+                } else {
+                    completion(#"{"ok":true,"selected":null}"#)
+                }
+            }
+        }
     }
 
     private func loadWebEngine() {
@@ -397,7 +416,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     // MARK: - WKNavigationDelegate
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isWebReady = true
-        let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)));"
+        let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)), \(jsString(mcpServer.sessionToken)));"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
@@ -412,7 +431,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         switch type {
         case "engineReady":
             isWebReady = true
-            let metricsJS = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)));"
+            let metricsJS = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)), \(jsString(mcpServer.sessionToken)));"
             webView.evaluateJavaScript(metricsJS, completionHandler: nil)
             if let savedJSON = projectStore.loadLastProjectState() {
                 let restoreJS = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(savedJSON)));"
@@ -590,11 +609,34 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
 
     func canvasDidTwoFingerPanZoom(dx: CGFloat, dy: CGFloat, scaleFactor: CGFloat, center: CGPoint) {
         guard isWebReady else { return }
+        // Coalesce pan/zoom deltas whenever WebContent IPC is in flight so fast flings never build a frame backlog
+        pendingPanDx += dx
+        pendingPanDy += dy
+        pendingZoomFactor *= scaleFactor
+        pendingZoomCenter = center
+        guard !isPanZoomJSInFlight else { return }
+        flushPendingPanZoom()
+    }
+
+    private func flushPendingPanZoom() {
+        let dx = pendingPanDx
+        let dy = pendingPanDy
+        let factor = pendingZoomFactor
+        let center = pendingZoomCenter
+        guard abs(dx) > 0.01 || abs(dy) > 0.01 || abs(factor - 1.0) > 0.0002 else { return }
+        pendingPanDx = 0
+        pendingPanDy = 0
+        pendingZoomFactor = 1.0
+        isPanZoomJSInFlight = true
         let js = String(
             format: "window.__paperBridge && window.__paperBridge.panZoom(%.2f,%.2f,%.4f,%.1f,%.1f);",
-            dx, dy, scaleFactor, center.x, center.y
+            dx, dy, factor, center.x, center.y
         )
-        webView.evaluateJavaScript(js, completionHandler: nil)
+        webView.evaluateJavaScript(js) { [weak self] _, _ in
+            guard let self else { return }
+            self.isPanZoomJSInFlight = false
+            self.flushPendingPanZoom()
+        }
     }
 
     func canvasDidTwoFingerUndo() {

@@ -54,6 +54,7 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
         mtkView.backgroundColor = .clear
         mtkView.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         mtkView.framebufferOnly = true
+        mtkView.preferredFramesPerSecond = 120
         mtkView.isPaused = true
         mtkView.enableSetNeedsDisplay = false
         mtkView.isUserInteractionEnabled = false

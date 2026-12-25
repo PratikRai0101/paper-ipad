@@ -19,6 +19,7 @@ class PaperApp {
     this.pageSnapshots = {};
     this.nativeHz = 0;
     this.mcpEndpointUrl = 'http://127.0.0.1:4318/mcp';
+    this.mcpSessionToken = 'paper_local';
     this.activeMcpAgent = 'claude';
     this._allowAutoSave = false;
     this.isNativeHost = Boolean(window.webkit?.messageHandlers?.paperNative);
@@ -562,8 +563,11 @@ class PaperApp {
 
   #renderMcpSnippet() {
     const url = this.mcpEndpointUrl || 'http://127.0.0.1:4318/mcp';
+    const tok = this.mcpSessionToken || 'paper_local';
     const pill = document.getElementById('mcpEndpointPill');
+    const tokPill = document.getElementById('mcpTokenPill');
     if (pill) pill.textContent = url;
+    if (tokPill) tokPill.textContent = `Authorization: Bearer ${tok}`;
   }
 
   renderSavedProjectsList(listJSON) {
@@ -1303,11 +1307,20 @@ class PaperApp {
     });
     document.getElementById('btnCopyMcpJson')?.addEventListener('click', () => {
       const url = this.mcpEndpointUrl || 'http://127.0.0.1:4318/mcp';
-      const jsonCfg = JSON.stringify({ mcpServers: { 'paper-ipad': { type: 'http', url } } }, null, 2);
+      const tok = this.mcpSessionToken || 'paper_local';
+      const jsonCfg = JSON.stringify({
+        mcpServers: {
+          'paper-ipad': {
+            type: 'http',
+            url,
+            headers: { Authorization: `Bearer ${tok}` }
+          }
+        }
+      }, null, 2);
       navigator.clipboard?.writeText(jsonCfg);
       document.getElementById('btnCopyMcpJson').textContent = 'Copied!';
-      this.showToast('Copied universal MCP JSON config');
-      setTimeout(() => { document.getElementById('btnCopyMcpJson').textContent = 'Copy JSON'; }, 1200);
+      this.showToast('Copied MCP JSON config with session token');
+      setTimeout(() => { document.getElementById('btnCopyMcpJson').textContent = 'Copy Config'; }, 1200);
     });
 
     // Left Thumb Modifier Rail
@@ -2427,9 +2440,10 @@ class PaperApp {
   /** Native Swift + Metal 120Hz Bridge Contract */
   #exposeNativeBridge() {
     window.__paperBridge = {
-      setNativeMetrics: (hz, mcpUrl) => {
+      setNativeMetrics: (hz, mcpUrl, mcpToken) => {
         this.nativeHz = hz;
         document.getElementById('hudHz').textContent = `${Math.round(hz)}Hz`;
+        if (mcpToken) this.mcpSessionToken = mcpToken;
         if (mcpUrl) {
           this.mcpEndpointUrl = mcpUrl;
           this.#renderMcpSnippet();
@@ -2557,6 +2571,48 @@ class PaperApp {
           };
         });
         return JSON.stringify({ ok: true, page: this.activePage, count: nodes.length, nodes });
+      },
+      mcpGetSelection: () => {
+        const sel = this.scene.selectedEl;
+        const hv = this.tools.hoverState;
+        const describe = (el) => {
+          if (!el || !el.isConnected) return null;
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return {
+            nodeId: el.dataset.nodeId || null,
+            label: el.dataset.label || el.tagName.toLowerCase(),
+            tag: el.tagName.toLowerCase(),
+            text: (el.children.length === 0 ? el.textContent?.trim()?.slice(0, 140) : null) || null,
+            width: Math.round(r.width / this.camera.scale),
+            height: Math.round(r.height / this.camera.scale),
+            shader: el.dataset.shader || null,
+            computedStyles: {
+              display: cs.display,
+              flexDirection: cs.flexDirection,
+              gap: cs.gap,
+              padding: cs.padding,
+              backgroundColor: cs.backgroundColor,
+              color: cs.color,
+              borderRadius: cs.borderRadius,
+              fontSize: cs.fontSize
+            }
+          };
+        };
+        return JSON.stringify({
+          ok: true,
+          page: this.activePage,
+          activeTool: this.tools.activeTool,
+          selected: describe(sel),
+          pencilHover: {
+            active: Boolean(hv?.active),
+            zMm: this.tools.displayMm,
+            tiltDeg: Math.round(hv?.alt || 0),
+            azimuthDeg: Math.round((((hv?.az || 0) % 360) + 360) % 360),
+            hoveredNodeId: hv?.target?.dataset?.nodeId || null,
+            hoveredLabel: hv?.target?.dataset?.label || null
+          }
+        });
       }
     };
   }
