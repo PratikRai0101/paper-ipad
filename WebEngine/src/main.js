@@ -577,15 +577,29 @@ class PaperApp {
   #bindCanvasPointer() {
     let draggingPan = false;
     let dragArtboard = null;
+    let scrubShader = null;
     let startX = 0, startY = 0, origTx = 0, origTy = 0;
 
     this.stageEl.addEventListener('pointerdown', (e) => {
       if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills')) return;
       this.tools.hideRadial();
+      // Clear active hover X-Ray immediately on tap so selection feels crisp with zero stutter
+      this.tools.hoverState.active = false;
+      document.getElementById('pencilTooltip')?.classList.add('hidden');
 
       if (this.tools.activeTool === 'sketch' || this.tools.activeTool === 'agent' || this.tools.modifiers.agent) {
         this.tools.beginStroke(e.clientX, e.clientY);
         return;
+      }
+
+      if (this.tools.activeTool === 'shader') {
+        const sh = e.target.closest('[data-shader]');
+        if (sh) {
+          this.scene.select(sh);
+          scrubShader = sh;
+          startX = e.clientX; startY = e.clientY;
+          return;
+        }
       }
 
       if (this.tools.activeTool === 'hand' || e.button === 1) {
@@ -614,6 +628,14 @@ class PaperApp {
         this.tools.appendStroke(e.clientX, e.clientY);
         return;
       }
+      if (scrubShader) {
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        const deg = (132 + dx * 0.9) % 360;
+        const alt = Math.max(15, Math.min(88, 50 - dy * 0.35));
+        this.tools.applyTiltAzimuthScrub(scrubShader, deg, alt);
+        return;
+      }
       if (draggingPan) {
         this.camera.tx = origTx + (e.clientX - startX);
         this.camera.ty = origTy + (e.clientY - startY);
@@ -636,6 +658,7 @@ class PaperApp {
       if (this.tools.isDrawing) this.tools.endStroke();
       draggingPan = false;
       dragArtboard = null;
+      scrubShader = null;
     });
 
     // Smooth Trackpad Pinch & Pan

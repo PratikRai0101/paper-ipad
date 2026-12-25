@@ -37,7 +37,12 @@ export class PencilTools {
     stage.style.cursor = tool === 'hand' ? 'grab' : (tool === 'sketch' || tool === 'agent' ? 'crosshair' : 'default');
     this.hideRadial();
     if (tool === 'components') this.app.setLeftTab('components');
+    if (tool === 'shader') {
+      const sh = this.app.scene.selectedEl?.closest('[data-shader]') || this.app.worldEl.querySelector('[data-shader="fluted-glass"]');
+      if (sh) this.app.scene.select(sh);
+    }
     window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'toolChanged', tool });
+    this.renderOverlay();
   }
 
   /** 1. Progressive 3D Z-Depth Hover ("CSS X-Ray") + M2 Pencil Hover Tooltips */
@@ -167,7 +172,7 @@ export class PencilTools {
       targetEl.dataset.shaderTilt = String(tiltPct);
       this.app.shaderEngine.update(canvas, { angle: deg, tilt: tiltNorm });
       const chip = targetEl.querySelector('span');
-      if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}°`;
+      if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}° · tilt ${Math.round(altitudeDeg)}°`;
       this.app.syncInspectorValues();
     }
   }
@@ -247,6 +252,21 @@ export class PencilTools {
     const sr = this.app.stageEl.getBoundingClientRect();
     const midClientX = sr.left + (minX + maxX) / 2;
     const midClientY = sr.top + (minY + maxY) / 2;
+
+    // Detect small horizontal pill inside an existing artboard -> inserts a crisp Button!
+    const isSmallPill = existing && h < 58 && w > h * 2.1 && w < 240;
+    if (isSmallPill) {
+      this.app.scene.snapshot();
+      const btn = document.createElement('button');
+      btn.dataset.nodeId = nextId('btn');
+      btn.dataset.label = 'Sketched Button';
+      btn.style.cssText = 'align-self:flex-start;border:none;padding:8px 16px;border-radius:999px;background:#1C1C1A;color:#F4F3EE;font-size:11.5px;font-weight:600;cursor:pointer;';
+      btn.textContent = 'Continue →';
+      existing.appendChild(btn);
+      this.app.scene.select(btn);
+      this.emitAudio('commit');
+      return;
+    }
 
     // Detect vertical/horizontal slash inside an existing artboard -> splits into 2-column or 2-row Flex stack!
     const existing = this.#hitNode(midClientX, midClientY)?.closest('.paper-artboard');
@@ -395,7 +415,16 @@ export class PencilTools {
       `;
     }
 
-    // 2. Progressive 3D Z-Depth Hover ("CSS X-Ray")
+    // 2. Shader Tilt/Azimuth Live Feedback Pill (when Shader tool active)
+    if (this.activeTool === 'shader' && sel && sel.dataset.shader) {
+      const r = sel.getBoundingClientRect();
+      const x = r.left - sr.left, y = r.top - sr.top, w = r.width, h = r.height;
+      const deg = sel.dataset.shaderAngle || 132;
+      const tilt = sel.dataset.shaderTilt || 58;
+      hudMarkup += `<div class="xray-pill blue" style="left:${x}px;top:${Math.max(8, y - 26)}px;">Hover &amp; tilt Pencil 2 · ${deg}° · tilt ${tilt}%</div>`;
+    }
+
+    // 3. Progressive 3D Z-Depth Hover ("CSS X-Ray") — crisp hairline + tokens, no floating circle!
     const hv = this.hoverState;
     if (hv.active && hv.target && hv.target.isConnected && this.activeTool === 'select') {
       const r = hv.target.getBoundingClientRect();

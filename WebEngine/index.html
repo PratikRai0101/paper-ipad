@@ -113,10 +113,10 @@
         </button>
         <span class="doc-name" id="docName" contenteditable="true" spellcheck="false">Barley</span>
         <div class="left-header-actions">
-          <button class="p-icon-btn" id="btnTheme" data-tip="Toggle Light / Dark Mode" aria-label="Toggle Theme">
+          <button class="p-icon-btn" id="btnTheme" data-tip="Switch Light / Dark Theme" aria-label="Toggle Theme">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.3" /><path d="M8 1.8V3M8 13V14.2M1.8 8H3M13 8H14.2M3.6 3.6L4.5 4.5M11.5 11.5L12.4 12.4M12.4 3.6L11.5 4.5M4.5 11.5L3.6 12.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
           </button>
-          <button class="p-icon-btn" id="btnCollapsePanels" data-tip="Focus Canvas Mode (⌘.)" aria-label="Collapse Sidebars">
+          <button class="p-icon-btn" id="btnCollapsePanels" data-tip="Focus Canvas — Hide Sidebars" aria-label="Collapse Sidebars">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.3" /><line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.3" /></svg>
           </button>
         </div>
@@ -214,43 +214,43 @@
 
     <!-- COL 2: EXACT VERTICAL TOOL RAIL (Docked between Left Sidebar & Canvas) -->
     <nav class="tool-rail" id="toolRail" aria-label="Paper Tools">
-      <button class="rail-tool active" data-tool="select" data-tip="Select &amp; CSS X-Ray (V)">
+      <button class="rail-tool active" data-tool="select" data-tip="Select &amp; CSS X-Ray">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M4 2.4L12.6 8.4L8.3 9.1L6.3 13.5L4 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" /></svg>
       </button>
-      <button class="rail-tool" data-tool="hand" data-tip="Hand / Pan (H · or 2-Finger Drag)">
+      <button class="rail-tool" data-tool="hand" data-tip="Hand — Pan Canvas">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M6 8.2V3.6M8 7.8V2.8M10 8.2V3.8M12 9.2V5.6M4.4 9.8L6 8.2V11.5C6 13.1 7.4 14 9 14C10.9 14 12 12.6 12 10.6V9.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
       <div class="rail-divider"></div>
-      <button class="rail-tool" data-tool="artboard" data-tip="Artboard — New Canvas Screen (A)">
+      <button class="rail-tool" data-tool="artboard" data-tip="Artboard — New Screen">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 5.5V3H5.5M10.5 3H13V5.5M13 10.5V13H10.5M5.5 13H3V10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
       </button>
-      <button class="rail-tool" data-tool="frame" data-tip="Frame — Flex Container (F)">
+      <button class="rail-tool" data-tool="frame" data-tip="Frame — Flex Container">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="3" y="3" width="10" height="10" rx="1.4" stroke="currentColor" stroke-width="1.3" /></svg>
       </button>
-      <button class="rail-tool" data-tool="sketch" data-tip="Sketch-to-DOM — Draw Boxes &amp; Splits (P)">
+      <button class="rail-tool" data-tool="sketch" data-tip="Sketch — Draw Boxes &amp; Splits">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.4L12.2 8.4L9.7 13.2H6.3L3.8 8.4L8 2.4Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /><circle cx="8" cy="8.4" r="1.2" fill="currentColor" /></svg>
       </button>
-      <button class="rail-tool" data-tool="text" data-tip="Text Layer (T)">
+      <button class="rail-tool" data-tool="text" data-tip="Text Layer">
         <span class="rail-aa">Aa</span>
       </button>
-      <button class="rail-tool" data-tool="comment" data-tip="Comment Thread (C)">
+      <button class="rail-tool" data-tool="comment" data-tip="Comment Thread">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.8C11 2.8 13.2 4.9 13.2 7.8C13.2 10.7 11 12.8 8 12.8H3.4V7.8C3.4 4.9 5.3 2.8 8 2.8Z" stroke="currentColor" stroke-width="1.25" /><path d="M8 6.1V9.7M6.2 7.9H9.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
       </button>
       <div class="rail-divider"></div>
       <button class="rail-tool" data-tool="components" data-tip="Components Library">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="2.8" y="2.8" width="10.4" height="10.4" rx="1.8" stroke="currentColor" stroke-width="1.25" /><path d="M8 5.2L10.8 8L8 10.8L5.2 8L8 5.2Z" stroke="currentColor" stroke-width="1.2" /></svg>
       </button>
-      <button class="rail-tool" data-tool="shader" data-tip="Paper Shaders &amp; Tilt Sculpt (S)">
+      <button class="rail-tool" data-tool="shader" data-tip="Paper Shaders — Hover &amp; Tilt Pencil">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L13 5V11L8 13.8L3 11V5L8 2.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /><path d="M8 8V13.8M8 8L13 5M8 8L3 5" stroke="currentColor" stroke-width="1.15" /></svg>
       </button>
       <div class="rail-spacer"></div>
-      <button class="rail-tool" data-tool="agent" data-tip="Circle-to-Prompt MCP Lasso (M)">
+      <button class="rail-tool" data-tool="agent" data-tip="Agent Lasso — Circle to Edit">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
           <path d="M2.8 13.2L8.6 7.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
           <path d="M10.5 2.4L11.2 4.8L13.6 5.5L11.2 6.2L10.5 8.6L9.8 6.2L7.4 5.5L9.8 4.8L10.5 2.4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
         </svg>
       </button>
-      <button class="rail-tool" id="btnRailCode" data-tip="Code &amp; Source .html Drawer (⌘E)">
+      <button class="rail-tool" id="btnRailCode" data-tip="Code &amp; HTML Export">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M5.4 4.5L2 8L5.4 11.5M10.6 4.5L14 8L10.6 11.5M9 3.2L7 12.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
     </nav>
@@ -282,28 +282,28 @@
           <i></i><i></i><i></i>
           <i></i><i></i><i></i>
         </div>
-        <button class="thumb-btn" data-mod="shift" data-tip="Shift Lock — Axis &amp; 45° Angle Snap">
+        <button class="thumb-btn" data-mod="shift" data-tip="Axis &amp; 45° Angle Lock">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.6L13 8H10V13.4H6V8H3L8 2.6Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" /></svg>
           <span>Lock</span>
         </button>
-        <button class="thumb-btn" data-mod="alt" data-tip="Option — Duplicate Selected">
+        <button class="thumb-btn" data-mod="alt" data-tip="Duplicate Selected">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.35" /><path d="M6.5 13H12C12.6 13 13 12.6 13 12V6.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" /></svg>
           <span>Dup</span>
         </button>
-        <button class="thumb-btn" data-mod="agent" data-tip="Hold / Tap for Circle-to-Prompt MCP">
+        <button class="thumb-btn" data-mod="agent" data-tip="Agent Lasso Mode">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="4.8" stroke="currentColor" stroke-width="1.35" stroke-dasharray="2.5 2" /><circle cx="8" cy="8" r="1.4" fill="currentColor" /></svg>
           <span>MCP</span>
         </button>
-        <button class="thumb-btn" id="btnRailRadial" data-tip="Quick Radial Tool Wheel">
+        <button class="thumb-btn" id="btnRailRadial" data-tip="Quick Tool Wheel">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.3" /><circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.25" /></svg>
           <span>Wheel</span>
         </button>
         <div class="thumb-sep"></div>
-        <button class="thumb-btn" id="btnUndo" data-tip="Undo (⌘Z / 2-Finger Tap)">
+        <button class="thumb-btn" id="btnUndo" data-tip="Undo">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M5.5 5L2.5 8L5.5 11M3 8H10C11.9 8 13.5 9.5 13.5 11.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>
           <span>Undo</span>
         </button>
-        <button class="thumb-btn" id="btnRedo" data-tip="Redo (⇧⌘Z / 3-Finger Tap)">
+        <button class="thumb-btn" id="btnRedo" data-tip="Redo">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M10.5 5L13.5 8L10.5 11M13 8H6C4.1 8 2.5 9.5 2.5 11.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>
           <span>Redo</span>
         </button>
