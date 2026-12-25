@@ -102,6 +102,28 @@ export class PencilTools {
       return;
     }
 
+    // FAST PATH: When Shader tool is active & Pencil is inside the canvas, bypass ALL DOM hit-testing
+    // (no elementFromPoint / elementsFromPoint layout thrash!) and feed WebGL2 uniforms directly!
+    if (this.activeTool === 'shader') {
+      const sr = this.app.stageEl.getBoundingClientRect();
+      const insideCanvas = clientX >= sr.left && clientX <= sr.right && clientY >= sr.top && clientY <= sr.bottom;
+      if (insideCanvas) {
+        tipEl?.classList.remove('visible');
+        // Resolve shader target only on hover start (or use selected shader) — never hit-test 80x/sec!
+        if (phase === 'began' || !this._activeHoverShader || !this._activeHoverShader.isConnected) {
+          const hitSh = this.#hitNode(clientX, clientY)?.closest('[data-shader]');
+          this._activeHoverShader = hitSh
+            || this.app.scene.selectedEl?.closest('[data-shader]')
+            || this.app.worldEl.querySelector('[data-shader]');
+        }
+        if (this._activeHoverShader) {
+          this.applyTiltAzimuthScrub(this._activeHoverShader, azimuthDeg, altitudeDeg, true);
+        }
+        return;
+      }
+      this._activeHoverShader = null;
+    }
+
     // Check for any UI icon button with [data-tip] under the hovered Apple Pencil 2 nib
     // Uses compositor-only opacity (.visible) — never display:none — so iPadOS WebKit never swallows taps!
     const topEl = document.elementFromPoint(clientX, clientY);
@@ -135,20 +157,7 @@ export class PencilTools {
       target: hit
     };
 
-    // If Shader tool is active, steer whichever shader is hovered OR currently selected at 120Hz with ZERO DOM rebuild!
-    if (this.activeTool === 'shader') {
-      const sr = this.app.stageEl.getBoundingClientRect();
-      const insideCanvas = clientX >= sr.left && clientX <= sr.right && clientY >= sr.top && clientY <= sr.bottom;
-      if (insideCanvas) {
-        const shaderWrap = hit?.closest('[data-shader]')
-          || this.app.scene.selectedEl?.closest('[data-shader]')
-          || this.app.worldEl.querySelector('[data-shader]');
-        if (shaderWrap) {
-          this.applyTiltAzimuthScrub(shaderWrap, azimuthDeg, altitudeDeg, true);
-        }
-      }
-      return; // Skip full overlaySvg/overlayHud rebuild during high-rate shader tilt!
-    }
+    // (Shader tool is already handled by the zero-layout-thrash fast path above!)
 
     // Only re-render X-Ray overlay when hovered element, displayMm, or Z-tier actually changes
     const tier = this.smoothZ < 0.42 ? 3 : (this.smoothZ < 0.72 ? 2 : 1);
@@ -278,16 +287,17 @@ export class PencilTools {
     `;
   }
 
-  /** 3. Azimuth + Tilt Live Shader & CSS Scrubbing */
+  /** 3. Azimuth + Tilt Live Shader & CSS Scrubbing (100% continuous unless Lock is active!) */
   applyTiltAzimuthScrub(targetEl, azimuthDeg, altitudeDeg, lightweight = false) {
     if (!targetEl) return;
     let deg = ((azimuthDeg % 360) + 360) % 360;
-    // Magnetic 45° snap when Shift Lock is active or within 2.5° (with cooldown so sound never chatters)
-    const nearest45 = Math.round(deg / 45) * 45;
-    if (this.modifiers.shift || Math.abs(deg - nearest45) < 2.5) {
+
+    // Only snap to 45° notches when the user explicitly toggles Lock (Shift) — never stick during free rotation!
+    if (this.modifiers.shift) {
+      const nearest45 = Math.round(deg / 45) * 45;
       deg = nearest45 % 360;
       const now = performance.now();
-      if (this.lastSnapAngle !== deg && (now - this.lastAngleAudioTs) > 260) {
+      if (this.lastSnapAngle !== deg && (now - this.lastAngleAudioTs) > 220) {
         this.lastSnapAngle = deg;
         this.lastAngleAudioTs = now;
         this.emitAudio('angleLock');
@@ -302,19 +312,30 @@ export class PencilTools {
 
     const canvas = targetEl.querySelector(':scope > canvas.paper-gl-canvas');
     if (canvas && targetEl.dataset.shader) {
-      targetEl.dataset.shaderAngle = String(Math.round(deg));
-      targetEl.dataset.shaderTilt = String(tiltPct);
+      // Feed WebGL2 uniforms immediately (zero DOM mutation!)
       this.app.shaderEngine.update(canvas, { angle: deg, tilt: tiltNorm });
-      const chip = targetEl.querySelector('span');
-      if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}° · tilt ${tiltPct}%`;
+
       if (lightweight) {
-        const aInp = document.getElementById('inpShaderAngle');
-        const tInp = document.getElementById('inpShaderTilt');
-        if (aInp) aInp.value = Math.round(deg);
-        if (tInp) tInp.value = tiltPct;
-        const hudPill = document.getElementById('shaderTiltHud');
-        if (hudPill) hudPill.textContent = `Hover & tilt Pencil 2 · ${Math.round(deg)}° · tilt ${tiltPct}%`;
+        // Throttle non-essential DOM text/input readout updates to 10Hz (100ms) so WebGL2 NEVER stutters!
+        const now = performance.now();
+        if (!this._lastShaderHudTs || (now - this._lastShaderHudTs) > 100) {
+          this._lastShaderHudTs = now;
+          targetEl.dataset.shaderAngle = String(Math.round(deg));
+          targetEl.dataset.shaderTilt = String(tiltPct);
+          const chip = targetEl.querySelector('span');
+          if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}° · tilt ${tiltPct}%`;
+          const aInp = document.getElementById('inpShaderAngle');
+          const tInp = document.getElementById('inpShaderTilt');
+          if (aInp) aInp.value = Math.round(deg);
+          if (tInp) tInp.value = tiltPct;
+          const hudPill = document.getElementById('shaderTiltHud');
+          if (hudPill) hudPill.textContent = `Hover & tilt Pencil 2 · ${Math.round(deg)}° · tilt ${tiltPct}%`;
+        }
       } else {
+        targetEl.dataset.shaderAngle = String(Math.round(deg));
+        targetEl.dataset.shaderTilt = String(tiltPct);
+        const chip = targetEl.querySelector('span');
+        if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}° · tilt ${tiltPct}%`;
         this.app.syncInspectorValues();
       }
     }
@@ -618,11 +639,14 @@ export class PencilTools {
       const x = r.left - sr.left, y = r.top - sr.top, w = r.width, h = r.height;
       const isComp = sel.dataset.component === 'true';
       const isTextNode = /^(H1|H2|H3|P|SPAN|STRONG|BUTTON)$/.test(sel.tagName) && !sel.classList.contains('paper-artboard');
+      const isChildLayer = !sel.classList.contains('paper-artboard');
+      const moveGrip = isChildLayer ? `<button class="sel-act-btn primary" data-sel-act="move" title="Drag to Move Layer">✥ Move</button>` : '';
       const editBtn = isTextNode ? `<button class="sel-act-btn primary" data-sel-act="edit" title="Edit Text">Edit</button>` : '';
       const dimTxt = `${Math.round(w / this.app.camera.scale)} × ${sel.style.height ? Math.round(h / this.app.camera.scale) : `Fit ${Math.round(h / this.app.camera.scale)}`}`;
       hudMarkup += `
         <div class="sel-outline ${isComp ? 'component' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;">
           <div class="sel-action-bar">
+            ${moveGrip}
             ${editBtn}
             <button class="sel-act-btn" data-sel-act="up" title="Move Up / Earlier">↑</button>
             <button class="sel-act-btn" data-sel-act="down" title="Move Down / Later">↓</button>

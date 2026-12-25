@@ -331,7 +331,9 @@ export class PaperShaderEngine {
       canvas,
       type: config.type || 'fluted-glass',
       angle: config.angle ?? 132,
+      targetAngle: config.angle ?? 132,
       tilt: config.tilt ?? 0.52,
+      targetTilt: config.tilt ?? 0.52,
       intensity: config.intensity ?? 0.58,
       speed: config.speed ?? 1.0,
       tintHex: config.tintHex || null,
@@ -397,8 +399,12 @@ export class PaperShaderEngine {
       inst.type = patch.type;
       if (inst.useWebGL) this.#compileProgram(inst, inst.type);
     }
-    if (patch.angle != null) inst.angle = patch.angle;
-    if (patch.tilt != null) inst.tilt = patch.tilt;
+    if (patch.angle != null) inst.targetAngle = patch.angle;
+    if (patch.tilt != null) inst.targetTilt = patch.tilt;
+    if (patch.instant) {
+      if (patch.angle != null) inst.angle = patch.angle;
+      if (patch.tilt != null) inst.tilt = patch.tilt;
+    }
     if (patch.intensity != null) inst.intensity = patch.intensity;
     if (patch.speed != null) inst.speed = Math.max(0, Math.min(3, Number(patch.speed)));
     if (patch.tintHex !== undefined) this.#applyTintHex(inst, patch.tintHex);
@@ -416,6 +422,15 @@ export class PaperShaderEngine {
       const dt = Math.min(0.05, Math.max(0, (nowMs - (inst.lastFrameMs || nowMs)) * 0.001));
       inst.lastFrameMs = nowMs;
       inst.phaseSec += dt * (inst.speed ?? 1.0);
+      // Smooth shortest-arc circular interpolation on angle & tilt (zero 0°/360° wrap stutter!)
+      const alpha = Math.min(1, dt * 22);
+      if (inst.targetAngle != null) {
+        const diff = ((((inst.targetAngle - inst.angle) % 360) + 540) % 360) - 180;
+        inst.angle = (inst.angle + diff * alpha + 360) % 360;
+      }
+      if (inst.targetTilt != null) {
+        inst.tilt += (inst.targetTilt - inst.tilt) * alpha;
+      }
       this.#renderInstance(inst, inst.phaseSec);
     }
     const elapsed = performance.now() - t0;

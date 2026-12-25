@@ -101,6 +101,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private var isWebReady = false
     private var lastHoverPoint: CGPoint = CGPoint(x: 540, y: 380)
     private var lastHoverDispatchTime: CFTimeInterval = 0
+    private var isHoverJSInFlight: Bool = false
     private var lastForceDispatchTime: CFTimeInterval = 0
     private var lastAutoThumbTime: CFTimeInterval = 0
     private var activeTool: String = "select"
@@ -290,11 +291,14 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         default: phase = "ended"
         }
 
-        // Coalesce hover IPC to ~83Hz (12ms) so WebKit never queues overlapping evaluateJavaScript frames
-        // (eliminating WebGL micro-stutter during rapid Pencil tilt) while delivering .began/.ended immediately.
+        // Backpressure + cadence gate: never pile up evaluateJavaScript calls inside WKWebView
+        // (eliminates multi-second hover/tilt catch-up lag while delivering .began/.ended immediately).
         let now = CACurrentMediaTime()
-        if phase == "moved" && (now - lastHoverDispatchTime) < 0.012 {
-            return
+        if phase == "moved" {
+            let dt = now - lastHoverDispatchTime
+            if dt < 0.014 || (isHoverJSInFlight && dt < 0.12) {
+                return
+            }
         }
         lastHoverDispatchTime = now
 
@@ -547,11 +551,16 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     // MARK: - PencilOverlayDelegate (Native 120Hz/240Hz -> WebEngine)
     func pencilDidHover(point: CGPoint, zOffset: CGFloat, altitudeDeg: CGFloat, azimuthDeg: CGFloat, phase: String) {
         guard isWebReady else { return }
+        if phase == "moved" {
+            isHoverJSInFlight = true
+        }
         let js = String(
             format: "window.__paperBridge && window.__paperBridge.hover(%.1f,%.1f,%.3f,%.1f,%.1f,'%@');",
             point.x, point.y, zOffset, altitudeDeg, azimuthDeg, phase
         )
-        webView.evaluateJavaScript(js, completionHandler: nil)
+        webView.evaluateJavaScript(js) { [weak self] _, _ in
+            self?.isHoverJSInFlight = false
+        }
     }
 
     func pencilDidDoubleTap(at point: CGPoint) {

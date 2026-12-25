@@ -27,7 +27,7 @@ final class MicroAudioEngine {
     }
 
     var isEnabled: Bool = true
-    var profile: SoundProfile = .haptics
+    var profile: SoundProfile = .system
     var volume: Float = 0.5
 
     private let selectionHaptic = UISelectionFeedbackGenerator()

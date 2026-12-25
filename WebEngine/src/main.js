@@ -1097,9 +1097,9 @@ class PaperApp {
     document.getElementById('btnRedo').addEventListener('click', () => this.scene.redo());
     document.getElementById('btnRailRadial').addEventListener('click', () => this.tools.toggleRadial());
 
-    // Tactile Feedback & Pencil Sensor Popover (default: Haptics-only — silent on M2 speakers!)
+    // Tactile Feedback & Pencil Sensor Popover (default: authentic Apple iOS 1157 picker-wheel micro-tick!)
     const fbPop = document.getElementById('feedbackPopover');
-    let soundProfile = 'haptics';
+    let soundProfile = 'system';
 
     const pushAudioSettings = (previewKind = null) => {
       window.webkit?.messageHandlers?.paperNative?.postMessage({
@@ -1592,12 +1592,21 @@ class PaperApp {
       this.tools.hoverState.active = false;
       document.getElementById('pencilTooltip')?.classList.remove('visible');
 
-      // 0. Floating Selection Action Bar (Edit / Up / Down / Dup / Delete)
+      // 0. Floating Selection Action Bar (Move Grip / Edit / Up / Down / Dup / Delete)
       const selAct = e.target.closest('.sel-act-btn[data-sel-act]');
       if (selAct) {
         e.stopPropagation();
         const act = selAct.dataset.selAct;
-        if (act === 'edit' && this.scene.selectedEl) {
+        if (act === 'move' && this.scene.selectedEl && !this.scene.selectedEl.classList.contains('paper-artboard')) {
+          const el = this.scene.selectedEl;
+          this.scene.snapshot();
+          if (!el.style.position || el.style.position === 'static') el.style.position = 'relative';
+          startX = e.clientX; startY = e.clientY;
+          origTx = parseFloat(el.style.left) || 0;
+          origTy = parseFloat(el.style.top) || 0;
+          dragChild = el;
+          dragMoved = false;
+        } else if (act === 'edit' && this.scene.selectedEl) {
           pendingEditText = this.scene.selectedEl;
         } else if (act === 'up' || act === 'down') {
           if (this.scene.reorderSelected(act)) this.tools.emitAudio('snap');
@@ -1688,6 +1697,44 @@ class PaperApp {
         startX = e.clientX; startY = e.clientY;
         origTx = this.camera.tx; origTy = this.camera.ty;
         return;
+      }
+
+      // 5. Sticky Child Layer Drag: If the user already selected an inner layer (e.g. via Layer Stack or tap),
+      // pressing ANYWHERE inside its bounding box (+10px grab margin for tiny text like "Pricing") keeps THAT
+      // exact layer selected and lets you drag it immediately — instead of children/parent stealing selection!
+      const curSel = this.scene.selectedEl;
+      if (curSel && curSel.isConnected && !curSel.classList.contains('paper-artboard') && this.tools.activeTool === 'select') {
+        const srBox = curSel.getBoundingClientRect();
+        const pad = 10;
+        const insideSticky = e.clientX >= srBox.left - pad && e.clientX <= srBox.right + pad &&
+                             e.clientY >= srBox.top - pad && e.clientY <= srBox.bottom + pad;
+        if (insideSticky) {
+          // Still support double-tap to edit text when curSel is a text element
+          const isTxt = /^(H1|H2|H3|P|SPAN|STRONG|BUTTON)$/.test(curSel.tagName);
+          const now = performance.now();
+          if (isTxt && lastTapEl === curSel && (now - lastTapTs) < 360 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 28) {
+            lastTapEl = null;
+            pendingEditText = curSel;
+            return;
+          }
+          if (isTxt) {
+            lastTapEl = curSel; lastTapTs = now; lastTapX = e.clientX; lastTapY = e.clientY;
+          }
+          startX = e.clientX; startY = e.clientY;
+          origTx = parseFloat(curSel.style.left) || 0;
+          origTy = parseFloat(curSel.style.top) || 0;
+          dragMoved = false;
+          pendingDragChild = curSel;
+          // Also allow stationary hold on it to reopen Layer Stack if desired
+          const holdX = e.clientX, holdY = e.clientY;
+          holdDrillTimer = setTimeout(() => {
+            if (!this.tools.drillState.active && !dragArtboard && !dragChild && !resizing) {
+              this._cancelPendingDrags();
+              this.tools.handleForceDrill(holdX, holdY, 0.5, 'began', true);
+            }
+          }, 460);
+          return;
+        }
       }
 
       const hit = e.target.closest('[data-node-id]');
