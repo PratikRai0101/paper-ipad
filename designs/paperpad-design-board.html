@@ -1,0 +1,1923 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Paper for iPad — 1:1 Desktop Parity + Apple Pencil 2 Design Board</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --ui-font: var(--font-sans, "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
+    --ui-mono: var(--font-mono, "SF Mono", ui-monospace, Menlo, monospace);
+    --r: var(--radius, 12px);
+    --paper-blue: #81ACEC;
+    --paper-blue-fill: #679EEE;
+    --paper-blue-text: #4C8EEF;
+    --paper-blue-link: #2D6FCD;
+    --paper-magenta: #E052B4;
+    --paper-cream: #EFEFE4;
+    --paper-green: #22A06B;
+  }
+
+  html, body {
+    font-family: var(--ui-font);
+    color: var(--foreground, #E5E5E7);
+    -webkit-font-smoothing: antialiased;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .board {
+    width: 100%;
+    max-width: 712px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Top Controls Bar */
+  .controls-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tab-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .tab-btn {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    background: var(--secondary, rgba(255,255,255,0.04));
+    color: var(--muted-foreground, #9A9AA3);
+    font-family: var(--ui-font);
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 4px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .tab-btn:hover {
+    color: var(--foreground, #F4F4F5);
+    border-color: var(--ring, rgba(255,255,255,0.24));
+  }
+  .tab-btn.active {
+    background: var(--paper-blue-fill);
+    color: #FFFFFF;
+    border-color: var(--paper-blue-fill);
+    font-weight: 600;
+  }
+
+  .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    background: var(--secondary, rgba(255,255,255,0.04));
+  }
+  .theme-opt {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #9A9AA3);
+    font-family: var(--ui-font);
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 3px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .theme-opt.active {
+    background: var(--card, rgba(255,255,255,0.14));
+    color: var(--foreground, #F4F4F5);
+    font-weight: 600;
+  }
+
+  /* iPad Pro 12.9" M2 Bezel */
+  .ipad-shell {
+    position: relative;
+    width: 100%;
+    border-radius: 23px;
+    padding: 12px;
+    background: linear-gradient(145deg, #27272B 0%, #141416 45%, #0B0B0D 100%);
+    box-shadow:
+      0 0 0 1px rgba(255,255,255,0.14) inset,
+      0 20px 44px -12px rgba(0,0,0,0.55),
+      0 2px 8px rgba(0,0,0,0.3);
+  }
+  .ipad-camera {
+    position: absolute;
+    top: 50%;
+    left: 4.5px;
+    transform: translateY(-50%);
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #3B4968, #0D111A 70%);
+  }
+
+  /* =====================================================================
+     PAPER FOR IPAD VIEWPORT — 1:1 PAPER DESKTOP LIGHT & DARK TOKENS
+     ===================================================================== */
+  .ipad-screen {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: 13px;
+    overflow: hidden;
+    user-select: none;
+
+    /* Exact Paper Light Mode Tokens (from paper.design & Paper Desktop) */
+    --p-canvas: #ECECEB;
+    --p-panel: #F6F6F5;
+    --p-panel-2: #EFEFED;
+    --p-input: #FFFFFF;
+    --p-input-border: #DCDCD9;
+    --p-seg-track: #E7E7E5;
+    --p-seg-active: #FFFFFF;
+    --p-border: #E2E2DF;
+    --p-border-soft: rgba(0,0,0,0.06);
+    --p-ink: #181818;
+    --p-ink-2: #666666;
+    --p-ink-3: #909090;
+    --p-hover: rgba(0,0,0,0.045);
+    --p-selected-row: rgba(103,158,238,0.15);
+    --p-float: rgba(249,249,248,0.92);
+    --p-shadow: 0 6px 20px rgba(0,0,0,0.09), 0 0 0 1px rgba(0,0,0,0.07);
+    --p-input-shadow: 0 0.5px 1px rgba(0,0,0,0.04);
+
+    background: var(--p-canvas);
+    color: var(--p-ink);
+    display: flex;
+    flex-direction: column;
+    transition: background 160ms ease, color 160ms ease;
+  }
+
+  /* Exact Paper Dark Mode Tokens (from paper.design dark: CSS) */
+  .ipad-screen.dark-mode {
+    --p-canvas: #101010;
+    --p-panel: #181818;
+    --p-panel-2: #1E1F21;
+    --p-input: #222326;
+    --p-input-border: rgba(255,255,255,0.09);
+    --p-seg-track: #121315;
+    --p-seg-active: #2B2D31;
+    --p-border: rgba(255,255,255,0.08);
+    --p-border-soft: rgba(255,255,255,0.05);
+    --p-ink: #EFEFE4;
+    --p-ink-2: #959595;
+    --p-ink-3: #666666;
+    --p-hover: rgba(255,255,255,0.06);
+    --p-selected-row: rgba(129,172,236,0.18);
+    --p-float: rgba(24,24,26,0.90);
+    --p-shadow: 0 12px 28px rgba(0,0,0,0.48), 0 0 0 1px rgba(255,255,255,0.09);
+    --p-input-shadow: inset 0 1px rgba(255,255,255,0.04), 0 1px 1px rgba(0,0,0,0.22);
+  }
+
+  /* iPadOS Top Status Strip */
+  .ios-status {
+    height: 19px;
+    padding: 0 12px;
+    background: var(--p-panel);
+    border-bottom: 1px solid var(--p-border-soft);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 9px;
+    font-weight: 600;
+    color: var(--p-ink-2);
+    flex-shrink: 0;
+    z-index: 40;
+  }
+  .ios-status-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  /* Paper Desktop-Parity Top Window Header Bar */
+  .paper-topbar {
+    height: 32px;
+    padding: 0 9px;
+    background: var(--p-panel);
+    border-bottom: 1px solid var(--p-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+    z-index: 38;
+  }
+  .tb-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .tb-file {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--p-ink);
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .tb-icon-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--p-ink-2);
+  }
+  .tb-icon-btn.on {
+    background: var(--p-selected-row);
+    color: var(--paper-blue-text);
+  }
+
+  /* Center Paper Tool Strip (Exact Paper tools: V, F, T, Img, Shader, Pencil, Agent) */
+  .tb-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 7px;
+    background: var(--p-seg-track);
+  }
+  .tool-pill {
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 9.5px;
+    font-weight: 500;
+    color: var(--p-ink-2);
+  }
+  .tool-pill.active {
+    background: var(--p-seg-active);
+    color: var(--p-ink);
+    font-weight: 600;
+    box-shadow: 0 0.5px 1.5px rgba(0,0,0,0.1);
+  }
+
+  .tb-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tb-zoom {
+    font-family: var(--ui-mono);
+    font-size: 9.5px;
+    color: var(--p-ink-2);
+    padding: 2px 5px;
+    border-radius: 5px;
+    background: var(--p-hover);
+  }
+  .tb-hz {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--ui-mono);
+    font-size: 9px;
+    color: var(--p-ink-2);
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--p-border);
+    background: var(--p-input);
+  }
+  .hz-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--paper-green);
+  }
+  .tb-share {
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 6px;
+    background: var(--paper-blue-fill);
+    color: #FFFFFF;
+    font-size: 9.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* Main 3-Column Paper Desktop Workspace Body */
+  .paper-body {
+    position: relative;
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* LEFT SIDEBAR: Exact Paper Desktop Pages / Layers / Components / Theme */
+  .left-sidebar {
+    width: 146px;
+    flex-shrink: 0;
+    background: var(--p-panel);
+    border-right: 1px solid var(--p-border);
+    display: flex;
+    flex-direction: column;
+    font-size: 9.5px;
+    z-index: 20;
+    transition: width 160ms ease, opacity 160ms ease;
+  }
+  .ipad-screen.focus-mode .left-sidebar {
+    width: 0;
+    opacity: 0;
+    border-right: none;
+    overflow: hidden;
+  }
+
+  .panel-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 6px 5px;
+    border-bottom: 1px solid var(--p-border);
+  }
+  .p-tab {
+    flex: 1;
+    text-align: center;
+    padding: 3px 2px;
+    border-radius: 5px;
+    font-size: 8.5px;
+    font-weight: 500;
+    color: var(--p-ink-2);
+  }
+  .p-tab.on {
+    background: var(--p-seg-active);
+    color: var(--p-ink);
+    font-weight: 600;
+    box-shadow: 0 0.5px 1px rgba(0,0,0,0.08);
+  }
+
+  .side-section {
+    padding: 7px 8px;
+    border-bottom: 1px solid var(--p-border);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .side-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 8.5px;
+    font-weight: 600;
+    color: var(--p-ink-3);
+    margin-bottom: 3px;
+  }
+  .layer-row {
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--p-ink);
+    font-size: 9px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .layer-row.muted { color: var(--p-ink-2); }
+  .layer-row.selected {
+    background: var(--p-selected-row);
+    color: var(--paper-blue-link);
+    font-weight: 600;
+  }
+  .ipad-screen.dark-mode .layer-row.selected {
+    color: #9CC0F5;
+  }
+  .layer-row.comp {
+    color: var(--paper-magenta);
+    font-weight: 500;
+  }
+  .layer-row.comp.selected {
+    background: rgba(224,82,180,0.14);
+    color: var(--paper-magenta);
+    font-weight: 600;
+  }
+  .indent-1 { padding-left: 14px; }
+  .indent-2 { padding-left: 23px; }
+  .indent-3 { padding-left: 32px; }
+
+  .mcp-side-foot {
+    margin-top: auto;
+    padding: 7px 8px;
+    border-top: 1px solid var(--p-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--ui-mono);
+    font-size: 8.5px;
+    color: var(--p-ink-2);
+  }
+
+  /* CENTER INFINITE DOM + WEBGL2 CANVAS */
+  .canvas-stage {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    background: var(--p-canvas);
+    overflow: hidden;
+  }
+
+  /* Paper Component Artboard (1:1 homage to Paper's own Tomato Card + Shader Artboard) */
+  .ab-frame {
+    position: absolute;
+    background: #FFFFFF;
+    color: #181818;
+    border-radius: 16px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+  }
+  .ab-name {
+    position: absolute;
+    top: -15px;
+    left: 1px;
+    font-size: 8.5px;
+    font-weight: 500;
+    color: var(--p-ink-2);
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .ab-name.comp-name {
+    color: var(--paper-magenta);
+    font-weight: 600;
+  }
+
+  /* Component 1: Paper-style Editorial Plant / Product Card (matches Paper's signature aesthetic) */
+  .card-tomato {
+    left: 26px;
+    top: 40px;
+    width: 158px;
+  }
+  .card-art-stage {
+    position: relative;
+    width: 100%;
+    height: 92px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #F4F2E9;
+  }
+  .card-art-stage canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .card-h1 {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+    color: #1A1C16;
+  }
+  .card-pill-latin {
+    display: inline-flex;
+    align-self: flex-start;
+    padding: 2.5px 7px;
+    border-radius: 99px;
+    background: #E8EFE6;
+    color: #253625;
+    font-size: 8.5px;
+    font-weight: 500;
+  }
+  .card-footer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .card-loc {
+    font-size: 9px;
+    color: #42443E;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .card-more {
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: #1D2E22;
+    color: #F4F4EE;
+    font-size: 8.5px;
+    font-weight: 600;
+  }
+
+  /* Component 2: Paper Shader Frame (Fluted Glass + Liquid Metal) */
+  .card-shader {
+    left: 204px;
+    top: 40px;
+    width: 156px;
+    background: #161618;
+    color: #EFEFE4;
+    border: 1px solid rgba(0,0,0,0.1);
+  }
+  .shader-box {
+    position: relative;
+    width: 100%;
+    height: 108px;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .shader-box canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .shader-pill-tag {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: rgba(16,16,18,0.72);
+    color: #EFEFE4;
+    font-family: var(--ui-mono);
+    font-size: 7.5px;
+    backdrop-filter: blur(6px);
+  }
+  .shader-row-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 9px;
+  }
+  .shader-row-meta span {
+    font-family: var(--ui-mono);
+    font-size: 8px;
+    color: #9A9A9E;
+  }
+  .shader-mini-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .shader-mini {
+    height: 44px;
+    border-radius: 7px;
+    overflow: hidden;
+    position: relative;
+  }
+  .shader-mini canvas { width: 100%; height: 100%; display: block; }
+
+  /* Paper Selection Box & Corner Handles (Exact 1:1 Paper Desktop look) */
+  .sel-frame {
+    position: absolute;
+    pointer-events: none;
+    border: 1px solid var(--paper-magenta);
+  }
+  .sel-frame.blue {
+    border-color: var(--paper-blue-text);
+  }
+  .sel-handle {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    background: #FFFFFF;
+    border: 1px solid var(--paper-magenta);
+  }
+  .sel-frame.blue .sel-handle {
+    border-color: var(--paper-blue-text);
+  }
+  .sel-dim-pill {
+    position: absolute;
+    left: 50%;
+    bottom: -18px;
+    transform: translateX(-50%);
+    padding: 1.5px 6px;
+    border-radius: 4px;
+    background: var(--paper-magenta);
+    color: #FFFFFF;
+    font-family: var(--ui-mono);
+    font-size: 8px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .sel-frame.blue .sel-dim-pill {
+    background: var(--paper-blue-text);
+  }
+
+  /* RIGHT PROPERTIES INSPECTOR: Exact 1:1 Paper Desktop Sections */
+  .right-inspector {
+    width: 162px;
+    flex-shrink: 0;
+    background: var(--p-panel);
+    border-left: 1px solid var(--p-border);
+    display: flex;
+    flex-direction: column;
+    font-size: 9px;
+    overflow: hidden;
+    z-index: 20;
+    transition: width 160ms ease, opacity 160ms ease;
+  }
+  .ipad-screen.focus-mode .right-inspector {
+    width: 0;
+    opacity: 0;
+    border-left: none;
+  }
+
+  .prop-sec {
+    padding: 7px 9px;
+    border-bottom: 1px solid var(--p-border);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .prop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--p-ink);
+  }
+  .prop-head .plus {
+    color: var(--p-ink-2);
+    font-size: 11px;
+    line-height: 1;
+  }
+  .prop-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+  .p-field {
+    height: 21px;
+    padding: 0 6px;
+    border-radius: 5px;
+    background: var(--p-input);
+    border: 1px solid var(--p-input-border);
+    box-shadow: var(--p-input-shadow);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-family: var(--ui-mono);
+    font-size: 8.5px;
+    color: var(--p-ink);
+  }
+  .p-field.focused {
+    border-color: var(--paper-blue-fill);
+    box-shadow: 0 0 0 1.5px rgba(103,158,238,0.35);
+  }
+  .p-field .lbl {
+    font-family: var(--ui-font);
+    color: var(--p-ink-3);
+    font-size: 8.5px;
+  }
+  .p-seg {
+    height: 21px;
+    padding: 2px;
+    border-radius: 5px;
+    background: var(--p-seg-track);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+  }
+  .p-seg span {
+    border-radius: 3.5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 8.5px;
+    color: var(--p-ink-2);
+    font-weight: 500;
+  }
+  .p-seg span.on {
+    background: var(--p-seg-active);
+    color: var(--p-ink);
+    font-weight: 600;
+    box-shadow: 0 0.5px 1px rgba(0,0,0,0.08);
+  }
+  .p-check-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 8.5px;
+    color: var(--p-ink);
+  }
+  .p-checkbox {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    background: var(--p-input);
+    border: 1px solid var(--p-input-border);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .p-shortcut {
+    color: var(--p-ink-3);
+    font-family: var(--ui-mono);
+    font-size: 8px;
+  }
+  .fill-swatch-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .swatch-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    border: 1px solid rgba(0,0,0,0.14);
+    flex-shrink: 0;
+  }
+
+  /* Subtle iPad Left Thumb Modifier Rail (Appears in Focus / Agent / Sculpt modes) */
+  .thumb-rail {
+    position: absolute;
+    left: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 30px;
+    padding: 4px 3px;
+    border-radius: 10px;
+    background: var(--p-float);
+    box-shadow: var(--p-shadow);
+    backdrop-filter: blur(14px);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    z-index: 32;
+  }
+  .ipad-screen.show-rail .thumb-rail {
+    display: flex;
+  }
+  .rail-btn {
+    width: 24px;
+    height: 25px;
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 7px;
+    font-weight: 600;
+    color: var(--p-ink-2);
+  }
+  .rail-btn.lit {
+    background: var(--paper-blue-fill);
+    color: #FFFFFF;
+  }
+
+  /* Native 120Hz Metal Overlay Layers (Apple Pencil 2) */
+  .scene-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: none;
+    z-index: 28;
+  }
+  .scene-layer.active { display: block; }
+
+  .nib-dot {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #FFFFFF;
+    border: 1.5px solid var(--paper-blue-link);
+    transform: translate(-50%, -50%);
+    box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+  }
+  .z-ring {
+    position: absolute;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    border: 1px solid rgba(76,142,239,0.8);
+    background: radial-gradient(circle, rgba(129,172,236,0.18) 0%, transparent 72%);
+  }
+  .p-hud-pill {
+    position: absolute;
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-family: var(--ui-mono);
+    font-size: 8px;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.16);
+  }
+  .p-hud-pill.blue {
+    background: var(--paper-blue-text);
+    color: #FFFFFF;
+  }
+  .p-hud-pill.magenta {
+    background: var(--paper-magenta);
+    color: #FFFFFF;
+  }
+  .p-hud-pill.paper {
+    background: var(--p-float);
+    color: var(--p-ink);
+    border: 1px solid var(--p-border);
+    backdrop-filter: blur(12px);
+  }
+
+  .xray-hatch {
+    position: absolute;
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(76,142,239,0.20),
+      rgba(76,142,239,0.20) 3px,
+      transparent 3px,
+      transparent 6px
+    );
+    border: 1px dashed rgba(76,142,239,0.6);
+    border-radius: 4px;
+  }
+
+  /* Force-to-Drill Breadcrumb Card (Paper Styled) */
+  .drill-card {
+    position: absolute;
+    width: 154px;
+    padding: 7px;
+    border-radius: 10px;
+    background: var(--p-float);
+    box-shadow: var(--p-shadow);
+    backdrop-filter: blur(16px);
+    display: flex;
+    flex-direction: column;
+    gap: 2.5px;
+    color: var(--p-ink);
+  }
+  .drill-head {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--ui-mono);
+    font-size: 7.5px;
+    color: var(--p-ink-3);
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--p-border);
+  }
+  .drill-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 2.5px 5px;
+    border-radius: 4px;
+    font-family: var(--ui-mono);
+    font-size: 8px;
+    color: var(--p-ink-2);
+  }
+  .drill-item.on {
+    background: var(--paper-blue-fill);
+    color: #FFFFFF;
+    font-weight: 600;
+  }
+  .drill-bar {
+    margin-top: 3px;
+    height: 3.5px;
+    border-radius: 3px;
+    background: var(--p-seg-track);
+    overflow: hidden;
+  }
+  .drill-bar div {
+    height: 100%;
+    width: 72%;
+    background: var(--paper-blue-fill);
+  }
+
+  /* Circle-to-Prompt Floating Input & MCP Trace */
+  .agent-prompt {
+    position: absolute;
+    left: 26px;
+    bottom: 54px;
+    width: 242px;
+    padding: 7px 9px;
+    border-radius: 10px;
+    background: var(--p-float);
+    box-shadow: var(--p-shadow), 0 0 0 1.5px var(--paper-blue-fill);
+    backdrop-filter: blur(16px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 7px;
+    font-size: 9.5px;
+    color: var(--p-ink);
+  }
+  .agent-send {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: var(--paper-blue-fill);
+    color: #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .mcp-pill-card {
+    position: absolute;
+    right: 12px;
+    bottom: 14px;
+    width: 214px;
+    padding: 8px 9px;
+    border-radius: 10px;
+    background: var(--p-float);
+    box-shadow: var(--p-shadow);
+    backdrop-filter: blur(16px);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-family: var(--ui-mono);
+    font-size: 8px;
+    color: var(--p-ink);
+  }
+  .mcp-head {
+    display: flex;
+    justify-content: space-between;
+    color: var(--p-ink-3);
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--p-border);
+  }
+
+  /* Bottom Code Drawer (Screen 6) */
+  .code-drawer {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 14px;
+    height: 158px;
+    border-radius: 11px;
+    background: rgba(20,20,22,0.95);
+    border: 1px solid rgba(255,255,255,0.12);
+    backdrop-filter: blur(18px);
+    color: #EFEFE4;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.42);
+  }
+  .code-head {
+    height: 28px;
+    padding: 0 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.09);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--ui-mono);
+    font-size: 8.5px;
+  }
+  .code-tabs { display: flex; gap: 4px; }
+  .code-tab { padding: 2px 6px; border-radius: 4px; color: #909090; }
+  .code-tab.on { background: rgba(129,172,236,0.2); color: #A7C5F2; font-weight: 600; }
+  .code-pre {
+    padding: 8px 11px;
+    font-family: var(--ui-mono);
+    font-size: 8.5px;
+    line-height: 1.55;
+    color: #DCDCD4;
+  }
+  .t-b { color: #81ACEC; }
+  .t-g { color: #86EFAC; }
+  .t-s { color: #F9A8D4; }
+  .t-m { color: #797979; }
+
+  .home-indicator {
+    position: absolute;
+    bottom: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 108px;
+    height: 3.5px;
+    border-radius: 3px;
+    background: var(--p-ink-3);
+    opacity: 0.45;
+    z-index: 45;
+  }
+
+  /* Active Screen Caption */
+  .screen-caption {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 2px;
+  }
+  .caption-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--foreground, #F4F4F5);
+    letter-spacing: -0.015em;
+  }
+  .caption-sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #98989F);
+  }
+
+  /* 6-Screen Storyboard Grid */
+  .section-kicker {
+    font-family: var(--ui-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #98989F);
+  }
+  .story-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .story-card {
+    appearance: none;
+    text-align: left;
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    background: var(--card, rgba(255,255,255,0.03));
+    border-radius: var(--r);
+    padding: 9px 10px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: inherit;
+    font-family: inherit;
+    transition: border-color 120ms ease, background 120ms ease;
+  }
+  .story-card:hover { border-color: var(--ring, rgba(255,255,255,0.26)); }
+  .story-card.active {
+    border-color: var(--paper-blue-fill);
+    background: rgba(103,158,238,0.09);
+  }
+  .story-top {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--ui-mono);
+    font-size: 9px;
+    color: var(--muted-foreground, #98989F);
+  }
+  .story-num { color: var(--paper-blue); font-weight: 600; }
+  .story-name {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--foreground, #F4F4F5);
+    letter-spacing: -0.01em;
+  }
+  .story-desc {
+    font-size: 10px;
+    line-height: 1.38;
+    color: var(--muted-foreground, #98989F);
+  }
+
+  /* Official Paper Brand & 1:1 Parity Spec Strip */
+  .system-strip {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+    padding: 13px;
+    border-radius: var(--r);
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    background: var(--card, rgba(255,255,255,0.03));
+    align-items: center;
+  }
+  .icon-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .official-icon {
+    width: 68px;
+    height: 68px;
+    border-radius: 15px;
+    display: block;
+    object-fit: cover;
+  }
+  .icon-lbl {
+    font-family: var(--ui-mono);
+    font-size: 9px;
+    color: var(--muted-foreground, #98989F);
+  }
+  .sys-col {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sys-title {
+    font-family: var(--ui-mono);
+    font-size: 9px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted-foreground, #98989F);
+  }
+  .swatch-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .swatch {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .swatch-chip {
+    width: 17px;
+    height: 17px;
+    border-radius: 4.5px;
+    border: 1px solid rgba(128,128,128,0.28);
+    flex-shrink: 0;
+  }
+  .swatch-meta { display: flex; flex-direction: column; }
+  .swatch-name { font-size: 9.5px; font-weight: 600; color: var(--foreground, #F4F4F5); line-height: 1.15; }
+  .swatch-hex { font-family: var(--ui-mono); font-size: 8px; color: var(--muted-foreground, #98989F); }
+
+  .parity-rows { display: flex; flex-direction: column; gap: 4.5px; }
+  .parity-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border, rgba(255,255,255,0.08));
+    font-size: 10.5px;
+  }
+  .parity-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .parity-row b { color: var(--foreground, #F4F4F5); font-weight: 600; }
+  .parity-row span { font-family: var(--ui-mono); font-size: 8.5px; color: var(--muted-foreground, #98989F); white-space: nowrap; }
+
+  @media (max-width: 560px) {
+    .story-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .system-strip { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="board">
+  <!-- Interactive Screen & Paper Theme Switcher -->
+  <div class="controls-bar">
+    <div class="tab-strip" id="tabStrip">
+      <button class="tab-btn active" data-scene="1">1 · Workspace</button>
+      <button class="tab-btn" data-scene="2">2 · Force-Drill</button>
+      <button class="tab-btn" data-scene="3">3 · Tilt &amp; Azimuth</button>
+      <button class="tab-btn" data-scene="4">4 · Focus + Radial</button>
+      <button class="tab-btn" data-scene="5">5 · Agent MCP</button>
+      <button class="tab-btn" data-scene="6">6 · Dark + Code</button>
+    </div>
+    <div class="theme-toggle" id="themeToggle">
+      <button class="theme-opt active" data-mode="light">Light</button>
+      <button class="theme-opt" data-mode="dark">Dark</button>
+    </div>
+  </div>
+
+  <!-- iPad Pro 12.9" M2 Frame -->
+  <div class="ipad-shell">
+    <div class="ipad-camera" aria-hidden="true"></div>
+    <div class="ipad-screen" id="ipadScreen">
+      <!-- iPadOS Status Bar -->
+      <div class="ios-status">
+        <span>9:41 &nbsp;Fri Dec 25</span>
+        <div class="ios-status-right">
+          <svg width="11" height="8" viewBox="0 0 12 9" fill="none"><path d="M1 3.2C3.8 0.8 8.2 0.8 11 3.2M2.8 5.2C4.6 3.7 7.4 3.7 9.2 5.2M4.8 7.2C5.5 6.6 6.5 6.6 7.2 7.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+          <span>94%</span>
+          <svg width="16" height="8" viewBox="0 0 18 9" fill="none"><rect x="0.7" y="0.7" width="14.2" height="7.6" rx="2" stroke="currentColor" stroke-width="1"/><rect x="2" y="2" width="10.8" height="5" rx="1" fill="currentColor"/><rect x="15.8" y="2.8" width="1.5" height="3.4" rx="0.7" fill="currentColor"/></svg>
+        </div>
+      </div>
+
+      <!-- Exact Paper Desktop Top Bar (Official Paper Logo Mark + Tools + Zoom + Share) -->
+      <div class="paper-topbar">
+        <div class="tb-left">
+          <!-- Official Paper Mark (#81ACEC) -->
+          <svg width="15" height="15" viewBox="0 0 21 21" fill="none" aria-label="Paper">
+            <path d="M3 0H21V13H13V3H3ZM0 3H3V13H13V21H0Z" fill="#81ACEC" shape-rendering="crispEdges"/>
+          </svg>
+          <span class="tb-file">UI V2</span>
+          <span class="tb-icon-btn" title="Toggle Sidebars">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1.3"/><line x1="6" y1="3" x2="6" y2="13" stroke="currentColor" stroke-width="1.3"/></svg>
+          </span>
+        </div>
+
+        <!-- Paper Core Creation Toolbar -->
+        <div class="tb-tools" id="topTools">
+          <span class="tool-pill active" data-tool="select">
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3.5 2.5L12.5 8.5L8.2 9.3L6.2 13.5L3.5 2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="tool-pill" data-tool="frame">
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M5 2V14M11 2V14M2 5H14M2 11H14" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+          </span>
+          <span class="tool-pill" data-tool="text">
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3.5 3.5H12.5M8 3.5V13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          </span>
+          <span class="tool-pill" data-tool="shader">
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="1.35"/><path d="M8 3V13M10.5 4.2V11.8" stroke="currentColor" stroke-width="1.2"/></svg>
+          </span>
+          <span class="tool-pill" data-tool="sketch">
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M2.5 13L5 12.4L12.8 4.6L10.8 2.6L3 10.4L2.5 13Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="tool-pill" data-tool="agent">
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="4.8" stroke="currentColor" stroke-width="1.35" stroke-dasharray="2.4 1.8"/></svg>
+          </span>
+        </div>
+
+        <div class="tb-right">
+          <span class="tb-hz"><span class="hz-dot"></span>120Hz</span>
+          <span class="tb-zoom">71%</span>
+          <span class="tb-share">Share</span>
+        </div>
+      </div>
+
+      <!-- 3-Column Paper Desktop Workspace -->
+      <div class="paper-body">
+        <!-- LEFT SIDEBAR: Exact Paper Desktop Tabs & Layer Tree -->
+        <aside class="left-sidebar">
+          <div class="panel-tabs">
+            <span class="p-tab on">Design</span>
+            <span class="p-tab">Components</span>
+            <span class="p-tab">Theme</span>
+          </div>
+
+          <div class="side-section">
+            <div class="side-sec-head"><span>Pages</span><span>+</span></div>
+            <div class="layer-row selected">
+              <svg width="9" height="9" viewBox="0 0 12 12" fill="none"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.2"/></svg>
+              <span>Landing</span>
+            </div>
+            <div class="layer-row muted">
+              <svg width="9" height="9" viewBox="0 0 12 12" fill="none"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.2"/></svg>
+              <span>Shader Kit</span>
+            </div>
+          </div>
+
+          <div class="side-section" style="border-bottom:none;flex:1;">
+            <div class="side-sec-head"><span>Layers</span><span></span></div>
+            <div class="layer-row comp selected" id="treeCompRow">
+              <svg width="9" height="9" viewBox="0 0 12 12" fill="none"><path d="M6 1.5L10.5 6L6 10.5L1.5 6L6 1.5Z" stroke="currentColor" stroke-width="1.2"/></svg>
+              <span>Plant Card</span>
+            </div>
+            <div class="layer-row indent-1 muted">
+              <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><rect x="1.5" y="2" width="9" height="8" rx="1.5" stroke="currentColor" stroke-width="1.2"/></svg>
+              <span>Image</span>
+            </div>
+            <div class="layer-row indent-1 muted">
+              <span style="font-family:var(--ui-mono);font-size:8px;">T</span>
+              <span>Tomato</span>
+            </div>
+            <div class="layer-row indent-1 muted" id="treeBadgeRow">
+              <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><rect x="1.5" y="3" width="9" height="6" rx="3" stroke="currentColor" stroke-width="1.2"/></svg>
+              <span>Latin Pill</span>
+            </div>
+            <div class="layer-row indent-1 muted" id="treeFooterRow">
+              <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><path d="M2 6H10M6 2V10" stroke="currentColor" stroke-width="1.2"/></svg>
+              <span>Footer Row</span>
+            </div>
+            <div class="layer-row indent-2 muted" id="treeBtnRow">
+              <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><rect x="1.5" y="3" width="9" height="6" rx="3" stroke="currentColor" stroke-width="1.2"/></svg>
+              <span>More Button</span>
+            </div>
+
+            <div class="layer-row" style="margin-top:4px;" id="treeShaderRow">
+              <svg width="9" height="9" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="4.2" stroke="currentColor" stroke-width="1.2"/></svg>
+              <span>Fluted Shader</span>
+            </div>
+            <div class="layer-row indent-1 muted">
+              <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.2"/></svg>
+              <span>Liquid Metal</span>
+            </div>
+          </div>
+
+          <div class="mcp-side-foot">
+            <span>Paper MCP</span>
+            <span style="color:var(--paper-green);">● live</span>
+          </div>
+        </aside>
+
+        <!-- CENTER INFINITE DOM + WEBGL2 CANVAS -->
+        <main class="canvas-stage" id="canvasStage">
+          <!-- Optional Left Thumb Rail (shown in Focus / Agent modes) -->
+          <div class="thumb-rail">
+            <div class="rail-btn">⇧<span>Lock</span></div>
+            <div class="rail-btn">⌥<span>Dup</span></div>
+            <div class="rail-btn" id="railAgentBtn">◯<span>MCP</span></div>
+            <div class="rail-btn">↩<span>Undo</span></div>
+          </div>
+
+          <!-- Artboard 1: Paper Component Card (1:1 homage to Paper's official Plant Card) -->
+          <div class="ab-frame card-tomato" id="tomatoCard">
+            <div class="ab-name comp-name">
+              <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><path d="M6 1.5L10.5 6L6 10.5L1.5 6L6 1.5Z" stroke="currentColor" stroke-width="1.3"/></svg>
+              Plant Card
+            </div>
+            <div class="card-art-stage">
+              <canvas id="artBotanical" width="280" height="170"></canvas>
+            </div>
+            <div class="card-h1">Tomato</div>
+            <div class="card-pill-latin" id="latinPill">Solanum lycopersicum</div>
+            <div class="card-footer-row" id="footerRow">
+              <span class="card-loc">
+                <svg width="8" height="9" viewBox="0 0 12 14" fill="none"><path d="M6 1C3.8 1 2 2.8 2 5C2 8.2 6 12.5 6 12.5C6 12.5 10 8.2 10 5C10 2.8 8.2 1 6 1Z" stroke="currentColor" stroke-width="1.2"/><circle cx="6" cy="5" r="1.4" fill="currentColor"/></svg>
+                London
+              </span>
+              <span class="card-more" id="moreBtn">More ›</span>
+            </div>
+          </div>
+
+          <!-- Paper Component Selection Outline (Magenta 200 x Fit 256) -->
+          <div class="sel-frame" id="compSelFrame">
+            <span class="sel-handle" style="top:-3px;left:-3px;"></span>
+            <span class="sel-handle" style="top:-3px;right:-3px;"></span>
+            <span class="sel-handle" style="bottom:-3px;left:-3px;"></span>
+            <span class="sel-handle" style="bottom:-3px;right:-3px;"></span>
+            <span class="sel-dim-pill">200 × Fit 256</span>
+          </div>
+
+          <!-- Artboard 2: Paper WebGL2 Shaders Frame -->
+          <div class="ab-frame card-shader" id="shaderCard">
+            <div class="ab-name">Shaders · WebGL2</div>
+            <div class="shader-box">
+              <canvas id="glFluted" width="280" height="200"></canvas>
+              <span class="shader-pill-tag">fluted-glass · 132°</span>
+            </div>
+            <div class="shader-row-meta">
+              <strong style="font-size:9.5px;">Optical Ribs</strong>
+              <span>120Hz · 0 deps</span>
+            </div>
+            <div class="shader-mini-pair">
+              <div class="shader-mini"><canvas id="glLiquid" width="140" height="90"></canvas></div>
+              <div class="shader-mini"><canvas id="glMesh" width="140" height="90"></canvas></div>
+            </div>
+          </div>
+
+          <!-- ============================================================
+               SCENE 1: 1:1 Desktop Parity + 3D Z-Depth Hover X-Ray
+               ============================================================ -->
+          <div class="scene-layer active" data-scene-layer="1">
+            <div class="xray-hatch" id="xrPad"></div>
+            <div class="xray-hatch" id="xrGap" style="border-style:solid;"></div>
+            <div class="p-hud-pill blue" id="xrTagGap">gap: 8px · flex-row</div>
+            <div class="p-hud-pill paper" id="xrTagZ">z 3.4mm · X-Ray L2</div>
+            <div class="z-ring" id="xrOuter" style="width:36px;height:36px;"></div>
+            <div class="nib-dot" id="xrNib"></div>
+          </div>
+
+          <!-- ============================================================
+               SCENE 2: Force-to-Drill DOM Peeling
+               ============================================================ -->
+          <div class="scene-layer" data-scene-layer="2">
+            <div id="drBoxRow" style="position:absolute;border:1px solid var(--paper-blue-text);border-radius:6px;"></div>
+            <div id="drBoxBtn" style="position:absolute;border:2px solid var(--paper-blue-text);border-radius:99px;background:rgba(76,142,239,0.16);"></div>
+            <div class="z-ring" id="drRing" style="width:24px;height:24px;border-width:2px;"></div>
+            <div class="nib-dot" id="drNib" style="background:var(--paper-blue-fill);border-color:#FFF;"></div>
+            <div class="drill-card" id="drCard">
+              <div class="drill-head"><span>FORCE-TO-DRILL</span><span>0.72 · ♪</span></div>
+              <div class="drill-item"><span>0 · Plant Card</span><span>L0</span></div>
+              <div class="drill-item"><span>1 · Footer Row</span><span>L1</span></div>
+              <div class="drill-item on"><span>2 · More Button</span><span>L2</span></div>
+              <div class="drill-item"><span>3 · #text "More"</span><span>L3</span></div>
+              <div class="drill-bar"><div></div></div>
+            </div>
+          </div>
+
+          <!-- ============================================================
+               SCENE 3: Azimuth + Tilt Live Shader Scrubbing
+               ============================================================ -->
+          <div class="scene-layer" data-scene-layer="3">
+            <svg style="position:absolute;inset:0;width:100%;height:100%;" id="tiltSvg" fill="none">
+              <circle id="azOuter" r="40" stroke="#4C8EEF" stroke-width="1" stroke-dasharray="3 3"/>
+              <circle id="azInner" r="20" stroke="#81ACEC" stroke-width="1.2"/>
+              <line id="azRay" stroke="#4C8EEF" stroke-width="2" stroke-linecap="round"/>
+              <circle id="azTip" r="3.5" fill="#4C8EEF"/>
+            </svg>
+            <div class="nib-dot" id="azNib"></div>
+            <div class="p-hud-pill blue" id="azPill">az 132° · tilt 46° · ♪ 45° snap</div>
+          </div>
+
+          <!-- ============================================================
+               SCENE 4: Focus Canvas Mode + Double-Tap Radial + Sketch-to-DOM
+               ============================================================ -->
+          <div class="scene-layer" data-scene-layer="4">
+            <!-- Double-Tap Paper Frosted Radial Wheel -->
+            <div style="position:absolute;left:240px;top:218px;width:144px;height:144px;transform:translate(-50%,-50%);">
+              <svg width="144" height="144" viewBox="0 0 144 144" fill="none">
+                <circle cx="72" cy="72" r="66" fill="rgba(246,246,245,0.94)" stroke="#D7D7D4" stroke-width="1"/>
+                <path d="M72 72 L72 8 A64 64 0 0 1 132.8 52 Z" fill="rgba(103,158,238,0.22)" stroke="#679EEE" stroke-width="1.2"/>
+                <line x1="72" y1="48" x2="72" y2="8" stroke="#E2E2DF"/>
+                <line x1="94" y1="65" x2="133" y2="52" stroke="#E2E2DF"/>
+                <line x1="86" y1="91" x2="109" y2="123" stroke="#E2E2DF"/>
+                <line x1="58" y1="91" x2="35" y2="123" stroke="#E2E2DF"/>
+                <line x1="50" y1="65" x2="11" y2="52" stroke="#E2E2DF"/>
+                <circle cx="72" cy="72" r="22" fill="#FFFFFF" stroke="#D7D7D4" stroke-width="1"/>
+                <text x="72" y="70" text-anchor="middle" fill="#909090" font-family="SF Mono, monospace" font-size="7">2× TAP</text>
+                <text x="72" y="80" text-anchor="middle" fill="#2D6FCD" font-family="Inter, sans-serif" font-size="8.5" font-weight="600">Sketch</text>
+                <text x="99" y="42" text-anchor="middle" fill="#2D6FCD" font-family="Inter, sans-serif" font-size="8.5" font-weight="600">Sketch</text>
+                <text x="112" y="88" text-anchor="middle" fill="#222" font-family="Inter, sans-serif" font-size="8.5">Shader</text>
+                <text x="72" y="121" text-anchor="middle" fill="#222" font-family="Inter, sans-serif" font-size="8.5">Agent</text>
+                <text x="32" y="88" text-anchor="middle" fill="#222" font-family="Inter, sans-serif" font-size="8.5">Text</text>
+                <text x="45" y="42" text-anchor="middle" fill="#222" font-family="Inter, sans-serif" font-size="8.5">Select</text>
+              </svg>
+            </div>
+
+            <!-- Snapped Sketch-to-DOM Flex Card on Right -->
+            <div style="position:absolute;right:26px;top:52px;width:210px;height:142px;border-radius:12px;background:#FFFFFF;border:1.5px solid #4C8EEF;padding:10px;display:flex;gap:8px;box-shadow:0 6px 20px rgba(0,0,0,0.08);">
+              <div style="flex:1;border-radius:8px;background:#F5F5F2;border:1px solid #E2E2DF;padding:8px;display:flex;flex-direction:column;gap:5px;">
+                <div style="height:7px;width:70%;border-radius:3px;background:#222;"></div>
+                <div style="height:4.5px;width:92%;border-radius:2px;background:#C1C1C0;"></div>
+                <div style="height:4.5px;width:64%;border-radius:2px;background:#C1C1C0;"></div>
+              </div>
+              <div style="flex:1;border-radius:8px;background:#F5F5F2;border:1px solid #E2E2DF;padding:8px;display:flex;flex-direction:column;justify-content:flex-end;">
+                <div style="height:18px;border-radius:99px;background:#679EEE;"></div>
+              </div>
+            </div>
+            <div class="p-hud-pill blue" style="right:42px;top:200px;">Snapped → 210 × 142 · flex-row · gap 8</div>
+          </div>
+
+          <!-- ============================================================
+               SCENE 5: Circle-to-Prompt (Paper MCP Native Integration)
+               ============================================================ -->
+          <div class="scene-layer" data-scene-layer="5">
+            <svg style="position:absolute;inset:0;width:100%;height:100%;" fill="none">
+              <path d="M19 33 C55 24, 152 24, 189 35 C196 86, 195 210, 188 265 C144 274, 52 275, 18 263 C11 205, 11 82, 19 33 Z"
+                stroke="#4C8EEF" stroke-width="1.8" stroke-dasharray="5 3" fill="rgba(103,158,238,0.09)"/>
+            </svg>
+            <div class="agent-prompt">
+              <span>"Add fluted glass backdrop &amp; 12px flex gap"</span>
+              <span class="agent-send">↑</span>
+            </div>
+            <div class="mcp-pill-card">
+              <div class="mcp-head"><span>PAPER MCP</span><span style="color:var(--paper-green);">live</span></div>
+              <div><span style="color:var(--paper-green);">✓</span> get_computed_styles("Plant Card")</div>
+              <div><span style="color:var(--paper-green);">✓</span> update_styles({ gap: "12px" })</div>
+              <div><span style="color:var(--paper-blue-text);">●</span> apply_shader("fluted-glass")</div>
+            </div>
+          </div>
+
+          <!-- ============================================================
+               SCENE 6: Paper Dark Mode + Zero-Loss Code Drawer
+               ============================================================ -->
+          <div class="scene-layer" data-scene-layer="6">
+            <div class="code-drawer">
+              <div class="code-head">
+                <div class="code-tabs">
+                  <span class="code-tab on">JSX + Tailwind</span>
+                  <span class="code-tab">CSS</span>
+                  <span class="code-tab">Paper MCP</span>
+                </div>
+                <span style="color:#A7C5F2;font-weight:600;">Copy</span>
+              </div>
+              <div class="code-pre">
+<span class="t-b">&lt;article</span> <span class="t-g">className</span>=<span class="t-s">"flex flex-col gap-2 p-2.5 rounded-2xl bg-white"</span><span class="t-b">&gt;</span><br/>
+&nbsp;&nbsp;<span class="t-b">&lt;FlutedGlass</span> <span class="t-g">angle</span>={<span class="t-s">132</span>} <span class="t-g">refraction</span>={<span class="t-s">1.42</span>} <span class="t-b">/&gt;</span> <span class="t-m">// 0-dep WebGL2</span><br/>
+&nbsp;&nbsp;<span class="t-b">&lt;h2</span> <span class="t-g">className</span>=<span class="t-s">"text-base font-bold tracking-tight"</span><span class="t-b">&gt;</span>Tomato<span class="t-b">&lt;/h2&gt;</span><br/>
+&nbsp;&nbsp;<span class="t-b">&lt;div</span> <span class="t-g">className</span>=<span class="t-s">"flex items-center justify-between gap-2"</span><span class="t-b">&gt;</span>...<span class="t-b">&lt;/div&gt;</span><br/>
+<span class="t-b">&lt;/article&gt;</span>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <!-- RIGHT PROPERTIES INSPECTOR: Exact 1:1 Paper Desktop Panel -->
+        <aside class="right-inspector">
+          <!-- Layout Section -->
+          <div class="prop-sec">
+            <div class="prop-head"><span>Layout</span><span class="plus">+</span></div>
+            <div class="prop-grid-2">
+              <div class="p-field"><span class="lbl">X</span><span>500</span></div>
+              <div class="p-field"><span class="lbl">Y</span><span>471</span></div>
+              <div class="p-field"><span class="lbl">W</span><span>200</span></div>
+              <div class="p-field"><span class="lbl">H</span><span>Fit 256</span></div>
+            </div>
+            <div class="p-check-row">
+              <span class="p-checkbox"></span>
+              <span>Clip content</span>
+              <span class="p-shortcut">⌥C</span>
+            </div>
+          </div>
+
+          <!-- Props Section (1:1 from Paper Desktop's Props panel!) -->
+          <div class="prop-sec">
+            <div class="prop-head"><span>Props</span><span class="plus"></span></div>
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <div class="p-field focused" id="propNameField">
+                <span style="font-family:var(--ui-font);">Tomato</span>
+                <span class="lbl">Name</span>
+              </div>
+              <div class="p-seg">
+                <span class="on">Off</span>
+                <span>On</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Radius & Blending -->
+          <div class="prop-sec">
+            <div class="prop-head"><span>Radius</span><span class="plus">⤢</span></div>
+            <div class="prop-grid-2">
+              <div class="p-field" id="propRadiusField"><span class="lbl">R</span><span>16</span></div>
+              <div class="p-field"><span class="lbl">Op</span><span>100%</span></div>
+            </div>
+          </div>
+
+          <!-- Fill (with Paper Shader support) -->
+          <div class="prop-sec">
+            <div class="prop-head"><span>Fill</span><span class="plus">+</span></div>
+            <div class="fill-swatch-row">
+              <span class="swatch-dot" style="background:#FFFFFF;"></span>
+              <div class="p-field" style="flex:1;" id="propFillField"><span>FFFFFF</span><span class="lbl">100%</span></div>
+            </div>
+          </div>
+
+          <!-- Outline (Paper's exact term for Stroke) -->
+          <div class="prop-sec" style="border-bottom:none;">
+            <div class="prop-head"><span>Outline</span><span class="plus">+</span></div>
+            <div class="prop-grid-2">
+              <div class="p-field"><span class="lbl">W</span><span>1</span></div>
+              <div class="p-field"><span>000000</span><span class="lbl">8%</span></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <div class="home-indicator"></div>
+    </div>
+  </div>
+
+  <!-- Active Screen Caption -->
+  <div class="screen-caption">
+    <span class="caption-title" id="captionTitle">1 · 1:1 Paper Desktop Parity + 3D Z-Depth Hover X-Ray</span>
+    <span class="caption-sub" id="captionSub">Exact Paper Light workspace (Design/Components/Theme, Layout, Props, Radius, Fill, Outline) + M2 zOffset X-Ray.</span>
+  </div>
+
+  <!-- 6-Screen Storyboard Selector -->
+  <div class="section-kicker">All 6 Screens · Click Any Card to Preview on iPad Pro</div>
+  <div class="story-grid" id="storyGrid">
+    <button class="story-card active" data-scene="1">
+      <div class="story-top"><span class="story-num">01</span><span>1:1 Parity · zOffset</span></div>
+      <div class="story-name">Paper Workspace + X-Ray</div>
+      <div class="story-desc">Exact Paper Light panels, #81ACEC logo, magenta component bounds &amp; M2 hover guides.</div>
+    </button>
+    <button class="story-card" data-scene="2">
+      <div class="story-top"><span class="story-num">02</span><span>touch.force · Layers</span></div>
+      <div class="story-name">Force-to-Drill Tree</div>
+      <div class="story-desc">Press with Pencil 2 to step down nested DOM nodes synced with the left Layers tree.</div>
+    </button>
+    <button class="story-card" data-scene="3">
+      <div class="story-top"><span class="story-num">03</span><span>azimuth + altitude</span></div>
+      <div class="story-name">Tilt &amp; Azimuth Shaders</div>
+      <div class="story-desc">Steer Paper WebGL2 Fluted Glass &amp; Radius live while Right Inspector fields update.</div>
+    </button>
+    <button class="story-card" data-scene="4">
+      <div class="story-top"><span class="story-num">04</span><span>Focus Mode · 2× Tap</span></div>
+      <div class="story-name">Radial + Sketch-to-DOM</div>
+      <div class="story-desc">Tuck sidebars cleanly, summon Paper radial menu via Double-Tap, sketch Flex rows.</div>
+    </button>
+    <button class="story-card" data-scene="5">
+      <div class="story-top"><span class="story-num">05</span><span>Thumb Rail · MCP</span></div>
+      <div class="story-name">Circle-to-Prompt MCP</div>
+      <div class="story-desc">Lasso any Paper component to stream live Paper MCP style &amp; shader mutations.</div>
+    </button>
+    <button class="story-card" data-scene="6">
+      <div class="story-top"><span class="story-num">06</span><span>Paper Dark · JSX</span></div>
+      <div class="story-name">Dark Mode + Code Drawer</div>
+      <div class="story-desc">Exact Paper Dark palette (#101010 / #181818 / #EFEFE4) + live JSX &amp; Tailwind export.</div>
+    </button>
+  </div>
+
+  <!-- Official Paper Icon & 1:1 Brand Token Strip -->
+  <div class="system-strip">
+    <div class="icon-box">
+      <img class="official-icon" src="/Users/pratikrai/.t3/scratch/2026-12-25-so-paper-paper-design-doesn-66b8f543/PaperPad/designs/ref/paper-icon-512.png" alt="Official Paper App Icon" />
+      <span class="icon-lbl">Paper.app</span>
+    </div>
+
+    <div class="sys-col">
+      <div class="sys-title">Official Paper Tokens (paper.design)</div>
+      <div class="swatch-grid">
+        <div class="swatch">
+          <span class="swatch-chip" style="background:#81ACEC;"></span>
+          <div class="swatch-meta"><span class="swatch-name">Paper Blue</span><span class="swatch-hex">#81ACEC</span></div>
+        </div>
+        <div class="swatch">
+          <span class="swatch-chip" style="background:#ECECEB;"></span>
+          <div class="swatch-meta"><span class="swatch-name">Canvas</span><span class="swatch-hex">#ECECEB</span></div>
+        </div>
+        <div class="swatch">
+          <span class="swatch-chip" style="background:#EFEFE4;"></span>
+          <div class="swatch-meta"><span class="swatch-name">Cream</span><span class="swatch-hex">#EFEFE4</span></div>
+        </div>
+        <div class="swatch">
+          <span class="swatch-chip" style="background:#E052B4;"></span>
+          <div class="swatch-meta"><span class="swatch-name">Component</span><span class="swatch-hex">#E052B4</span></div>
+        </div>
+        <div class="swatch">
+          <span class="swatch-chip" style="background:#181818;"></span>
+          <div class="swatch-meta"><span class="swatch-name">Dark Panel</span><span class="swatch-hex">#181818</span></div>
+        </div>
+        <div class="swatch">
+          <span class="swatch-chip" style="background:#679EEE;"></span>
+          <div class="swatch-meta"><span class="swatch-name">Focus Ring</span><span class="swatch-hex">#679EEE</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sys-col">
+      <div class="sys-title">1:1 Desktop Parity Checklist</div>
+      <div class="parity-rows">
+        <div class="parity-row"><b>Left Panel</b><span>Design · Components · Theme</span></div>
+        <div class="parity-row"><b>Inspector</b><span>Layout · Props · Radius · Fill · Outline</span></div>
+        <div class="parity-row"><b>iPad Layer</b><span>120Hz Metal + Pencil 2 + MCP</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Crisp botanical tomato illustration homage (procedural Canvas2D so zero external dependency)
+  function drawBotanical(canvas) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = '#F5F2E8';
+    ctx.fillRect(0, 0, w, h);
+
+    // Soft editorial botanical stem & leaves
+    ctx.strokeStyle = '#4B6943';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.56, h * 0.08);
+    ctx.quadraticCurveTo(w * 0.48, h * 0.34, w * 0.50, h * 0.56);
+    ctx.stroke();
+
+    const leaf = (x, y, rx, ry, rot) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.fillStyle = '#567A4B';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    leaf(w * 0.42, h * 0.25, 16, 6, -0.4);
+    leaf(w * 0.62, h * 0.24, 15, 5.5, 0.35);
+    leaf(w * 0.40, h * 0.38, 12, 5, -0.6);
+
+    const fruit = (x, y, r, c1, c2) => {
+      const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.12, x, y, r);
+      g.addColorStop(0, c1);
+      g.addColorStop(1, c2);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      // Subtle specular highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(x - r * 0.32, y - r * 0.32, r * 0.22, r * 0.12, -0.6, 0, Math.PI * 2);
+      ctx.fill();
+      // Calyx star
+      ctx.strokeStyle = '#3C5935';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - 6, y - r + 2); ctx.lineTo(x + 6, y - r + 2);
+      ctx.moveTo(x, y - r - 3); ctx.lineTo(x, y - r + 6);
+      ctx.stroke();
+    };
+    fruit(w * 0.39, h * 0.61, 28, '#F2744B', '#C93A1E');
+    fruit(w * 0.63, h * 0.69, 24, '#F5B547', '#D67C1A');
+    fruit(w * 0.60, h * 0.44, 19, '#EB5E3C', '#BA2F16');
+  }
+
+  function drawFluted(canvas) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+    const ribs = 20;
+    for (let y = 0; y < h; y++) {
+      const ny = y / h;
+      for (let x = 0; x < w; x++) {
+        const nx = x / w;
+        const ph = (nx * ribs + ny * 2.2) * Math.PI * 2;
+        const sx = Math.min(1, Math.max(0, nx + Math.sin(ph) * 0.045));
+        const sy = Math.min(1, Math.max(0, ny + Math.cos(ph) * 0.015));
+        const c1 = Math.exp(-((sx - 0.32) ** 2 * 9 + (sy - 0.44) ** 2 * 5));
+        const c2 = Math.exp(-((sx - 0.72) ** 2 * 8 + (sy - 0.56) ** 2 * 5));
+        const c3 = Math.exp(-((sx - 0.52) ** 2 * 14 + (sy - 0.24) ** 2 * 9));
+        const sp = Math.pow(Math.max(0, Math.cos(ph)), 6) * 54;
+        const dk = 0.87 + 0.13 * Math.sin(ph + 0.6);
+        const i = (y * w + x) * 4;
+        d[i]   = Math.min(255, (20 + c1 * 238 + c2 * 76  + c3 * 240) * dk + sp);
+        d[i+1] = Math.min(255, (22 + c1 * 96  + c2 * 158 + c3 * 228) * dk + sp);
+        d[i+2] = Math.min(255, (30 + c1 * 72  + c2 * 242 + c3 * 212) * dk + sp);
+        d[i+3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function drawLiquid(canvas) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+    for (let y = 0; y < h; y++) {
+      const ny = y / h;
+      for (let x = 0; x < w; x++) {
+        const nx = x / w;
+        const w1 = Math.sin(nx * 6.5 + Math.cos(ny * 4.8) * 1.4);
+        const w2 = Math.cos(ny * 5.8 - Math.sin(nx * 4.2 + 1.0) * 1.5);
+        const rdg = Math.sin((w1 + w2) * 2.1 + nx * 2.2 - ny * 1.5);
+        const sp = Math.pow(Math.max(0, rdg * 0.5 + 0.5), 3.0);
+        const b = 20 + sp * 220;
+        const i = (y * w + x) * 4;
+        d[i] = Math.min(255, b); d[i+1] = Math.min(255, b + 4); d[i+2] = Math.min(255, b + 14); d[i+3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function drawMesh(canvas) {
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+    for (let y = 0; y < h; y++) {
+      const ny = y / h;
+      for (let x = 0; x < w; x++) {
+        const nx = x / w;
+        const a = Math.exp(-((nx - 0.28) ** 2 + (ny - 0.32) ** 2) * 4.0);
+        const b = Math.exp(-((nx - 0.78) ** 2 + (ny - 0.72) ** 2) * 3.6);
+        const i = (y * w + x) * 4;
+        d[i]   = Math.min(255, 28 + a * 129 + b * 224);
+        d[i+1] = Math.min(255, 32 + a * 172 + b * 112);
+        d[i+2] = Math.min(255, 42 + a * 236 + b * 195);
+        d[i+3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  drawBotanical(document.getElementById('artBotanical'));
+  drawFluted(document.getElementById('glFluted'));
+  drawLiquid(document.getElementById('glLiquid'));
+  drawMesh(document.getElementById('glMesh'));
+
+  function syncOverlays() {
+    const stage = document.getElementById('canvasStage');
+    const sr = stage.getBoundingClientRect();
+    const rel = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left - sr.left, top: r.top - sr.top, width: r.width, height: r.height };
+    };
+    const place = (id, b) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.style.left = b.left + 'px';
+      el.style.top = b.top + 'px';
+      if (b.width != null) el.style.width = b.width + 'px';
+      if (b.height != null) el.style.height = b.height + 'px';
+    };
+
+    const card = rel(document.getElementById('tomatoCard'));
+    const foot = rel(document.getElementById('footerRow'));
+    const more = rel(document.getElementById('moreBtn'));
+    const shader = rel(document.getElementById('shaderCard'));
+
+    // Component magenta selection box
+    place('compSelFrame', { left: card.left - 1, top: card.top - 1, width: card.width + 2, height: card.height + 2 });
+
+    // Scene 1: Z-Depth Hover X-Ray
+    place('xrPad', { left: card.left + 1, top: card.top + 1, width: card.width - 2, height: 9 });
+    place('xrGap', { left: foot.left + 58, top: foot.top, width: Math.max(12, more.left - (foot.left + 58)), height: foot.height });
+    const nx = more.left - 8;
+    const ny = foot.top + foot.height / 2;
+    place('xrOuter', { left: nx, top: ny });
+    place('xrNib', { left: nx, top: ny });
+    place('xrTagZ', { left: card.left, top: card.top + card.height + 24 });
+    place('xrTagGap', { left: card.left + 108, top: card.top + card.height + 24 });
+
+    // Scene 2: Force-to-Drill
+    place('drBoxRow', { left: foot.left - 3, top: foot.top - 3, width: foot.width + 6, height: foot.height + 6 });
+    place('drBoxBtn', { left: more.left - 2, top: more.top - 2, width: more.width + 4, height: more.height + 4 });
+    const dx = more.left + more.width / 2;
+    const dy = more.top + more.height / 2;
+    place('drRing', { left: dx, top: dy });
+    place('drNib', { left: dx, top: dy });
+    place('drCard', { left: card.left + card.width + 10, top: foot.top - 72 });
+
+    // Scene 3: Azimuth + Tilt on Fluted Shader Card
+    const cx = shader.left + shader.width / 2;
+    const cy = shader.top + 64;
+    const svg = document.getElementById('tiltSvg');
+    svg.setAttribute('viewBox', `0 0 ${Math.max(1, sr.width)} ${Math.max(1, sr.height)}`);
+    document.getElementById('azOuter').setAttribute('cx', cx);
+    document.getElementById('azOuter').setAttribute('cy', cy);
+    document.getElementById('azInner').setAttribute('cx', cx);
+    document.getElementById('azInner').setAttribute('cy', cy);
+    const rad = (132 * Math.PI) / 180;
+    const tx = cx + Math.cos(rad) * 38;
+    const ty = cy + Math.sin(rad) * 38;
+    document.getElementById('azRay').setAttribute('x1', cx);
+    document.getElementById('azRay').setAttribute('y1', cy);
+    document.getElementById('azRay').setAttribute('x2', tx);
+    document.getElementById('azRay').setAttribute('y2', ty);
+    document.getElementById('azTip').setAttribute('cx', tx);
+    document.getElementById('azTip').setAttribute('cy', ty);
+    place('azNib', { left: cx, top: cy });
+    place('azPill', { left: shader.left + 2, top: shader.top + shader.height + 8 });
+  }
+
+  const meta = {
+    1: {
+      title: '1 · 1:1 Paper Desktop Parity + 3D Z-Depth Hover X-Ray',
+      sub: 'Exact Paper Light workspace (Design/Components/Theme, Layout, Props, Radius, Fill, Outline) + M2 zOffset X-Ray.',
+      focus: false, rail: false, tool: 'select', forceDark: null
+    },
+    2: {
+      title: '2 · Force-to-Drill DOM Peeling (Synced with Paper Layers)',
+      sub: 'Smooth Pencil 2 force steps through nested DOM layers with micro-audio clicks & live Left Panel highlight.',
+      focus: false, rail: false, tool: 'select', forceDark: null
+    },
+    3: {
+      title: '3 · Azimuth + Tilt Live Shader Scrubbing',
+      sub: 'Compass azimuth aims Paper Fluted Glass ribs (132°); tilt scrubs blur & radius while Inspector fields update.',
+      focus: false, rail: false, tool: 'shader', forceDark: null
+    },
+    4: {
+      title: '4 · Focus Canvas Mode + Double-Tap Radial + Sketch-to-DOM',
+      sub: 'Sidebars glide away for pure canvas sketching; Pencil 2 Double-Tap blooms Paper’s native radial palette.',
+      focus: true, rail: true, tool: 'sketch', forceDark: null
+    },
+    5: {
+      title: '5 · Circle-to-Prompt (Paper MCP Native Agent Loop)',
+      sub: 'Hold MCP on left thumb rail, lasso any component in Paper Blue, and stream live Paper MCP tool mutations.',
+      focus: false, rail: true, tool: 'agent', forceDark: null
+    },
+    6: {
+      title: '6 · Paper Dark Mode (1:1 Parity) + Zero-Loss Code Drawer',
+      sub: 'Exact Paper Dark tokens (#101010 canvas, #181818 panels, #EFEFE4 ink) with live JSX, Tailwind & MCP export.',
+      focus: false, rail: false, tool: 'select', forceDark: true
+    }
+  };
+
+  function applyTheme(dark) {
+    document.getElementById('ipadScreen').classList.toggle('dark-mode', dark);
+    document.querySelectorAll('.theme-opt').forEach(o => o.classList.toggle('active', (o.dataset.mode === 'dark') === dark));
+  }
+
+  function setScene(id) {
+    const key = String(id);
+    const m = meta[key];
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.scene === key));
+    document.querySelectorAll('.story-card').forEach(c => c.classList.toggle('active', c.dataset.scene === key));
+    document.querySelectorAll('.scene-layer').forEach(l => l.classList.toggle('active', l.dataset.sceneLayer === key));
+
+    const scr = document.getElementById('ipadScreen');
+    scr.classList.toggle('focus-mode', m.focus);
+    scr.classList.toggle('show-rail', m.rail);
+    document.getElementById('compSelFrame').style.opacity = (key === '3' || key === '4') ? '0.25' : '1';
+    document.getElementById('railAgentBtn').classList.toggle('lit', key === '5');
+    document.getElementById('propRadiusField').classList.toggle('focused', key === '3');
+    document.getElementById('propNameField').classList.toggle('focused', key !== '3');
+    document.getElementById('treeBtnRow').classList.toggle('selected', key === '2');
+    document.getElementById('treeCompRow').classList.toggle('selected', key !== '2');
+
+    document.querySelectorAll('.tool-pill').forEach(t => t.classList.toggle('active', t.dataset.tool === m.tool));
+    document.getElementById('captionTitle').textContent = m.title;
+    document.getElementById('captionSub').textContent = m.sub;
+    if (m.forceDark === true) applyTheme(true);
+    if (key === '1' && scr.classList.contains('dark-mode')) applyTheme(false);
+
+    requestAnimationFrame(syncOverlays);
+    setTimeout(syncOverlays, 175);
+  }
+
+  document.getElementById('tabStrip').addEventListener('click', (e) => {
+    const b = e.target.closest('.tab-btn');
+    if (b) setScene(b.dataset.scene);
+  });
+  document.getElementById('storyGrid').addEventListener('click', (e) => {
+    const c = e.target.closest('.story-card');
+    if (c) setScene(c.dataset.scene);
+  });
+  document.getElementById('themeToggle').addEventListener('click', (e) => {
+    const b = e.target.closest('.theme-opt');
+    if (b) applyTheme(b.dataset.mode === 'dark');
+  });
+
+  syncOverlays();
+  window.addEventListener('resize', syncOverlays);
+</script>
+</body>
+</html>

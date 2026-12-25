@@ -1,0 +1,1801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Paper for iPad — Complete 8-Screen 1:1 Desktop Parity Atlas</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --ui-font: var(--font-sans, "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
+    --ui-mono: var(--font-mono, "SF Mono", ui-monospace, Menlo, monospace);
+    --r: var(--radius, 12px);
+    --p-blue: #81ACEC;
+    --p-blue-fill: #679EEE;
+    --p-blue-text: #4C8EEF;
+    --p-blue-link: #2D6FCD;
+    --p-magenta: #E052B4;
+    --p-green: #22A06B;
+  }
+
+  html, body {
+    font-family: var(--ui-font);
+    color: var(--foreground, #E5E5E7);
+    -webkit-font-smoothing: antialiased;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .atlas {
+    width: 100%;
+    max-width: 712px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  /* Controls Strip */
+  .top-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 3.5px;
+    flex-wrap: wrap;
+  }
+  .tab {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    background: var(--secondary, rgba(255,255,255,0.04));
+    color: var(--muted-foreground, #9A9AA3);
+    font-family: var(--ui-font);
+    font-size: 10px;
+    font-weight: 500;
+    padding: 4px 7px;
+    border-radius: 6.5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab:hover { color: var(--foreground, #F4F4F5); border-color: var(--ring, rgba(255,255,255,0.24)); }
+  .tab.active {
+    background: var(--p-blue-fill);
+    border-color: var(--p-blue-fill);
+    color: #FFFFFF;
+    font-weight: 600;
+  }
+  .mode-switch {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 7px;
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    background: var(--secondary, rgba(255,255,255,0.04));
+    gap: 2px;
+  }
+  .mode-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #9A9AA3);
+    font-family: var(--ui-font);
+    font-size: 10px;
+    font-weight: 500;
+    padding: 3px 7px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .mode-btn.active {
+    background: var(--card, rgba(255,255,255,0.14));
+    color: var(--foreground, #F4F4F5);
+    font-weight: 600;
+  }
+
+  /* iPad Pro 12.9" M2 Bezel */
+  .ipad-bezel {
+    position: relative;
+    width: 100%;
+    border-radius: 22px;
+    padding: 11px;
+    background: linear-gradient(145deg, #27272B 0%, #141416 45%, #0B0B0D 100%);
+    box-shadow:
+      0 0 0 1px rgba(255,255,255,0.14) inset,
+      0 20px 44px -12px rgba(0,0,0,0.55);
+  }
+  .ipad-cam {
+    position: absolute;
+    left: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #3B4968, #0D111A 70%);
+  }
+
+  /* =====================================================================
+     EXACT 1:1 PAPER DESKTOP LIGHT & DARK TOKENS (FROM OFFICIAL SCREENSHOTS)
+     Light Canvas = #EEEEEE | Dark Canvas = #282828 | Panels = #F6F6F5 / #222222
+     ===================================================================== */
+  .ipad-vp {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: 12px;
+    overflow: hidden;
+    user-select: none;
+    display: flex;
+    flex-direction: column;
+
+    --c-canvas: #EEEEEE;
+    --c-panel: #F7F7F6;
+    --c-panel-sub: #EFEFEE;
+    --c-input: #FFFFFF;
+    --c-input-b: #DFDFDC;
+    --c-seg: #EAEAE8;
+    --c-seg-on: #FFFFFF;
+    --c-border: #E3E3E0;
+    --c-border-soft: rgba(0,0,0,0.06);
+    --c-ink: #1C1C1C;
+    --c-ink-2: #666666;
+    --c-ink-3: #969696;
+    --c-row-sel: #E6E6E4;
+    --c-row-blue: rgba(103,158,238,0.16);
+    --c-float: rgba(248,248,247,0.95);
+    --c-shadow: 0 8px 24px rgba(0,0,0,0.11), 0 0 0 1px rgba(0,0,0,0.08);
+    --c-in-shadow: 0 0.5px 1px rgba(0,0,0,0.04);
+
+    background: var(--c-canvas);
+    color: var(--c-ink);
+  }
+
+  .ipad-vp.dark {
+    --c-canvas: #282828;
+    --c-panel: #202022;
+    --c-panel-sub: #262628;
+    --c-input: #2C2C2F;
+    --c-input-b: rgba(255,255,255,0.09);
+    --c-seg: #171719;
+    --c-seg-on: #343438;
+    --c-border: rgba(255,255,255,0.08);
+    --c-border-soft: rgba(255,255,255,0.05);
+    --c-ink: #EFEFE4;
+    --c-ink-2: #A0A0A4;
+    --c-ink-3: #6C6C72;
+    --c-row-sel: rgba(255,255,255,0.08);
+    --c-row-blue: rgba(129,172,236,0.18);
+    --c-float: rgba(34,34,37,0.95);
+    --c-shadow: 0 14px 32px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.1);
+    --c-in-shadow: inset 0 1px rgba(255,255,255,0.04), 0 1px 1px rgba(0,0,0,0.22);
+  }
+
+  /* Slim iPadOS Status Bar (no fake desktop top bar!) */
+  .ios-bar {
+    height: 18px;
+    padding: 0 11px;
+    background: var(--c-panel);
+    border-bottom: 1px solid var(--c-border-soft);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 8.5px;
+    font-weight: 600;
+    color: var(--c-ink-2);
+    flex-shrink: 0;
+    z-index: 40;
+  }
+  .ios-r { display: flex; align-items: center; gap: 5px; }
+
+  /* 4-COLUMN EXACT PAPER DESKTOP ARCHITECTURE:
+     [Left Sidebar] | [Vertical Tool Rail] | [Infinite Canvas] | [Right Inspector] */
+  .editor-4col {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+  }
+  .editor-4col.hidden { display: none; }
+
+  /* COL 1: LEFT SIDEBAR (Exact Paper Desktop proportions) */
+  .left-col {
+    width: 142px;
+    flex-shrink: 0;
+    background: var(--c-panel);
+    border-right: 1px solid var(--c-border);
+    display: flex;
+    flex-direction: column;
+    font-size: 8.5px;
+    z-index: 20;
+    transition: width 150ms ease, opacity 140ms ease;
+  }
+  .ipad-vp.focus .left-col {
+    width: 0;
+    opacity: 0;
+    border-right: none;
+    overflow: hidden;
+  }
+
+  .left-doc-head {
+    height: 29px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--c-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .doc-id {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--c-ink);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .collapse-glyph { color: var(--c-ink-2); display: inline-flex; }
+
+  .left-seg {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1.5px;
+    margin: 6px 6px 5px;
+    padding: 1.5px;
+    border-radius: 6px;
+    background: var(--c-seg);
+  }
+  .left-seg span {
+    text-align: center;
+    padding: 3px 2px;
+    border-radius: 4.5px;
+    font-size: 8px;
+    font-weight: 500;
+    color: var(--c-ink-2);
+  }
+  .left-seg span.on {
+    background: var(--c-seg-on);
+    color: var(--c-ink);
+    font-weight: 600;
+    box-shadow: 0 0.5px 1px rgba(0,0,0,0.09);
+  }
+
+  .left-pane {
+    flex: 1;
+    overflow: hidden;
+    display: none;
+    flex-direction: column;
+  }
+  .left-pane.on { display: flex; }
+
+  .sec-row-head {
+    padding: 5px 8px 3px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 8px;
+    font-weight: 600;
+    color: var(--c-ink-2);
+  }
+  .tree-item {
+    height: 19px;
+    padding: 0 7px;
+    display: flex;
+    align-items: center;
+    gap: 4.5px;
+    font-size: 8.5px;
+    color: var(--c-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tree-item.sel { background: var(--c-row-sel); font-weight: 500; }
+  .tree-item.blue-sel { background: var(--c-row-blue); color: var(--p-blue-link); font-weight: 600; }
+  .ipad-vp.dark .tree-item.blue-sel { color: #9CC0F5; }
+  .tree-item.dim { color: var(--c-ink-2); }
+  .tree-item.slot {
+    margin: 1px 6px 1px 22px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px solid var(--c-input-b);
+    background: repeating-linear-gradient(-45deg, transparent, transparent 3px, rgba(128,128,128,0.10) 3px, rgba(128,128,128,0.10) 5px);
+  }
+  .t-i1 { padding-left: 14px; }
+  .t-i2 { padding-left: 22px; }
+  .t-i3 { padding-left: 30px; }
+
+  .comp-list-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    font-size: 8.5px;
+    color: var(--c-ink);
+  }
+  .comp-thumb {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    background: var(--c-panel-sub);
+    border: 1px solid var(--c-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 7px;
+    color: var(--c-ink-2);
+    overflow: hidden;
+  }
+
+  .tok-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3.5px 9px;
+    font-size: 8.5px;
+    color: var(--c-ink);
+  }
+  .tok-sq {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    border: 1px solid rgba(128,128,128,0.28);
+    flex-shrink: 0;
+  }
+
+  .left-foot {
+    height: 23px;
+    padding: 0 8px;
+    border-top: 1px solid var(--c-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 7.5px;
+    color: var(--c-ink-3);
+  }
+
+  /* COL 2: VERTICAL TOOL RAIL (1:1 Exact Paper Desktop Rail!) */
+  .tool-rail {
+    width: 30px;
+    flex-shrink: 0;
+    background: var(--c-panel);
+    border-right: 1px solid var(--c-border);
+    padding: 5px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    z-index: 21;
+  }
+  .tr-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 5.5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--c-ink-2);
+    font-size: 9px;
+  }
+  .tr-btn.on {
+    background: var(--c-seg-on);
+    color: var(--c-ink);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.12), 0 0 0 0.5px var(--c-border);
+  }
+  .tr-div {
+    width: 14px;
+    height: 1px;
+    background: var(--c-border);
+    margin: 2px 0;
+  }
+  .tr-spacer { flex: 1; }
+
+  /* COL 3: CENTER INFINITE CANVAS (#EEEEEE light / #282828 dark) */
+  .canvas-col {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    background: var(--c-canvas);
+    overflow: hidden;
+  }
+
+  /* Subtle 120Hz Pill top-right of canvas */
+  .canvas-hz-chip {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--c-float);
+    border: 1px solid var(--c-border);
+    font-family: var(--ui-mono);
+    font-size: 7.5px;
+    color: var(--c-ink-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    z-index: 25;
+  }
+  .hz-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--p-green); }
+
+  /* COL 4: RIGHT PROPERTIES INSPECTOR (1:1 Exact Paper Desktop Panel!) */
+  .right-col {
+    width: 156px;
+    flex-shrink: 0;
+    background: var(--c-panel);
+    border-left: 1px solid var(--c-border);
+    display: flex;
+    flex-direction: column;
+    font-size: 8.5px;
+    overflow: hidden;
+    z-index: 20;
+    transition: width 150ms ease, opacity 140ms ease;
+  }
+  .ipad-vp.focus .right-col {
+    width: 0;
+    opacity: 0;
+    border-left: none;
+  }
+
+  .right-top {
+    padding: 6px 8px 7px;
+    border-bottom: 1px solid var(--c-border);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .right-doc-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 8.5px;
+    font-weight: 500;
+    color: var(--c-ink);
+  }
+  .avatar-p {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #0EA5E9;
+    color: #FFFFFF;
+    font-size: 8.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .copy-link-btn {
+    height: 21px;
+    border-radius: 5.5px;
+    background: var(--c-input);
+    border: 1px solid var(--c-input-b);
+    box-shadow: var(--c-in-shadow);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: 8.5px;
+    font-weight: 500;
+    color: var(--c-ink);
+  }
+  .copy-link-btn span { color: var(--c-ink-3); font-family: var(--ui-mono); font-size: 7.5px; }
+
+  .r-pane { display: none; flex-direction: column; flex: 1; overflow: hidden; }
+  .r-pane.on { display: flex; }
+
+  .r-sec {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--c-border);
+    display: flex;
+    flex-direction: column;
+    gap: 4.5px;
+  }
+  .r-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 8.5px;
+    font-weight: 600;
+    color: var(--c-ink);
+  }
+  .r-sec-head .sym { color: var(--c-ink-2); font-size: 10px; font-weight: 400; }
+
+  .g3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 3.5px; }
+  .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .box-in {
+    height: 18px;
+    padding: 0 4.5px;
+    border-radius: 4.5px;
+    background: var(--c-input);
+    border: 1px solid var(--c-input-b);
+    box-shadow: var(--c-in-shadow);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--ui-mono);
+    font-size: 7.5px;
+    color: var(--c-ink);
+  }
+  .box-in.focus-ring {
+    border-color: var(--p-blue-fill);
+    box-shadow: 0 0 0 1.5px rgba(103,158,238,0.35);
+  }
+  .box-in i { font-style: normal; font-family: var(--ui-font); color: var(--c-ink-3); font-size: 7.5px; }
+
+  /* Exact Paper 3x3 Flex Alignment Matrix */
+  .flex-align-row {
+    display: flex;
+    gap: 4px;
+    align-items: stretch;
+  }
+  .flex-dir-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 3.5px;
+  }
+  .align-3x3 {
+    width: 42px;
+    height: 39px;
+    border-radius: 4.5px;
+    background: var(--c-input);
+    border: 1px solid var(--c-input-b);
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    place-items: center;
+    padding: 4px;
+  }
+  .align-3x3 i {
+    width: 2.5px;
+    height: 2.5px;
+    border-radius: 50%;
+    background: var(--c-ink-3);
+    display: block;
+  }
+  .align-3x3 i.on {
+    width: 8px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--p-blue-text);
+  }
+
+  .seg-3 {
+    height: 18px;
+    padding: 1.5px;
+    border-radius: 4.5px;
+    background: var(--c-seg);
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1.5px;
+  }
+  .seg-3 span {
+    border-radius: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 7.5px;
+    color: var(--c-ink-2);
+  }
+  .seg-3 span.on {
+    background: var(--c-seg-on);
+    color: var(--c-ink);
+    font-weight: 600;
+    box-shadow: 0 0.5px 1px rgba(0,0,0,0.08);
+  }
+
+  .seg-2 {
+    height: 19px;
+    padding: 1.5px;
+    border-radius: 5px;
+    background: var(--c-seg);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.5px;
+  }
+  .seg-2 span {
+    border-radius: 3.5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 8px;
+    color: var(--c-ink-2);
+  }
+  .seg-2 span.on { background: var(--c-seg-on); color: var(--c-ink); font-weight: 600; }
+
+  .radius-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .r-track {
+    flex: 1;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--c-seg);
+    position: relative;
+  }
+  .r-thumb {
+    position: absolute;
+    left: 22%;
+    top: 50%;
+    transform: translate(-50%,-50%);
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--c-input);
+    border: 1px solid var(--c-input-b);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.18);
+  }
+
+  .collapsed-row {
+    height: 22px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--c-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 8.5px;
+    font-weight: 500;
+    color: var(--c-ink);
+  }
+  .collapsed-row span:last-child { color: var(--c-ink-2); font-size: 10px; }
+
+  .sel-color-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--ui-mono);
+    font-size: 7px;
+    color: var(--c-ink-2);
+    padding: 2px 4px;
+    border-radius: 4px;
+    background: var(--c-input);
+    border: 1px solid var(--c-input-b);
+  }
+  .sel-color-l { display: flex; align-items: center; gap: 4px; color: var(--c-ink); }
+
+  /* =====================================================================
+     CANVAS SCENES (8 EXACT 1:1 SCREENS)
+     ===================================================================== */
+  .canvas-scene {
+    position: absolute;
+    inset: 0;
+    display: none;
+  }
+  .canvas-scene.on { display: block; }
+
+  /* Screen 1 & 8: Barley Editorial Landing Page Artboard (1:1 homage to barley-layout.png) */
+  .barley-ab {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    top: 28px;
+    bottom: 22px;
+    background: #EAE8E1;
+    color: #1A1A18;
+    border: 1px solid var(--p-blue-text);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .barley-tag {
+    position: absolute;
+    left: 24px;
+    top: 14px;
+    font-size: 8.5px;
+    font-weight: 500;
+    color: var(--p-blue-text);
+  }
+  .b-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 18px 8px;
+    font-size: 7.5px;
+    color: #44423C;
+  }
+  .b-hero-box {
+    margin: 6px 16px 10px;
+    padding: 12px 14px 14px;
+    border: 1px solid var(--p-blue-text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+    position: relative;
+  }
+  .b-pill {
+    font-size: 7px;
+    padding: 2px 7px;
+    border-radius: 99px;
+    border: 1px solid rgba(0,0,0,0.12);
+    background: rgba(255,255,255,0.55);
+  }
+  .b-h1 {
+    font-family: Georgia, "New York", serif;
+    font-size: 20px;
+    font-weight: 400;
+    letter-spacing: -0.025em;
+    line-height: 1.05;
+    color: #161614;
+    border: 1px dashed rgba(76,142,239,0.55);
+    padding: 2px 6px;
+  }
+  .b-sub {
+    font-size: 8px;
+    color: #525049;
+    max-width: 220px;
+    line-height: 1.35;
+  }
+  .b-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .b-btn-dk {
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: #1C1C1A;
+    color: #F4F3EE;
+    font-size: 7.5px;
+    font-weight: 600;
+  }
+  .b-btn-lt {
+    padding: 4px 9px;
+    border-radius: 99px;
+    border: 1px solid rgba(0,0,0,0.18);
+    font-size: 7.5px;
+  }
+  .b-doc-preview {
+    margin: 0 22px;
+    flex: 1;
+    border-radius: 8px 8px 0 0;
+    background: linear-gradient(180deg, #FBFBF8 0%, #F2F0E8 100%);
+    border: 1px solid rgba(0,0,0,0.08);
+    padding: 12px 14px;
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 0.8fr;
+    gap: 10px;
+    font-size: 6.5px;
+    color: #6B6961;
+  }
+
+  /* Screen 2: Empty Canvas + Official Paper MCP Setup Callout Card */
+  .mcp-welcome-card {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 230px;
+    border-radius: 13px;
+    background: var(--c-panel);
+    box-shadow: var(--c-shadow);
+    overflow: hidden;
+  }
+  .mcp-banner {
+    height: 82px;
+    background:
+      linear-gradient(to right, rgba(129,172,236,0.14) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(129,172,236,0.14) 1px, transparent 1px),
+      linear-gradient(180deg, #E8EEF6 0%, #DFE7F2 100%);
+    background-size: 16px 16px, 16px 16px, 100% 100%;
+    border-bottom: 1px solid var(--c-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+  }
+  .ipad-vp.dark .mcp-banner {
+    background:
+      linear-gradient(to right, rgba(129,172,236,0.10) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(129,172,236,0.10) 1px, transparent 1px),
+      linear-gradient(180deg, #272E3A 0%, #1F242D 100%);
+    background-size: 16px 16px, 16px 16px, 100% 100%;
+  }
+  .agent-tile {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 13px;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.16);
+  }
+  .agent-tile.big { width: 44px; height: 44px; border-radius: 11px; }
+  .mcp-body {
+    padding: 12px 13px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mcp-body h4 { font-size: 10.5px; font-weight: 600; color: var(--c-ink); }
+  .mcp-body p { font-size: 8.5px; line-height: 1.4; color: var(--c-ink-2); }
+  .mcp-actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+  .mcp-btn-main {
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: var(--c-input);
+    border: 1px solid var(--c-input-b);
+    font-size: 8.5px;
+    font-weight: 600;
+    color: var(--c-ink);
+    box-shadow: var(--c-in-shadow);
+  }
+
+  /* Screen 3: PlantCard Component + Magenta Bounds (1:1 paper-ui-props.png) */
+  .plant-card {
+    position: absolute;
+    left: 94px;
+    top: 42px;
+    width: 170px;
+    background: #FFFFFF;
+    color: #1A1C16;
+    border-radius: 18px;
+    padding: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border: 1.2px solid var(--p-magenta);
+    box-shadow: 0 3px 14px rgba(0,0,0,0.06);
+  }
+  .sel-sq {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    background: #FFFFFF;
+    border: 1.2px solid var(--p-magenta);
+  }
+  .mag-pill {
+    position: absolute;
+    left: 50%;
+    bottom: -20px;
+    transform: translateX(-50%);
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--p-magenta);
+    color: #FFFFFF;
+    font-family: var(--ui-mono);
+    font-size: 8px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  /* Screen 4: Token Popover & Color Token Dropdown */
+  .add-tok-menu {
+    position: absolute;
+    left: 8px;
+    top: 66px;
+    width: 122px;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--c-float);
+    box-shadow: var(--c-shadow);
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5px;
+  }
+  .tok-m-item {
+    padding: 3.5px 7px;
+    border-radius: 5.5px;
+    font-size: 8.5px;
+    color: var(--c-ink);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tok-m-item.on { background: var(--p-blue-fill); color: #FFFFFF; font-weight: 600; }
+  .tok-m-div { height: 1px; background: var(--c-border); margin: 3px 4px; }
+
+  .color-tok-dropdown {
+    position: absolute;
+    right: 6px;
+    top: 162px;
+    width: 136px;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--c-float);
+    box-shadow: var(--c-shadow);
+    z-index: 32;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ct-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3.5px 6px;
+    border-radius: 6px;
+    font-size: 8.5px;
+    color: var(--c-ink);
+  }
+  .ct-row.on { background: var(--c-row-sel); font-weight: 600; }
+  .ct-sw { width: 18px; height: 13px; border-radius: 3.5px; border: 1px solid rgba(128,128,128,0.25); }
+
+  /* Screen 7: Paper Projects Home Dashboard (Full iPadOS) */
+  .home-view {
+    flex: 1;
+    display: none;
+    min-height: 0;
+    background: var(--c-panel);
+  }
+  .home-view.on { display: flex; }
+  .home-nav {
+    width: 146px;
+    border-right: 1px solid var(--c-border);
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .home-main {
+    flex: 1;
+    padding: 14px 18px;
+    background: var(--c-canvas);
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .home-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .home-head h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; color: var(--c-ink); }
+  .new-file-btn {
+    padding: 5px 10px;
+    border-radius: 7px;
+    background: var(--p-blue-fill);
+    color: #FFFFFF;
+    font-size: 9px;
+    font-weight: 600;
+  }
+  .proj-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .proj-card {
+    border-radius: 10px;
+    background: var(--c-panel);
+    border: 1px solid var(--c-border);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .proj-thumb {
+    height: 92px;
+    background: #EAE8E1;
+    border-bottom: 1px solid var(--c-border);
+    position: relative;
+    overflow: hidden;
+  }
+  .proj-meta {
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .proj-meta strong { font-size: 9.5px; color: var(--c-ink); }
+  .proj-meta span { font-size: 8px; color: var(--c-ink-3); }
+
+  /* Focus Mode Thumb Rail */
+  .thumb-rail {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 30px;
+    padding: 4px 3px;
+    border-radius: 9px;
+    background: var(--c-float);
+    box-shadow: var(--c-shadow);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    z-index: 30;
+  }
+  .ipad-vp.focus .thumb-rail { display: flex; }
+  .rail-k {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 7px;
+    font-weight: 600;
+    color: var(--c-ink-2);
+  }
+  .rail-k.lit { background: var(--p-blue-fill); color: #FFFFFF; }
+
+  /* HUD Pills */
+  .hud-pill {
+    position: absolute;
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-family: var(--ui-mono);
+    font-size: 7.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.16);
+    z-index: 30;
+  }
+  .hud-pill.blue { background: var(--p-blue-text); color: #FFFFFF; }
+  .hud-pill.paper { background: var(--c-float); color: var(--c-ink); border: 1px solid var(--c-border); }
+
+  .home-ind {
+    position: absolute;
+    bottom: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 106px;
+    height: 3.5px;
+    border-radius: 3px;
+    background: var(--c-ink-3);
+    opacity: 0.45;
+    z-index: 45;
+  }
+
+  /* Caption + 8-Screen Selector Grid */
+  .cap-bar { display: flex; flex-direction: column; gap: 2px; padding: 0 2px; }
+  .cap-title { font-size: 13px; font-weight: 600; color: var(--foreground, #F4F4F5); letter-spacing: -0.015em; }
+  .cap-sub { font-size: 11px; color: var(--muted-foreground, #98989F); }
+
+  .kicker {
+    font-family: var(--ui-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #98989F);
+  }
+  .grid-8 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .s-card {
+    appearance: none;
+    text-align: left;
+    border: 1px solid var(--border, rgba(255,255,255,0.10));
+    background: var(--card, rgba(255,255,255,0.03));
+    border-radius: 10px;
+    padding: 8px 9px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: inherit;
+    font-family: inherit;
+  }
+  .s-card:hover { border-color: var(--ring, rgba(255,255,255,0.26)); }
+  .s-card.active {
+    border-color: var(--p-blue-fill);
+    background: rgba(103,158,238,0.10);
+  }
+  .s-top {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--ui-mono);
+    font-size: 8.5px;
+    color: var(--muted-foreground, #98989F);
+  }
+  .s-num { color: var(--p-blue); font-weight: 600; }
+  .s-name { font-size: 11px; font-weight: 600; color: var(--foreground, #F4F4F5); letter-spacing: -0.01em; }
+  .s-desc { font-size: 9.5px; line-height: 1.32; color: var(--muted-foreground, #98989F); }
+
+  @media (max-width: 560px) {
+    .grid-8 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<div class="atlas">
+  <!-- Top Interactive Screen Switcher + Light/Dark Toggle -->
+  <div class="top-controls">
+    <div class="tabs" id="tabBar">
+      <button class="tab active" data-s="1">1 · Design</button>
+      <button class="tab" data-s="2">2 · MCP</button>
+      <button class="tab" data-s="3">3 · Props</button>
+      <button class="tab" data-s="4">4 · Tokens</button>
+      <button class="tab" data-s="5">5 · Shaders</button>
+      <button class="tab" data-s="6">6 · Focus</button>
+      <button class="tab" data-s="7">7 · Home</button>
+      <button class="tab" data-s="8">8 · Dark</button>
+    </div>
+    <div class="mode-switch" id="modeSwitch">
+      <button class="mode-btn active" data-m="light">Light</button>
+      <button class="mode-btn" data-m="dark">Dark</button>
+    </div>
+  </div>
+
+  <!-- iPad Pro 12.9" M2 Frame -->
+  <div class="ipad-bezel">
+    <div class="ipad-cam" aria-hidden="true"></div>
+    <div class="ipad-vp" id="vp">
+      <!-- Slim iPadOS Status Bar -->
+      <div class="ios-bar">
+        <span>9:41 &nbsp;Fri Dec 25</span>
+        <div class="ios-r">
+          <svg width="10" height="7.5" viewBox="0 0 12 9" fill="none"><path d="M1 3.2C3.8 0.8 8.2 0.8 11 3.2M2.8 5.2C4.6 3.7 7.4 3.7 9.2 5.2M4.8 7.2C5.5 6.6 6.5 6.6 7.2 7.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+          <span>94%</span>
+          <svg width="15" height="7.5" viewBox="0 0 18 9" fill="none"><rect x="0.7" y="0.7" width="14.2" height="7.6" rx="2" stroke="currentColor" stroke-width="1"/><rect x="2" y="2" width="10.8" height="5" rx="1" fill="currentColor"/><rect x="15.8" y="2.8" width="1.5" height="3.4" rx="0.7" fill="currentColor"/></svg>
+        </div>
+      </div>
+
+      <!-- ================================================================
+           EDITOR 4-COLUMN ARCHITECTURE (Screens 1–6 & 8)
+           Exact 1:1 Paper Desktop: Left Panel | Vertical Tool Rail | Canvas | Right Inspector
+           ================================================================ -->
+      <div class="editor-4col" id="editorShell">
+        <!-- COL 1: LEFT SIDEBAR -->
+        <aside class="left-col">
+          <div class="left-doc-head">
+            <div class="doc-id">
+              <svg width="11" height="11" viewBox="0 0 21 21" fill="none"><path d="M3 0H21V13H13V3H3ZM0 3H3V13H13V21H0Z" fill="currentColor" opacity="0.55" shape-rendering="crispEdges"/></svg>
+              <span id="leftDocTitle">Barley</span>
+            </div>
+            <span class="collapse-glyph">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="1.8" stroke="currentColor" stroke-width="1.3"/><line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.3"/></svg>
+            </span>
+          </div>
+
+          <div class="left-seg" id="leftSeg">
+            <span class="on" data-lt="design">Design</span>
+            <span data-lt="components">Components</span>
+            <span data-lt="theme">Theme</span>
+          </div>
+
+          <!-- Left Pane A: Design (Pages + Layers) -->
+          <div class="left-pane on" data-lp="design">
+            <div class="sec-row-head"><span>⌄ Pages</span><span>+</span></div>
+            <div class="tree-item" style="justify-content:space-between;padding-right:8px;">
+              <span>▭ Page 1</span><span style="font-size:8px;">✓</span>
+            </div>
+            <div style="height:1px;background:var(--c-border);margin:4px 0;"></div>
+            <div class="tree-item sel">› ▭ Barley</div>
+            <div class="tree-item dim">› ▭ 1200</div>
+            <div class="tree-item">⌄ ▭ 768</div>
+            <div class="tree-item t-i1 dim">› ⫴ Frame</div>
+            <div class="tree-item t-i1">⌄ ⫵ Frame</div>
+            <div class="tree-item t-i2 blue-sel">⌄ ⫵ Hero</div>
+            <div class="tree-item t-i3 dim">Aa Writing that…</div>
+            <div class="tree-item t-i3 dim">⫴ CTA Row</div>
+            <div class="tree-item t-i1 dim">› ▭ Preview</div>
+            <div class="tree-item dim" style="margin-top:3px;">⌄ ⬡ PlantCard</div>
+            <div class="tree-item slot">⌞ footer</div>
+            <div class="tree-item dim">› ◈ Fluted Shader</div>
+          </div>
+
+          <!-- Left Pane B: Components (1:1 components-tab.png!) -->
+          <div class="left-pane" data-lp="components">
+            <div class="sec-row-head"><span>21 components</span><span>⌕</span></div>
+            <div class="comp-list-item"><span class="comp-thumb">▦</span><span>AddPlant</span></div>
+            <div class="comp-list-item"><span class="comp-thumb" style="font-size:6px;">●</span><span>Badge</span></div>
+            <div class="comp-list-item"><span class="comp-thumb">▤</span><span>BedCard</span></div>
+            <div class="comp-list-item"><span class="comp-thumb"><span style="background:#1D2E22;color:#FFF;padding:1px 3px;border-radius:99px;font-size:5.5px;">Btn</span></span><span>Button</span></div>
+            <div class="comp-list-item"><span class="comp-thumb">⋯</span><span>CalendarRow</span></div>
+            <div class="comp-list-item"><span class="comp-thumb">›</span><span>CircleButton</span></div>
+            <div class="comp-list-item"><span class="comp-thumb">◔</span><span>Dial</span></div>
+            <div class="comp-list-item" style="background:var(--c-row-sel);font-weight:600;"><span class="comp-thumb" style="background:#F4F2E9;">🍅</span><span>PlantCard</span></div>
+          </div>
+
+          <!-- Left Pane C: Theme / Tokens (1:1 add-tokens.png!) -->
+          <div class="left-pane" data-lp="theme">
+            <div class="sec-row-head"><span>49 tokens</span><span>⌕ &nbsp;+</span></div>
+            <div class="sec-row-head" style="color:var(--c-ink);"><span>⌄ Color</span></div>
+            <div class="tok-item"><span class="tok-sq" style="background:#FFFFFF;"></span><span>color-background</span></div>
+            <div class="tok-item"><span class="tok-sq" style="background:#F7F7F6;"></span><span>color-card</span></div>
+            <div class="tok-item"><span class="tok-sq" style="background:#EAEAE8;"></span><span>color-muted</span></div>
+            <div class="tok-item"><span class="tok-sq" style="background:#DFDFDC;"></span><span>color-border</span></div>
+            <div class="tok-item"><span class="tok-sq" style="background:#181818;"></span><span>color-foreground</span></div>
+            <div class="tok-item"><span class="tok-sq" style="background:#565B63;"></span><span>color-muted-fg</span></div>
+            <div class="tok-item"><span class="tok-sq" style="background:#679EEE;"></span><span>color-primary</span></div>
+            <div class="tok-item"><span class="tok-sq" style="background:#2D6FCD;"></span><span>color-primary-hv</span></div>
+          </div>
+
+          <div class="left-foot">
+            <span>Paper · iPadOS</span>
+            <span style="color:var(--p-green);">● MCP</span>
+          </div>
+        </aside>
+
+        <!-- COL 2: EXACT VERTICAL TOOL RAIL (from barley-layout.png & components-tab.png!) -->
+        <nav class="tool-rail" id="toolRail" aria-label="Paper Tools">
+          <span class="tr-btn on" data-tr="select" title="Select (V)">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M4 2.5L12.5 8.5L8.2 9.2L6.2 13.5L4 2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="tr-btn" data-tr="hand" title="Hand (H)">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M6 8V3.5M8 7.5V2.8M10 8V3.8M12 9V5.5M4.5 9.5L6 8V11.5C6 13 7.5 14 9 14C11 14 12 12.5 12 10.5V9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+          </span>
+          <div class="tr-div"></div>
+          <span class="tr-btn" data-tr="artboard" title="Artboard">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M3 5.5V3H5.5M10.5 3H13V5.5M13 10.5V13H10.5M5.5 13H3V10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          </span>
+          <span class="tr-btn" data-tr="frame" title="Frame">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="3" y="3" width="10" height="10" rx="1.2" stroke="currentColor" stroke-width="1.3"/></svg>
+          </span>
+          <span class="tr-btn" data-tr="pen" title="Vector Pen / Sketch">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 2.5L12 8.5L9.5 13H6.5L4 8.5L8 2.5Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><circle cx="8" cy="8.5" r="1.1" fill="currentColor"/></svg>
+          </span>
+          <span class="tr-btn" data-tr="text" title="Text (T)" style="font-size:9px;font-weight:500;">Aa</span>
+          <span class="tr-btn" data-tr="comment" title="Comment">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 3C10.8 3 13 5 13 7.8C13 10.6 10.8 12.8 8 12.8H3.5V7.8C3.5 5 5.4 3 8 3Z" stroke="currentColor" stroke-width="1.25"/><path d="M8 6.2V9.8M6.2 8H9.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+          </span>
+          <div class="tr-div"></div>
+          <span class="tr-btn" data-tr="comp" title="Components">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="2.8" y="2.8" width="10.4" height="10.4" rx="1.5" stroke="currentColor" stroke-width="1.2"/><path d="M8 5.2L10.8 8L8 10.8L5.2 8L8 5.2Z" stroke="currentColor" stroke-width="1.2"/></svg>
+          </span>
+          <span class="tr-btn" data-tr="img" title="Image">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="1.6" stroke="currentColor" stroke-width="1.25"/><path d="M3 11L6.2 7.8L8.8 10.4L10.6 8.8L13 11.2" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="tr-btn" data-tr="shader" title="Paper Shaders">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L13 5V11L8 13.8L3 11V5L8 2.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M8 8V13.8M8 8L13 5M8 8L3 5" stroke="currentColor" stroke-width="1.15"/></svg>
+          </span>
+          <div class="tr-spacer"></div>
+          <span class="tr-btn" data-tr="mcp" title="Agent / Pencil Mode">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M3 13L11.5 4.5M9.5 3L10.2 4.8L12 5.5L10.2 6.2L9.5 8L8.8 6.2L7 5.5L8.8 4.8L9.5 3Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+        </nav>
+
+        <!-- COL 3: CENTER INFINITE CANVAS -->
+        <main class="canvas-col">
+          <!-- Honest Dual-Metric 120Hz Telemetry Chip -->
+          <div class="canvas-hz-chip"><span class="hz-dot"></span><span>120Hz · 3.9ms</span></div>
+
+          <!-- Left-Edge Thumb Rail (Focus Mode) -->
+          <div class="thumb-rail">
+            <span class="rail-k">⇧<span>Lock</span></span>
+            <span class="rail-k">⌥<span>Dup</span></span>
+            <span class="rail-k lit">◯<span>MCP</span></span>
+            <span class="rail-k">↩<span>Undo</span></span>
+          </div>
+
+          <!-- SCENE 1 & 8: Exact Barley Layout Artboard + M2 Z-Depth Hover X-Ray -->
+          <div class="canvas-scene on" data-cs="1">
+            <div class="barley-tag">Barley</div>
+            <div class="barley-ab">
+              <div class="b-nav">
+                <div style="display:flex;gap:10px;"><span>Pricing</span><span>About</span><span>Docs</span></div>
+                <strong style="font-family:Georgia,serif;font-size:9px;">Barley</strong>
+                <div style="display:flex;gap:6px;align-items:center;"><span>Log in</span><span class="b-btn-dk" style="padding:2px 7px;">Get started</span></div>
+              </div>
+              <div class="b-hero-box">
+                <span class="b-pill">Introducing Barley Agents · Learn more ›</span>
+                <div class="b-h1">Writing that feels like thinking.</div>
+                <div class="b-sub">A non-linear writing tool where AI is your personal editor. Explore branches and refine prose.</div>
+                <div class="b-btns">
+                  <span class="b-btn-dk">Start free trial</span>
+                  <span class="b-btn-lt">See how it works →</span>
+                </div>
+              </div>
+              <div class="b-doc-preview">
+                <div style="display:flex;flex-direction:column;gap:4px;">
+                  <strong style="color:#222;">Keep your identity small</strong>
+                  <span>Real DOM typography &amp; Flexbox columns rendered at native 120Hz.</span>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:4px;">
+                  <strong style="color:#222;">Draft</strong>
+                  <span>Hover Apple Pencil 2 from 2–12mm to inspect CSS spacing guides before glass contact.</span>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:3px;">
+                  <strong style="color:#222;">Outline</strong>
+                  <span>• Identity<br/>• Craft<br/>• Speed</span>
+                </div>
+              </div>
+            </div>
+            <!-- M2 Z-Depth Hover Reticle on CTA Flex Row Gap -->
+            <div style="position:absolute;left:180px;top:194px;width:28px;height:28px;border-radius:50%;border:1px solid #4C8EEF;background:radial-gradient(circle,rgba(129,172,236,0.22),transparent 70%);transform:translate(-50%,-50%);"></div>
+            <div style="position:absolute;left:180px;top:194px;width:7px;height:7px;border-radius:50%;background:#FFF;border:1.5px solid #2D6FCD;transform:translate(-50%,-50%);"></div>
+            <div class="hud-pill blue" style="left:50%;top:217px;transform:translateX(-50%);">z 3.4mm · gap 6px · flex-row</div>
+          </div>
+
+          <!-- SCENE 2: Empty Canvas + Official Paper MCP Setup Card (mcp-callout-light.png) -->
+          <div class="canvas-scene" data-cs="2">
+            <div class="mcp-welcome-card">
+              <div class="mcp-banner">
+                <span class="agent-tile" style="background:#FFFFFF;color:#111;">✳</span>
+                <span class="agent-tile big" style="background:#18181A;color:#EFEFE4;border:1px solid rgba(255,255,255,0.2);">◈</span>
+                <span class="agent-tile" style="background:#E8673C;color:#FFFFFF;">✺</span>
+              </div>
+              <div class="mcp-body">
+                <h4>Connect agents with Paper MCP</h4>
+                <p>Agents can draft and iterate on designs, pull components and tokens from your codebase, and sync back to code.</p>
+                <div class="mcp-actions">
+                  <span class="mcp-btn-main">Set up agents</span>
+                  <span style="font-size:8.5px;color:var(--c-ink-2);">Maybe later</span>
+                </div>
+              </div>
+            </div>
+            <div class="hud-pill paper" style="left:50%;bottom:16px;transform:translateX(-50%);">iPad LAN MCP · 192.168.1.42:4318 · Ready for Claude Code / Cursor</div>
+          </div>
+
+          <!-- SCENE 3: Components + Props + Force-to-Drill (paper-ui-props.png) -->
+          <div class="canvas-scene" data-cs="3">
+            <div class="plant-card">
+              <span class="sel-sq" style="top:-3px;left:-3px;"></span>
+              <span class="sel-sq" style="top:-3px;right:-3px;"></span>
+              <span class="sel-sq" style="bottom:-3px;left:-3px;"></span>
+              <span class="sel-sq" style="bottom:-3px;right:-3px;"></span>
+              <div style="height:92px;border-radius:11px;overflow:hidden;background:#F4F2E9;">
+                <canvas id="cTomato" width="280" height="170" style="width:100%;height:100%;display:block;"></canvas>
+              </div>
+              <div style="font-size:17px;font-weight:700;letter-spacing:-0.03em;line-height:1;">Tomato</div>
+              <span style="align-self:flex-start;padding:2.5px 8px;border-radius:99px;background:#E8EFE6;color:#253625;font-size:8.5px;font-weight:500;">Solanum lycopersicum</span>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-top:3px;">
+                <span style="font-size:9px;color:#444;">⌖ London</span>
+                <span style="padding:4px 10px;border-radius:99px;background:#1D2E22;color:#FFF;font-size:8.5px;font-weight:600;box-shadow:0 0 0 2px #4C8EEF;">More ›</span>
+              </div>
+              <span class="mag-pill">200 × Fit 256</span>
+            </div>
+            <div class="hud-pill blue" style="left:110px;bottom:34px;">Force-to-Drill 0.72 · L2 More Button · ♪ tick</div>
+          </div>
+
+          <!-- SCENE 4: Theme Tokens Popover + Fill Token Dropdown (add-tokens.png + tokens-main.png) -->
+          <div class="canvas-scene" data-cs="4">
+            <!-- Add Token Type Popover -->
+            <div class="add-tok-menu">
+              <div class="tok-m-item">▢ Color</div>
+              <div class="tok-m-item on">⤢ Radius</div>
+              <div class="tok-m-div"></div>
+              <div class="tok-m-item">⤡ Spacing</div>
+              <div class="tok-m-item">▥ Container</div>
+              <div class="tok-m-item">▭ Breakpoint</div>
+              <div class="tok-m-div"></div>
+              <div class="tok-m-item">ℱ Font family</div>
+              <div class="tok-m-item">A Font weight</div>
+              <div class="tok-m-item">↕ Font size</div>
+            </div>
+            <!-- Selected Frame Preview -->
+            <div style="position:absolute;left:138px;top:92px;width:128px;height:86px;background:#FFFFFF;border:1.2px solid #4C8EEF;padding:9px;display:flex;flex-direction:column;justify-content:space-between;color:#181818;">
+              <strong style="font-size:10px;">You're all set.</strong>
+              <span style="font-size:7.5px;color:#666;">Tokens bind directly to CSS variables.</span>
+              <span style="align-self:flex-end;padding:2px 6px;border-radius:4px;background:#68E5B3;font-size:7px;font-weight:600;">Go to dashboard →</span>
+            </div>
+            <div class="hud-pill blue" style="left:170px;top:184px;">1440 × 920</div>
+            <!-- Color Token Picker Dropdown -->
+            <div class="color-tok-dropdown">
+              <div class="ct-row"><span class="ct-sw" style="background:#555550;"></span><span>muted</span></div>
+              <div class="ct-row"><span class="ct-sw" style="background:#9A9A92;"></span><span>faint</span></div>
+              <div class="ct-row on"><span class="ct-sw" style="background:#FFFFFF;"></span><span>white</span></div>
+              <div class="ct-row"><span class="ct-sw" style="background:#F7F7F5;"></span><span>surface</span></div>
+              <div class="ct-row"><span class="ct-sw" style="background:#68E5B3;"></span><span>teal</span></div>
+              <div class="ct-row"><span class="ct-sw" style="background:#268C64;"></span><span>teal-deep</span></div>
+            </div>
+          </div>
+
+          <!-- SCENE 5: Official Paper Shaders + Pencil 2 Azimuth & Tilt -->
+          <div class="canvas-scene" data-cs="5">
+            <div style="position:absolute;left:34px;top:36px;right:34px;display:grid;grid-template-columns:1.35fr 1fr;gap:12px;">
+              <div style="background:#161618;border-radius:14px;padding:10px;border:1.5px solid #4C8EEF;display:flex;flex-direction:column;gap:7px;color:#EFEFE4;">
+                <div style="height:170px;border-radius:9px;overflow:hidden;position:relative;">
+                  <canvas id="cFluted" width="280" height="200" style="width:100%;height:100%;display:block;"></canvas>
+                  <svg style="position:absolute;inset:0;width:100%;height:100%;" viewBox="0 0 180 170" fill="none">
+                    <circle cx="90" cy="85" r="42" stroke="#81ACEC" stroke-width="1" stroke-dasharray="3 3"/>
+                    <line x1="90" y1="85" x2="119" y2="117" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+                    <circle cx="119" cy="117" r="4" fill="#679EEE"/>
+                    <circle cx="90" cy="85" r="3.5" fill="#FFFFFF" stroke="#2D6FCD" stroke-width="1.5"/>
+                  </svg>
+                </div>
+                <div style="display:flex;justify-content:space-between;font-size:8.5px;">
+                  <strong>FlutedGlass</strong>
+                  <span style="font-family:var(--ui-mono);color:#A7C5F2;">az 132° · tilt 46°</span>
+                </div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <div style="background:#161618;border-radius:12px;padding:8px;color:#EFEFE4;display:flex;flex-direction:column;gap:5px;">
+                  <canvas id="cLiquid" width="160" height="100" style="width:100%;height:78px;border-radius:7px;display:block;"></canvas>
+                  <span style="font-family:var(--ui-mono);font-size:8px;color:#9A9AA0;">LiquidMetal · WebGL2</span>
+                </div>
+                <div style="background:#161618;border-radius:12px;padding:8px;color:#EFEFE4;display:flex;flex-direction:column;gap:5px;">
+                  <canvas id="cMesh" width="160" height="100" style="width:100%;height:78px;border-radius:7px;display:block;"></canvas>
+                  <span style="font-family:var(--ui-mono);font-size:8px;color:#9A9AA0;">MeshGradient · P3</span>
+                </div>
+              </div>
+            </div>
+            <div class="hud-pill blue" style="left:50%;bottom:20px;transform:translateX(-50%);">@paper-design/shaders (30 open-source WebGL2 shaders)</div>
+          </div>
+
+          <!-- SCENE 6: Focus Mode (Panels Hidden) + Double-Tap Radial + Sketch-to-DOM -->
+          <div class="canvas-scene" data-cs="6">
+            <!-- Double-Tap Paper Radial Wheel -->
+            <div style="position:absolute;left:210px;top:210px;width:152px;height:152px;transform:translate(-50%,-50%);">
+              <svg width="152" height="152" viewBox="0 0 152 152" fill="none">
+                <circle cx="76" cy="76" r="70" fill="rgba(247,247,246,0.95)" stroke="#D8D8D4" stroke-width="1"/>
+                <path d="M76 76 L76 8 A68 68 0 0 1 140 55 Z" fill="rgba(103,158,238,0.22)" stroke="#679EEE" stroke-width="1.3"/>
+                <circle cx="76" cy="76" r="23" fill="#FFFFFF" stroke="#D8D8D4"/>
+                <text x="76" y="74" text-anchor="middle" fill="#909090" font-family="SF Mono, monospace" font-size="7">2× TAP</text>
+                <text x="76" y="84" text-anchor="middle" fill="#2D6FCD" font-family="Inter, sans-serif" font-size="8.5" font-weight="600">Sketch</text>
+                <text x="104" y="42" text-anchor="middle" fill="#2D6FCD" font-family="Inter, sans-serif" font-size="8.5" font-weight="600">Sketch</text>
+                <text x="118" y="92" text-anchor="middle" fill="#222" font-family="Inter, sans-serif" font-size="8.5">Shader</text>
+                <text x="76" y="128" text-anchor="middle" fill="#222" font-family="Inter, sans-serif" font-size="8.5">MCP</text>
+                <text x="34" y="92" text-anchor="middle" fill="#222" font-family="Inter, sans-serif" font-size="8.5">Text</text>
+                <text x="48" y="42" text-anchor="middle" fill="#222" font-family="Inter, sans-serif" font-size="8.5">Select</text>
+              </svg>
+            </div>
+            <!-- Live Sketch-to-DOM Flex Conversion on Right -->
+            <div style="position:absolute;right:48px;top:86px;width:238px;height:164px;border-radius:14px;background:#FFFFFF;border:1.5px solid #4C8EEF;padding:12px;display:flex;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,0.08);">
+              <div style="flex:1;border-radius:9px;background:#F5F5F2;border:1px solid #E3E3E0;padding:10px;display:flex;flex-direction:column;gap:6px;">
+                <div style="height:8px;width:72%;border-radius:3px;background:#1C1C1C;"></div>
+                <div style="height:5px;width:94%;border-radius:2px;background:#C8C8C4;"></div>
+                <div style="height:5px;width:66%;border-radius:2px;background:#C8C8C4;"></div>
+              </div>
+              <div style="flex:1;border-radius:9px;background:#F5F5F2;border:1px solid #E3E3E0;padding:10px;display:flex;flex-direction:column;justify-content:flex-end;">
+                <div style="height:22px;border-radius:99px;background:#679EEE;"></div>
+              </div>
+            </div>
+            <div class="hud-pill blue" style="right:62px;top:258px;">240Hz Ink → flex-row · gap 10 · 238 × 164</div>
+          </div>
+
+          <!-- SCENE 8: Dark Mode + Code & MCP Drawer -->
+          <div class="canvas-scene" data-cs="8">
+            <div class="barley-tag">Barley · Dark Mode</div>
+            <div class="barley-ab" style="bottom:148px;">
+              <div class="b-nav">
+                <div style="display:flex;gap:10px;"><span>Pricing</span><span>About</span><span>Docs</span></div>
+                <strong style="font-family:Georgia,serif;font-size:9px;">Barley</strong>
+                <span class="b-btn-dk" style="padding:2px 7px;">Get started</span>
+              </div>
+              <div class="b-hero-box">
+                <div class="b-h1" style="font-size:17px;">Writing that feels like thinking.</div>
+                <div class="b-btns"><span class="b-btn-dk">Start free trial</span><span class="b-btn-lt">See how it works →</span></div>
+              </div>
+            </div>
+            <!-- Code Drawer -->
+            <div style="position:absolute;left:12px;right:12px;bottom:12px;height:126px;border-radius:10px;background:rgba(24,24,26,0.97);border:1px solid rgba(255,255,255,0.12);color:#EFEFE4;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 28px rgba(0,0,0,0.45);">
+              <div style="height:25px;padding:0 10px;border-bottom:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:space-between;font-family:var(--ui-mono);font-size:8px;">
+                <div style="display:flex;gap:8px;"><span style="color:#A7C5F2;font-weight:600;">JSX + Tailwind</span><span style="color:#888;">Source .html</span><span style="color:#888;">Paper MCP</span></div>
+                <span style="color:#81ACEC;font-weight:600;">Copy</span>
+              </div>
+              <div style="padding:8px 10px;font-family:var(--ui-mono);font-size:8px;line-height:1.5;color:#DCDCD4;">
+                <span style="color:#81ACEC;">&lt;section</span> <span style="color:#86EFAC;">className</span>=<span style="color:#F9A8D4;">"flex flex-col items-center gap-1.5 bg-[#EAE8E1]"</span><span style="color:#81ACEC;">&gt;</span><br/>
+                &nbsp;&nbsp;<span style="color:#81ACEC;">&lt;h1</span> <span style="color:#86EFAC;">className</span>=<span style="color:#F9A8D4;">"font-serif text-[20px] tracking-tight"</span><span style="color:#81ACEC;">&gt;</span>Writing that feels like thinking.<span style="color:#81ACEC;">&lt;/h1&gt;</span><br/>
+                &nbsp;&nbsp;<span style="color:#81ACEC;">&lt;div</span> <span style="color:#86EFAC;">className</span>=<span style="color:#F9A8D4;">"flex items-center gap-1.5"</span><span style="color:#81ACEC;">&gt;</span>...<span style="color:#81ACEC;">&lt;/div&gt;</span><br/>
+                <span style="color:#81ACEC;">&lt;/section&gt;</span>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <!-- COL 4: RIGHT PROPERTIES INSPECTOR (1:1 Paper Desktop!) -->
+        <aside class="right-col">
+          <div class="right-top">
+            <div class="right-doc-row">
+              <span id="rightHeaderLeft">Document</span>
+              <span style="color:var(--c-ink-2);font-family:var(--ui-mono);font-size:8px;" id="rightZoomLbl">67%</span>
+            </div>
+            <div class="copy-link-btn">Copy link <span>⌘L</span></div>
+          </div>
+
+          <!-- Right Pane A: Full Selected Element Inspector (1:1 barley-layout.png!) -->
+          <div class="r-pane on" data-rp="layout">
+            <div class="r-sec">
+              <div class="r-sec-head"><span>Layout ⌄</span><span class="sym">⤢</span></div>
+              <div class="g3">
+                <div class="box-in"><i>X</i><span>-868</span></div>
+                <div class="box-in"><i>Y</i><span>0</span></div>
+                <div class="box-in"><i>∠</i><span>0°</span></div>
+              </div>
+              <div class="g2">
+                <div class="box-in"><i>W</i><span>Fit ⌄</span></div>
+                <div class="box-in"><i>H</i><span>Fit ⌄</span></div>
+              </div>
+              <div class="r-sec-head" style="margin-top:2px;font-weight:500;"><span>Flex</span><span class="sym">−</span></div>
+              <div class="flex-align-row">
+                <div class="flex-dir-col">
+                  <div class="seg-2"><span>→</span><span class="on">↓</span></div>
+                  <div class="box-in"><i>⫴</i><span>6</span></div>
+                </div>
+                <div class="align-3x3" title="Flex 3x3 Alignment Matrix">
+                  <i></i><i class="on"></i><i></i>
+                  <i></i><i></i><i></i>
+                  <i></i><i></i><i></i>
+                </div>
+              </div>
+              <div class="g2">
+                <div class="box-in"><i>⫼</i><span>14</span></div>
+                <div class="box-in"><i>⫽</i><span>12</span></div>
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;font-size:8px;color:var(--c-ink);">
+                <span style="width:10px;height:10px;border-radius:2.5px;border:1px solid var(--c-input-b);background:var(--c-input);"></span>
+                <span>Clip content</span>
+                <span style="color:var(--c-ink-3);font-family:var(--ui-mono);font-size:7px;">⌥C</span>
+              </div>
+            </div>
+
+            <div class="r-sec">
+              <div class="r-sec-head"><span>Radius</span><span class="sym">⤢</span></div>
+              <div class="radius-slider-row">
+                <div class="r-track"><div class="r-thumb"></div></div>
+                <div class="box-in" style="width:32px;justify-content:center;">0</div>
+              </div>
+            </div>
+
+            <div class="r-sec">
+              <div class="r-sec-head"><span>Blending</span><span class="sym">◉</span></div>
+              <div class="g2">
+                <div class="box-in"><i>▦</i><span>100%</span></div>
+                <div class="box-in"><span>Normal</span><i>⌄</i></div>
+              </div>
+            </div>
+
+            <div class="r-sec">
+              <div class="r-sec-head"><span>Fill</span><span class="sym">+</span></div>
+              <div class="seg-3"><span class="on">Solid</span><span>Gradient</span><span>Image</span></div>
+              <div class="box-in" id="fillRowBox">
+                <span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2.5px;background:#EAE8E1;border:1px solid rgba(0,0,0,0.15);"></span>EAE8E1</span>
+                <i>100%</i>
+              </div>
+            </div>
+
+            <div class="collapsed-row"><span>Outline</span><span>+</span></div>
+            <div class="collapsed-row"><span>Border</span><span>+</span></div>
+            <div class="collapsed-row"><span>Shadow</span><span>+</span></div>
+            <div class="r-sec" style="border-bottom:none;">
+              <div class="r-sec-head"><span>Selection colors</span></div>
+              <div class="sel-color-row">
+                <span class="sel-color-l"><span style="width:8px;height:8px;border-radius:2px;background:#3E3E3B;"></span>31.8% 0.009 116°</span>
+                <span>⊙ 15</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Pane B: Unselected Page + MCP Panel (1:1 mcp-callout-light.png!) -->
+          <div class="r-pane" data-rp="empty">
+            <div class="r-sec">
+              <div class="r-sec-head"><span>Page</span></div>
+              <div class="box-in" style="height:22px;">
+                <span style="display:flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;border-radius:2.5px;background:var(--c-canvas);border:1px solid var(--c-input-b);"></span><span id="pageHexLbl">EEEEEE</span></span>
+                <i>100 %</i>
+              </div>
+            </div>
+            <div class="r-sec" style="border-bottom:none;">
+              <div class="r-sec-head"><span>MCP</span></div>
+              <div class="copy-link-btn" style="height:23px;font-weight:600;">Connect your agent</div>
+            </div>
+          </div>
+
+          <!-- Right Pane C: Component Props Inspector (1:1 paper-ui-props.png!) -->
+          <div class="r-pane" data-rp="props">
+            <div class="r-sec">
+              <div class="r-sec-head"><span>Props</span></div>
+              <span style="font-size:7.5px;color:var(--c-ink-2);">Image</span>
+              <div class="box-in" style="height:21px;font-family:var(--ui-font);"><span>Tomato</span><i>⌄</i></div>
+              <span style="font-size:7.5px;color:var(--c-ink-2);">Name</span>
+              <div class="box-in focus-ring" style="height:21px;font-family:var(--ui-font);"><span>Tomato</span></div>
+              <span style="font-size:7.5px;color:var(--c-ink-2);">Latin name</span>
+              <div class="box-in" style="height:21px;font-family:var(--ui-font);"><span>Solanum lycopersicum</span></div>
+              <span style="font-size:7.5px;color:var(--c-ink-2);">Empty</span>
+              <div class="seg-2"><span class="on">Off</span><span>On</span></div>
+              <span style="font-size:7.5px;color:var(--c-ink-2);">Peek</span>
+              <div class="seg-2"><span class="on">Off</span><span>On</span></div>
+            </div>
+            <div class="collapsed-row"><span>Radius</span><span>⤢</span></div>
+            <div class="collapsed-row"><span>Fill</span><span>+</span></div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- ================================================================
+           SCREEN 7: PAPER PROJECTS HOME DASHBOARD (iPadOS)
+           ================================================================ -->
+      <div class="home-view" id="homeView">
+        <aside class="home-nav">
+          <div style="display:flex;align-items:center;gap:6px;padding:4px 6px 10px;">
+            <svg width="14" height="14" viewBox="0 0 21 21" fill="none"><path d="M3 0H21V13H13V3H3ZM0 3H3V13H13V21H0Z" fill="#81ACEC" shape-rendering="crispEdges"/></svg>
+            <strong style="font-size:11px;color:var(--c-ink);">Paper</strong>
+          </div>
+          <div class="tree-item blue-sel" style="border-radius:6px;">⌂ Recents</div>
+          <div class="tree-item dim">◫ All Projects</div>
+          <div class="tree-item dim">◈ Shader Library</div>
+          <div class="tree-item dim">◇ Shared with me</div>
+          <div style="margin-top:auto;padding-top:8px;border-top:1px solid var(--c-border);font-size:8px;color:var(--c-ink-2);display:flex;align-items:center;gap:6px;">
+            <span class="avatar-p">P</span><span>Pratik Rai</span>
+          </div>
+        </aside>
+        <div class="home-main">
+          <div class="home-head">
+            <h3>Recents</h3>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span class="copy-link-btn" style="padding:0 8px;height:22px;">Connect MCP</span>
+              <span class="new-file-btn">+ New file</span>
+            </div>
+          </div>
+          <div class="proj-grid">
+            <div class="proj-card">
+              <div class="proj-thumb" style="padding:8px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;color:#1A1A18;">
+                <span style="font-family:Georgia,serif;font-size:11px;">Writing that feels…</span>
+                <span style="font-size:6px;background:#1C1C1A;color:#FFF;padding:1.5px 6px;border-radius:99px;">Start free trial</span>
+              </div>
+              <div class="proj-meta"><strong>Barley</strong><span>Edited 4m ago · MCP</span></div>
+            </div>
+            <div class="proj-card">
+              <div class="proj-thumb" style="background:#F4F2E9;display:flex;align-items:center;justify-content:center;">
+                <div style="width:66px;height:74px;background:#FFF;border-radius:8px;border:1px solid #E052B4;padding:5px;display:flex;flex-direction:column;justify-content:space-between;">
+                  <div style="height:34px;border-radius:5px;background:#F4F2E9;"></div>
+                  <strong style="font-size:8px;color:#181818;">Tomato</strong>
+                </div>
+              </div>
+              <div class="proj-meta"><strong>Sunlight App</strong><span>21 components · 2h ago</span></div>
+            </div>
+            <div class="proj-card">
+              <div class="proj-thumb" style="background:#161618;">
+                <canvas id="cHomeShader" width="180" height="100" style="width:100%;height:100%;display:block;"></canvas>
+              </div>
+              <div class="proj-meta"><strong>Shader Kit</strong><span>30 WebGL2 shaders</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="home-ind"></div>
+    </div>
+  </div>
+
+  <!-- Active Screen Caption -->
+  <div class="cap-bar">
+    <span class="cap-title" id="capTitle">1 · Editor — Design &amp; Layout (Exact 4-Column Paper Desktop Parity)</span>
+    <span class="cap-sub" id="capSub">Vertical Tool Rail docked beside Left Sidebar, #EEEEEE canvas, 3×3 Flex alignment matrix, Radius slider, Fill/Outline/Border/Shadow, Selection OKLCH colors + M2 zOffset X-Ray.</span>
+  </div>
+
+  <!-- Complete 8-Screen Atlas Grid -->
+  <div class="kicker">Complete 8-Screen 1:1 Paper Desktop → iPadOS Mapping · Click Any Screen</div>
+  <div class="grid-8" id="grid8">
+    <button class="s-card active" data-s="1"><div class="s-top"><span class="s-num">01</span><span>4-Col Parity</span></div><div class="s-name">Design + Layout</div><div class="s-desc">Exact Paper rail, 3×3 Flex matrix, Selection OKLCH &amp; zOffset X-Ray.</div></button>
+    <button class="s-card" data-s="2"><div class="s-top"><span class="s-num">02</span><span>Unselected</span></div><div class="s-name">Empty + Paper MCP</div><div class="s-desc">Page hex panel, Connect your agent CTA &amp; iPad LAN MCP server card.</div></button>
+    <button class="s-card" data-s="3"><div class="s-top"><span class="s-num">03</span><span>JSX Props</span></div><div class="s-name">Components + Drill</div><div class="s-desc">21 components list, magenta bounds, Props panel &amp; Force-to-Drill.</div></button>
+    <button class="s-card" data-s="4"><div class="s-top"><span class="s-num">04</span><span>CSS Vars</span></div><div class="s-name">Theme + Tokens</div><div class="s-desc">49 tokens, + Add Token menu &amp; Fill color-token dropdown picker.</div></button>
+    <button class="s-card" data-s="5"><div class="s-top"><span class="s-num">05</span><span>WebGL2</span></div><div class="s-name">Shaders + Tilt</div><div class="s-desc">Official open-source Paper Shaders steered by Pencil 2 azimuth/tilt.</div></button>
+    <button class="s-card" data-s="6"><div class="s-top"><span class="s-num">06</span><span>⌘. Focus</span></div><div class="s-name">Focus + Radial</div><div class="s-desc">Sidebars hidden, thumb rail, 2× Tap radial wheel &amp; 240Hz Sketch-to-DOM.</div></button>
+    <button class="s-card" data-s="7"><div class="s-top"><span class="s-num">07</span><span>Dashboard</span></div><div class="s-name">Projects Home</div><div class="s-desc">Recents, All Projects, Shader Library &amp; local MCP connection status.</div></button>
+    <button class="s-card" data-s="8"><div class="s-top"><span class="s-num">08</span><span>#282828</span></div><div class="s-name">Dark + Code</div><div class="s-desc">Exact Paper Dark palette + live JSX, Tailwind &amp; source .html drawer.</div></button>
+  </div>
+</div>
+
+<script>
+  function drawTomato(c) {
+    const ctx = c.getContext('2d'), w = c.width, h = c.height;
+    ctx.fillStyle = '#F4F2E9'; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#4A6942'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(w*0.56, h*0.08); ctx.quadraticCurveTo(w*0.48, h*0.36, w*0.5, h*0.56); ctx.stroke();
+    const fruit = (x,y,r,a,b) => {
+      const g = ctx.createRadialGradient(x-r*0.3,y-r*0.3,r*0.1,x,y,r);
+      g.addColorStop(0,a); g.addColorStop(1,b);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.34)'; ctx.beginPath(); ctx.ellipse(x-r*0.3,y-r*0.3,r*0.2,r*0.11,-0.6,0,Math.PI*2); ctx.fill();
+    };
+    fruit(w*0.39,h*0.61,27,'#F2744B','#C93A1E');
+    fruit(w*0.63,h*0.69,23,'#F5B547','#D67C1A');
+    fruit(w*0.60,h*0.44,18,'#EB5E3C','#BA2F16');
+  }
+  function drawFluted(c) {
+    const ctx = c.getContext('2d'), w = c.width, h = c.height, img = ctx.createImageData(w, h), d = img.data;
+    for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+      const nx=x/w, ny=y/h, ph=(nx*20+ny*2.2)*Math.PI*2;
+      const sx=Math.min(1,Math.max(0,nx+Math.sin(ph)*0.045)), sy=Math.min(1,Math.max(0,ny+Math.cos(ph)*0.015));
+      const c1=Math.exp(-((sx-0.32)**2*9+(sy-0.44)**2*5)), c2=Math.exp(-((sx-0.72)**2*8+(sy-0.56)**2*5)), c3=Math.exp(-((sx-0.52)**2*14+(sy-0.24)**2*9));
+      const sp=Math.pow(Math.max(0,Math.cos(ph)),6)*54, dk=0.87+0.13*Math.sin(ph+0.6), i=(y*w+x)*4;
+      d[i]=Math.min(255,(20+c1*238+c2*76+c3*240)*dk+sp);
+      d[i+1]=Math.min(255,(22+c1*96+c2*158+c3*228)*dk+sp);
+      d[i+2]=Math.min(255,(30+c1*72+c2*242+c3*212)*dk+sp);
+      d[i+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+  }
+  function drawLiquid(c) {
+    const ctx = c.getContext('2d'), w = c.width, h = c.height, img = ctx.createImageData(w, h), d = img.data;
+    for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+      const nx=x/w, ny=y/h, r=Math.sin((Math.sin(nx*6.5+Math.cos(ny*4.8)*1.4)+Math.cos(ny*5.8-Math.sin(nx*4.2+1)*1.5))*2.1+nx*2.2-ny*1.5);
+      const b=20+Math.pow(Math.max(0,r*0.5+0.5),3)*220, i=(y*w+x)*4;
+      d[i]=Math.min(255,b); d[i+1]=Math.min(255,b+4); d[i+2]=Math.min(255,b+12); d[i+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+  }
+  function drawMesh(c) {
+    const ctx = c.getContext('2d'), w = c.width, h = c.height, img = ctx.createImageData(w, h), d = img.data;
+    for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+      const nx=x/w, ny=y/h, a=Math.exp(-((nx-0.28)**2+(ny-0.32)**2)*4), b=Math.exp(-((nx-0.78)**2+(ny-0.72)**2)*3.6), i=(y*w+x)*4;
+      d[i]=Math.min(255,28+a*129+b*224); d[i+1]=Math.min(255,32+a*172+b*112); d[i+2]=Math.min(255,42+a*236+b*195); d[i+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+  }
+
+  drawTomato(document.getElementById('cTomato'));
+  drawFluted(document.getElementById('cFluted'));
+  drawLiquid(document.getElementById('cLiquid'));
+  drawMesh(document.getElementById('cMesh'));
+  drawFluted(document.getElementById('cHomeShader'));
+
+  const screens = {
+    1: {
+      title: '1 · Editor — Design & Layout (Exact 4-Column Paper Desktop Parity)',
+      sub: 'Vertical Tool Rail docked beside Left Sidebar, #EEEEEE canvas, 3×3 Flex alignment matrix, Radius slider, Fill/Outline/Border/Shadow, Selection OKLCH colors + M2 zOffset X-Ray.',
+      home: false, focus: false, lt: 'design', rp: 'layout', tr: 'select', doc: 'Barley', rHead: 'Document', zoom: '67%', forceDark: false
+    },
+    2: {
+      title: '2 · Empty Canvas & Paper MCP Agent Setup',
+      sub: 'Exact Paper unselected inspector (P avatar, Copy link ⌘L, Page background hex, MCP Connect your agent) + floating Connect agents card & iPad LAN MCP status.',
+      home: false, focus: false, lt: 'design', rp: 'empty', tr: 'select', doc: 'Untitled', rHead: '<span class="avatar-p">P</span>', zoom: '25%', forceDark: null
+    },
+    3: {
+      title: '3 · Components Tab, Slots, Props Inspector & Force-to-Drill',
+      sub: 'Exact Paper Components preview list (21 components), magenta component outline (200 × Fit 256), Props inspector with #679EEE focus ring & Pencil 2 Force-to-Drill.',
+      home: false, focus: false, lt: 'components', rp: 'props', tr: 'comp', doc: 'Sunlight App', rHead: 'PlantCard', zoom: '100%', forceDark: null
+    },
+    4: {
+      title: '4 · Theme Tokens Tab, + Add Token Menu & Fill Token Dropdown',
+      sub: 'Exact Paper Theme tab (49 tokens), macOS/iPadOS + Add Token popover (Color, Radius, Spacing, Font scale) & Fill Solid/Gradient/Image color-token dropdown.',
+      home: false, focus: false, lt: 'theme', rp: 'layout', tr: 'select', doc: 'Cadence UI', rHead: 'Document', zoom: '85%', forceDark: null
+    },
+    5: {
+      title: '5 · Official Paper Shaders (WebGL2) + Pencil 2 Tilt & Azimuth',
+      sub: 'Open-source @paper-design/shaders (FlutedGlass, LiquidMetal, MeshGradient) steered at 120Hz via M2 Pencil 2 compass azimuth (132°) and tilt (46°).',
+      home: false, focus: false, lt: 'design', rp: 'layout', tr: 'shader', doc: 'Shader Kit', rHead: 'FlutedGlass', zoom: '100%', forceDark: null
+    },
+    6: {
+      title: '6 · Focus Canvas Mode (⌘.) + Double-Tap Radial + Sketch-to-DOM',
+      sub: 'Sidebars glide away cleanly for full-screen sketching; thumb rail anchors modifiers while Double-Tap blooms Paper’s frosted radial palette & ink snaps to Flex.',
+      home: false, focus: true, lt: 'design', rp: 'layout', tr: 'pen', doc: 'Barley', rHead: 'Document', zoom: '100%', forceDark: null
+    },
+    7: {
+      title: '7 · Paper Projects Home Dashboard (iPadOS)',
+      sub: 'Recents, All Projects, Shader Library, Shared, + New file & local MCP server pairing—matching Paper’s exact clean neutral cards and typography.',
+      home: true, focus: false, lt: 'design', rp: 'layout', tr: 'select', doc: 'Paper', rHead: 'Document', zoom: '100%', forceDark: null
+    },
+    8: {
+      title: '8 · Full Paper Dark Mode (#282828 Canvas) + Zero-Loss Code Drawer',
+      sub: 'Pixel-faithful Paper Dark Mode (#282828 canvas, #202022 panels, #EFEFE4 ink) with slide-up JSX + Tailwind, plain .html source & Paper MCP stream.',
+      home: false, focus: false, lt: 'design', rp: 'layout', tr: 'select', doc: 'Barley', rHead: 'Document', zoom: '67%', forceDark: true
+    }
+  };
+
+  function setDark(isDark) {
+    document.getElementById('vp').classList.toggle('dark', isDark);
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', (b.dataset.m === 'dark') === isDark));
+    document.getElementById('pageHexLbl').textContent = isDark ? '282828' : 'EEEEEE';
+  }
+
+  function showScreen(id) {
+    const k = String(id), s = screens[k];
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.s === k));
+    document.querySelectorAll('.s-card').forEach(c => c.classList.toggle('active', c.dataset.s === k));
+    document.getElementById('editorShell').classList.toggle('hidden', s.home);
+    document.getElementById('homeView').classList.toggle('on', s.home);
+    document.getElementById('vp').classList.toggle('focus', s.focus);
+
+    document.querySelectorAll('.canvas-scene').forEach(el => el.classList.toggle('on', el.dataset.cs === k));
+    document.querySelectorAll('#leftSeg span').forEach(el => el.classList.toggle('on', el.dataset.lt === s.lt));
+    document.querySelectorAll('.left-pane').forEach(el => el.classList.toggle('on', el.dataset.lp === s.lt));
+    document.querySelectorAll('.r-pane').forEach(el => el.classList.toggle('on', el.dataset.rp === s.rp));
+    document.querySelectorAll('#toolRail .tr-btn').forEach(el => el.classList.toggle('on', el.dataset.tr === s.tr));
+
+    document.getElementById('leftDocTitle').textContent = s.doc;
+    document.getElementById('rightHeaderLeft').innerHTML = s.rHead;
+    document.getElementById('rightZoomLbl').textContent = s.zoom;
+    document.getElementById('capTitle').textContent = s.title;
+    document.getElementById('capSub').textContent = s.sub;
+    document.getElementById('fillRowBox').classList.toggle('focus-ring', k === '4');
+    if (s.forceDark === true) setDark(true);
+    if (s.forceDark === false) setDark(false);
+  }
+
+  document.getElementById('tabBar').addEventListener('click', e => { const b = e.target.closest('.tab'); if (b) showScreen(b.dataset.s); });
+  document.getElementById('grid8').addEventListener('click', e => { const c = e.target.closest('.s-card'); if (c) showScreen(c.dataset.s); });
+  document.getElementById('modeSwitch').addEventListener('click', e => { const b = e.target.closest('.mode-btn'); if (b) setDark(b.dataset.m === 'dark'); });
+</script>
+</body>
+</html>
