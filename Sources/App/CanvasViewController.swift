@@ -268,6 +268,23 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                let kind = MicroAudioEngine.ClickKind(rawValue: kindRaw) {
                 audioEngine.play(kind)
             }
+        case "audioSettings":
+            if let enabled = body["enabled"] as? Bool {
+                audioEngine.isEnabled = enabled
+            }
+            if let vol = body["volume"] as? Double {
+                audioEngine.volume = Float(vol)
+            }
+            if (body["preview"] as? Bool) == true {
+                audioEngine.play(.snap)
+            }
+        case "floatingRects":
+            if let list = body["rects"] as? [[String: Double]] {
+                pencilOverlay.excludedRects = list.compactMap { r in
+                    guard let x = r["x"], let y = r["y"], let w = r["w"], let h = r["h"], w > 0, h > 0 else { return nil }
+                    return CGRect(x: x, y: y, width: w, height: h)
+                }
+            }
         case "themeChanged":
             let isDark = (body["theme"] as? String) == "dark"
             view.backgroundColor = isDark
@@ -290,6 +307,9 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         case "pasteClipboard":
             if let text = UIPasteboard.general.string, !text.isEmpty {
                 let js = "window.__paperBridge && window.__paperBridge.pasteContent(\(jsString(text)));"
+                webView.evaluateJavaScript(js, completionHandler: nil)
+            } else {
+                let js = "window.__paperBridge && window.__paperBridge.showToast('Clipboard is empty — copy HTML, SVG, or text first');"
                 webView.evaluateJavaScript(js, completionHandler: nil)
             }
         default:

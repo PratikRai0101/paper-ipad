@@ -20,6 +20,9 @@ final class PencilOverlayView: UIView {
     /// otherwise Pencil taps pass through to WKWebView.
     var capturesInkStrokes: Bool = false
     var panelsHidden: Bool = false
+    /// Screen-coordinate rects of floating canvas controls (thumb rail, selection bar, radial wheel, drawers)
+    /// so Pencil taps on them ALWAYS pass straight through to WKWebView even in Sketch/Agent mode.
+    var excludedRects: [CGRect] = []
 
     private var isDrilling: Bool = false
 
@@ -39,6 +42,10 @@ final class PencilOverlayView: UIView {
         let leftExclusion: CGFloat = panelsHidden ? 48 : 278
         let rightExclusion: CGFloat = panelsHidden ? 0 : 258
         if point.x < leftExclusion || point.x > bounds.width - rightExclusion {
+            return nil
+        }
+        // Never intercept taps over floating controls (Thumb Rail / Wheel, Selection Bar, Popovers, Pills)
+        for rect in excludedRects where rect.insetBy(dx: -6, dy: -6).contains(point) {
             return nil
         }
         return self
