@@ -958,10 +958,7 @@ class PaperApp {
 
       if (this.pageSnapshots[pageId]) {
         this.worldEl.innerHTML = this.pageSnapshots[pageId];
-        this.worldEl.querySelectorAll('[data-shader]').forEach((wrap) => {
-          const c = wrap.querySelector(':scope > canvas.paper-gl-canvas');
-          if (c) this.shaderEngine.register(c, { type: wrap.dataset.shader, angle: Number(wrap.dataset.shaderAngle || 132), tilt: Number(wrap.dataset.shaderTilt || 58) / 100, intensity: 0.62 });
-        });
+        this.scene.rehydrateCanvases();
         this.scene.select(this.worldEl.querySelector('.paper-artboard'));
       } else if (pageId === 'page2') {
         this.scene.seedShaderKitPage();
