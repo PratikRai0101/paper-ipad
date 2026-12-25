@@ -15,6 +15,8 @@ class PaperApp {
     this.worldEl = document.getElementById('canvasWorld');
     this.camera = { tx: 24, ty: 20, scale: 0.92 };
     this.codeTab = 'tailwind';
+    this.activePage = 'page1';
+    this.pageSnapshots = {};
     this.nativeHz = 0;
     this.isNativeHost = Boolean(window.webkit?.messageHandlers?.paperNative);
 
@@ -249,6 +251,23 @@ class PaperApp {
       propsSec.classList.add('hidden');
     }
 
+    // Typography section (shown whenever a text node is selected)
+    const isTextNode = ['H1', 'H2', 'H3', 'P', 'SPAN', 'STRONG', 'BUTTON'].includes(sel.tagName);
+    const typoSec = document.getElementById('typoSection');
+    if (isTextNode) {
+      typoSec.classList.remove('hidden');
+      document.getElementById('inpFontSize').value = Math.round(parseFloat(cs.fontSize) || 14);
+      document.getElementById('inpFontWeight').value = String(Math.round((parseInt(cs.fontWeight, 10) || 400) / 100) * 100);
+      const tHex = rgbToHex(cs.color) || '#181818';
+      document.getElementById('inpTextColor').value = tHex;
+      document.getElementById('inpTextHex').value = tHex.replace('#', '');
+      document.querySelectorAll('#textAlignSeg button').forEach((b) => {
+        b.classList.toggle('active', cs.textAlign.startsWith(b.dataset.talign));
+      });
+    } else {
+      typoSec.classList.add('hidden');
+    }
+
     // Fill & Shader mode
     const hex = rgbToHex(cs.backgroundColor) || '#FFFFFF';
     document.getElementById('inpFillColor').value = hex;
@@ -326,6 +345,55 @@ class PaperApp {
     };
     document.getElementById('btnCollapsePanels').addEventListener('click', toggleFocus);
     document.getElementById('btnRestorePanels').addEventListener('click', toggleFocus);
+
+    // Pages Switcher (Page 1 <-> Shader Kit 8-Shader Gallery + Add Blank Page)
+    const switchPage = (pageId) => {
+      if (pageId === this.activePage) return;
+      this.pageSnapshots[this.activePage] = this.worldEl.innerHTML;
+      this.activePage = pageId;
+      document.querySelectorAll('#pagesList .page-row').forEach((r) => r.classList.toggle('active', r.dataset.page === pageId));
+
+      if (this.pageSnapshots[pageId]) {
+        this.worldEl.innerHTML = this.pageSnapshots[pageId];
+        this.worldEl.querySelectorAll('[data-shader]').forEach((wrap) => {
+          const c = wrap.querySelector(':scope > canvas.paper-gl-canvas');
+          if (c) this.shaderEngine.register(c, { type: wrap.dataset.shader, angle: Number(wrap.dataset.shaderAngle || 132), tilt: Number(wrap.dataset.shaderTilt || 58) / 100, intensity: 0.62 });
+        });
+        this.scene.select(this.worldEl.querySelector('.paper-artboard'));
+      } else if (pageId === 'page2') {
+        this.scene.seedShaderKitPage();
+      } else {
+        this.worldEl.innerHTML = '';
+        this.scene.createArtboardAt(120, 80, 380, 280, 'Artboard');
+      }
+      this.fitWorkspace();
+      this.onSceneMutated();
+    };
+    document.getElementById('pagesList').addEventListener('click', (e) => {
+      const row = e.target.closest('.page-row[data-page]');
+      if (row) switchPage(row.dataset.page);
+    });
+    document.getElementById('btnAddPage').addEventListener('click', () => {
+      const n = document.querySelectorAll('#pagesList .page-row').length + 1;
+      const pid = `page${n}`;
+      const btn = document.createElement('button');
+      btn.className = 'page-row';
+      btn.dataset.page = pid;
+      btn.innerHTML = `<span class="row-left"><svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="2" y="2.2" width="10" height="9.6" rx="1.6" stroke="currentColor" stroke-width="1.2" /></svg><span>Page ${n}</span></span><svg class="page-check" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L5 8.6L9.6 3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>`;
+      document.getElementById('pagesList').appendChild(btn);
+      switchPage(pid);
+    });
+
+    // Editable Page Background Color (Unselected State)
+    const setPageCanvasColor = (hexStr) => {
+      const clean = hexStr.startsWith('#') ? hexStr : `#${hexStr}`;
+      if (!/^#[0-9a-fA-F]{6}$/.test(clean)) return;
+      document.getElementById('canvasStage').style.backgroundColor = clean;
+      document.getElementById('inpPageBgColor').value = clean;
+      document.getElementById('inpPageBgHex').value = clean.replace('#', '').toUpperCase();
+    };
+    document.getElementById('inpPageBgColor').addEventListener('input', (e) => setPageCanvasColor(e.target.value));
+    document.getElementById('inpPageBgHex').addEventListener('change', (e) => setPageCanvasColor(e.target.value));
 
     // Left Tabs
     document.getElementById('leftTabs').addEventListener('click', (e) => {
@@ -466,6 +534,43 @@ class PaperApp {
     bindStyle('inpBlend', (el, v) => { el.style.mixBlendMode = v; });
     bindStyle('inpFillColor', (el, v) => { el.style.backgroundColor = v; });
     bindStyle('inpOutlineW', (el, v) => { el.style.border = Number(v) > 0 ? `${v}px solid rgba(0,0,0,0.12)` : 'none'; });
+
+    // Typography Inspector Bindings
+    bindStyle('inpFontFamily', (el, v) => { el.style.fontFamily = v; });
+    bindStyle('inpFontWeight', (el, v) => { el.style.fontWeight = v; });
+    bindStyle('inpFontSize', (el, v) => { el.style.fontSize = `${v}px`; });
+    bindStyle('inpLetterSpacing', (el, v) => { el.style.letterSpacing = `${v}em`; });
+    bindStyle('inpTextColor', (el, v) => { el.style.color = v; document.getElementById('inpTextHex').value = v.replace('#', '').toUpperCase(); });
+    document.getElementById('textAlignSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-talign]');
+      if (!b || !this.scene.selectedEl) return;
+      document.querySelectorAll('#textAlignSeg button').forEach((x) => x.classList.toggle('active', x === b));
+      this.scene.selectedEl.style.textAlign = b.dataset.talign;
+      this.onSceneMutated();
+    });
+
+    // Shadow & Blur Filters Bindings
+    document.getElementById('shadowPresetSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-shadow]');
+      if (!b || !this.scene.selectedEl) return;
+      document.querySelectorAll('#shadowPresetSeg button').forEach((x) => x.classList.toggle('active', x === b));
+      const map = {
+        none: 'none',
+        soft: '0 8px 24px rgba(0, 0, 0, 0.10)',
+        deep: '0 20px 48px rgba(0, 0, 0, 0.28)'
+      };
+      this.scene.selectedEl.style.boxShadow = map[b.dataset.shadow] || 'none';
+      this.onSceneMutated();
+    });
+    const setBlur = (el, v) => {
+      const n = Math.max(0, Math.min(48, Number(v) || 0));
+      el.style.backdropFilter = n > 0 ? `blur(${n}px)` : 'none';
+      el.style.webkitBackdropFilter = n > 0 ? `blur(${n}px)` : 'none';
+      document.getElementById('inpBlur').value = n;
+      document.getElementById('inpBlurSlider').value = Math.min(32, n);
+    };
+    bindStyle('inpBlurSlider', setBlur);
+    bindStyle('inpBlur', setBlur);
 
     // Flex Direction & 3x3 Matrix
     document.getElementById('flexDirSeg').addEventListener('click', (e) => {

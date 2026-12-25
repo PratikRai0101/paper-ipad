@@ -501,6 +501,37 @@
             </div>
           </section>
 
+          <!-- Typography Section (Auto-shown when a text layer is selected) -->
+          <section class="insp-sec hidden" id="typoSection">
+            <div class="insp-sec-head"><span>Typography</span></div>
+            <select class="p-select" id="inpFontFamily">
+              <option value='var(--font-sans)'>SF Pro</option>
+              <option value='var(--font-serif)'>New York Serif</option>
+              <option value='var(--font-mono)'>SF Mono</option>
+            </select>
+            <div class="grid-2">
+              <select class="p-select" id="inpFontWeight">
+                <option value="400">Regular</option>
+                <option value="500">Medium</option>
+                <option value="600">Semibold</option>
+                <option value="700">Bold</option>
+              </select>
+              <label class="p-field"><span class="lbl">Sz</span><input type="number" id="inpFontSize" min="9" max="96" value="14" /></label>
+            </div>
+            <div class="grid-2">
+              <label class="p-field"><span class="lbl">Trk</span><input type="number" id="inpLetterSpacing" step="0.01" min="-0.1" max="0.2" value="0" /></label>
+              <div class="p-field">
+                <input type="color" class="swatch-in" id="inpTextColor" value="#181818" />
+                <input type="text" id="inpTextHex" value="181818" />
+              </div>
+            </div>
+            <div class="p-seg-3" id="textAlignSeg">
+              <button data-talign="left" class="active">Left</button>
+              <button data-talign="center">Center</button>
+              <button data-talign="right">Right</button>
+            </div>
+          </section>
+
           <!-- Radius Section with Exact Paper Horizontal Slider -->
           <section class="insp-sec">
             <div class="insp-sec-head"><span>Radius</span><span class="sec-sym">⤢</span></div>
@@ -542,13 +573,17 @@
             </div>
             <!-- Color Token Picker Dropdown (1:1 tokens-main.png) -->
             <div class="token-dropdown hidden" id="colorTokenDropdown"></div>
-            <!-- Paper WebGL2 Shader Uniform Controls -->
+            <!-- Paper WebGL2 Shader Uniform Controls (8 Official Paper-Style Shaders) -->
             <div class="shader-box-ui hidden" id="shaderUniformBox">
               <div class="shader-chip-grid" id="shaderTypeGrid">
                 <button data-stype="fluted-glass" class="active">Fluted</button>
                 <button data-stype="liquid-metal">Metal</button>
                 <button data-stype="mesh-gradient">Mesh</button>
                 <button data-stype="halftone-dither">Dither</button>
+                <button data-stype="grain-gradient">Grain</button>
+                <button data-stype="halftone-cmyk">CMYK</button>
+                <button data-stype="god-rays">Rays</button>
+                <button data-stype="paper-texture">Paper</button>
               </div>
               <div class="grid-2">
                 <label class="p-field"><span class="lbl">Az°</span><input type="number" id="inpShaderAngle" min="0" max="360" value="132" /></label>
@@ -557,12 +592,26 @@
             </div>
           </section>
 
-          <!-- Outline / Border / Shadow Sections -->
+          <!-- Outline / Shadow / Filters Sections -->
           <section class="insp-sec compact-row">
             <div class="insp-sec-head"><span>Outline</span><span class="sec-sym">+</span></div>
             <div class="grid-2">
               <label class="p-field"><span class="lbl">W</span><input type="number" id="inpOutlineW" min="0" max="8" value="0" /></label>
               <label class="p-field"><input type="text" id="inpOutlineHex" value="000000" /><span class="unit">8%</span></label>
+            </div>
+          </section>
+
+          <section class="insp-sec">
+            <div class="insp-sec-head"><span>Shadow</span><span class="sec-sym">Filters</span></div>
+            <div class="p-seg-3" id="shadowPresetSeg">
+              <button data-shadow="none" class="active">None</button>
+              <button data-shadow="soft">Soft</button>
+              <button data-shadow="deep">Deep</button>
+            </div>
+            <div class="slider-row">
+              <span class="prop-lbl">Blur</span>
+              <input type="range" class="p-slider" id="inpBlurSlider" min="0" max="32" value="0" />
+              <label class="p-field narrow"><input type="number" id="inpBlur" min="0" max="48" value="0" /></label>
             </div>
           </section>
 

@@ -208,6 +208,52 @@ export class PaperScene {
     else this.select(barley.querySelector('[data-node-id="barley-hero"]'));
   }
 
+  /** Page 2: Full 8-Shader Live WebGL2 Showcase Gallery */
+  seedShaderKitPage() {
+    this.worldEl.innerHTML = '';
+    const catalog = [
+      { id: 'fluted-glass', label: 'FlutedGlass', angle: 132, tilt: 58, desc: 'Ribbed optical refraction' },
+      { id: 'liquid-metal', label: 'LiquidMetal', angle: 42, tilt: 64, desc: 'Brushed titanium specular' },
+      { id: 'mesh-gradient', label: 'MeshGradient', angle: 110, tilt: 48, desc: 'Wide-gamut warped mesh' },
+      { id: 'halftone-dither', label: 'HalftoneDither', angle: 90, tilt: 52, desc: 'Bayer 4×4 ordered matrix' },
+      { id: 'grain-gradient', label: 'GrainGradient', angle: 35, tilt: 50, desc: 'Analog film grain wash' },
+      { id: 'halftone-cmyk', label: 'HalftoneCMYK', angle: 24, tilt: 42, desc: 'Retro 4-plate print dots' },
+      { id: 'god-rays', label: 'GodRays', angle: 125, tilt: 55, desc: 'Volumetric light shafts' },
+      { id: 'paper-texture', label: 'PaperTexture', angle: 140, tilt: 60, desc: 'Deckled fiber raking light' }
+    ];
+
+    catalog.forEach((sh, idx) => {
+      const col = idx % 4;
+      const row = Math.floor(idx / 4);
+      const ab = this.#createArtboard({
+        id: `kit-${sh.id}`,
+        name: sh.label,
+        x: 42 + col * 246,
+        y: 52 + row * 244,
+        w: 222,
+        bg: '#161618',
+        radius: 16,
+        padX: 10,
+        padY: 10,
+        gap: 8,
+        innerHTML: `
+          <div data-node-id="kit-sh-${sh.id}" data-label="${sh.label}" data-shader="${sh.id}" data-shader-angle="${sh.angle}" data-shader-tilt="${sh.tilt}" style="position:relative;height:148px;border-radius:10px;overflow:hidden;background:#111;">
+            <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
+            <span style="position:absolute;top:7px;left:7px;padding:2.5px 6px;border-radius:5px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:9px;pointer-events:none;">${sh.id} · ${sh.angle}°</span>
+          </div>
+          <div data-node-id="kit-meta-${sh.id}" data-label="Caption" style="display:flex;justify-content:space-between;align-items:center;color:#EFEFE4;font-size:10.5px;">
+            <strong>${sh.label}</strong>
+            <span style="color:#9A9AA0;font-size:9.5px;">${sh.desc}</span>
+          </div>
+        `
+      });
+      this.worldEl.appendChild(ab);
+    });
+
+    this.#hydrateCanvases();
+    this.select(this.worldEl.querySelector('[data-shader="fluted-glass"]'));
+  }
+
   #createArtboard({ id, name, isComponent = false, x, y, w, bg, radius = 0, padX = 16, padY = 16, gap = 12, innerHTML = '' }) {
     const ab = document.createElement('article');
     ab.className = 'paper-artboard';

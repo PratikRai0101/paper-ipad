@@ -161,6 +161,151 @@ void main() {
   vec3 paper = vec3(0.94, 0.94, 0.89);
   vec3 tint = mix(paper, vec3(0.51, 0.68, 0.93), clamp(dist * 0.9, 0.0, 1.0));
   outColor = vec4(mix(dark, tint, on), 1.0);
+}`,
+
+  'grain-gradient': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+void main() {
+  vec2 uv = v_uv;
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  float t = u_time * 0.25;
+  float grad = clamp(dot(uv - 0.5, dir) * 1.3 + 0.5 + 0.12 * sin(uv.y * 4.0 + t), 0.0, 1.0);
+
+  vec3 cA = vec3(0.95, 0.94, 0.89);  // Paper Cream
+  vec3 cB = vec3(0.51, 0.68, 0.93);  // Paper Blue
+  vec3 cC = vec3(0.91, 0.44, 0.27);  // Warm Vermilion
+  vec3 col = mix(mix(cA, cB, smoothstep(0.0, 0.6, grad)), cC, smoothstep(0.45, 1.0, grad));
+
+  float grain = (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) * mix(0.06, 0.24, u_tilt);
+  outColor = vec4(clamp(col + grain, 0.0, 1.0), 1.0);
+}`,
+
+  'halftone-cmyk': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float dotPattern(vec2 p, float deg, float scale, float val) {
+  float r = radians(deg);
+  mat2 rot = mat2(cos(r), -sin(r), sin(r), cos(r));
+  vec2 g = fract(rot * p / scale) - 0.5;
+  float radius = sqrt(clamp(val, 0.0, 1.0)) * 0.48;
+  return smoothstep(radius + 0.06, radius - 0.06, length(g));
+}
+
+void main() {
+  vec2 uv = v_uv;
+  float t = u_time * 0.35;
+  float wave = sin(uv.x * 5.0 + t) * cos(uv.y * 4.0 - t * 0.7);
+  float cVal = clamp(0.65 - uv.x * 0.55 + wave * 0.22, 0.0, 1.0);
+  float mVal = clamp(0.25 + uv.y * 0.62 - wave * 0.18, 0.0, 1.0);
+  float yVal = clamp(0.55 - length(uv - vec2(0.55, 0.45)) * 0.8, 0.0, 1.0);
+
+  float cell = mix(5.0, 13.0, u_tilt);
+  vec2 px = gl_FragCoord.xy;
+  float c = dotPattern(px, u_angle + 15.0, cell, cVal);
+  float m = dotPattern(px, u_angle + 75.0, cell, mVal);
+  float y = dotPattern(px, u_angle,        cell, yVal);
+
+  vec3 paper = vec3(0.955, 0.95, 0.91);
+  vec3 col = paper;
+  col -= c * vec3(0.76, 0.16, 0.05);
+  col -= m * vec3(0.08, 0.72, 0.22);
+  col -= y * vec3(0.02, 0.08, 0.78);
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'god-rays': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  float rad = radians(u_angle);
+  vec2 origin = vec2(0.5) + vec2(cos(rad), sin(rad)) * 0.68;
+  vec2 d = uv - origin;
+  float ang = atan(d.y, d.x);
+  float dist = length(d);
+
+  float rays = sin(ang * mix(10.0, 22.0, u_intensity) + u_time * 0.7) * 0.5 + 0.5;
+  float rays2 = sin(ang * 17.0 - u_time * 0.45 + 1.3) * 0.5 + 0.5;
+  float beam = pow(rays * 0.65 + rays2 * 0.35, mix(1.4, 3.2, u_tilt));
+  float falloff = exp(-dist * mix(1.1, 2.2, u_tilt));
+
+  vec3 bg = vec3(0.06, 0.075, 0.11);
+  vec3 shaft = mix(vec3(0.51, 0.68, 0.93), vec3(0.97, 0.95, 0.88), beam);
+  vec3 col = bg + shaft * beam * falloff * 1.45;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'paper-texture': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float h21(vec2 p) {
+  p = fract(p * vec2(234.34, 435.345));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x),
+    mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+void main() {
+  vec2 p = v_uv * vec2(18.0, 18.0);
+  float f1 = noise(p * 1.8);
+  float f2 = noise(p * 5.2 + 4.1);
+  float fiber = f1 * 0.6 + f2 * 0.4;
+
+  float rad = radians(u_angle);
+  vec2 light = vec2(cos(rad), sin(rad));
+  float nx = noise((p + vec2(0.08, 0.0)) * 4.5) - noise((p - vec2(0.08, 0.0)) * 4.5);
+  float ny = noise((p + vec2(0.0, 0.08)) * 4.5) - noise((p - vec2(0.0, 0.08)) * 4.5);
+  float relief = dot(vec2(nx, ny), light) * mix(0.25, 0.95, u_tilt);
+
+  vec3 base = vec3(0.935, 0.928, 0.892);
+  vec3 col = base + (fiber - 0.5) * 0.07 + relief * 0.24;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`
 };
 
