@@ -375,6 +375,10 @@ export class PaperShaderEngine {
     if (patch.angle != null) inst.angle = patch.angle;
     if (patch.tilt != null) inst.tilt = patch.tilt;
     if (patch.intensity != null) inst.intensity = patch.intensity;
+    // Draw immediately on the spot so Pencil tilt/azimuth steering has zero rAF queue latency
+    if (canvas.isConnected) {
+      this.#renderInstance(inst, (performance.now() - this.startTime) * 0.001);
+    }
   }
 
   renderAll(nowMs) {

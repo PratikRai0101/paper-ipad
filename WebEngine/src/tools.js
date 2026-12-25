@@ -21,6 +21,7 @@ export class PencilTools {
     this.hoverState = { x: 0, y: 0, z: 0.28, alt: 46, az: 132, active: false, target: null };
     this.smoothZ = 0.28;
     this.displayMm = 3;
+    this._lastHoverRenderKey = '';
     this.drillState = { active: false, stack: [], level: 0, force: 0 };
     this.draftRect = null;
     this.snapGuides = [];
@@ -61,10 +62,10 @@ export class PencilTools {
       return;
     }
 
-    // Smooth zOffset with EMA + hysteresis so the mm readout never jitters
-    this.smoothZ = phase === 'began' ? zOffset : (this.smoothZ * 0.78 + zOffset * 0.22);
+    // Fast, responsive EMA + deadband hysteresis so mm readout is snappy yet never jitters
+    this.smoothZ = phase === 'began' ? zOffset : (this.smoothZ * 0.55 + zOffset * 0.45);
     const rawMm = this.smoothZ * 12;
-    if (Math.abs(rawMm - this.displayMm) >= 0.65) {
+    if (Math.abs(rawMm - this.displayMm) >= 0.6) {
       this.displayMm = Math.max(0, Math.min(12, Math.round(rawMm)));
     }
 
@@ -105,7 +106,7 @@ export class PencilTools {
       target: hit
     };
 
-    // If Shader tool is active, steer whichever shader is hovered OR currently selected at 60–120Hz!
+    // If Shader tool is active, steer whichever shader is hovered OR currently selected at 120Hz with ZERO DOM rebuild!
     if (this.activeTool === 'shader') {
       const sr = this.app.stageEl.getBoundingClientRect();
       const insideCanvas = clientX >= sr.left && clientX <= sr.right && clientY >= sr.top && clientY <= sr.bottom;
@@ -117,9 +118,16 @@ export class PencilTools {
           this.applyTiltAzimuthScrub(shaderWrap, azimuthDeg, altitudeDeg, true);
         }
       }
+      return; // Skip full overlaySvg/overlayHud rebuild during high-rate shader tilt!
     }
 
-    this.renderOverlay();
+    // Only re-render X-Ray overlay when hovered element, displayMm, or Z-tier actually changes
+    const tier = this.smoothZ < 0.42 ? 3 : (this.smoothZ < 0.72 ? 2 : 1);
+    const hoverKey = `${hit?.dataset?.nodeId || ''}|${this.displayMm}|${tier}`;
+    if (hoverKey !== this._lastHoverRenderKey) {
+      this._lastHoverRenderKey = hoverKey;
+      this.renderOverlay();
+    }
   }
 
   /** 2. Force-to-Drill (Pressure-Sensitive DOM Tree Peeling) */
@@ -209,6 +217,8 @@ export class PencilTools {
         const tInp = document.getElementById('inpShaderTilt');
         if (aInp) aInp.value = Math.round(deg);
         if (tInp) tInp.value = tiltPct;
+        const hudPill = document.getElementById('shaderTiltHud');
+        if (hudPill) hudPill.textContent = `Hover & tilt Pencil 2 · ${Math.round(deg)}° · tilt ${tiltPct}%`;
       } else {
         this.app.syncInspectorValues();
       }
@@ -557,7 +567,7 @@ export class PencilTools {
       const x = r.left - sr.left, y = r.top - sr.top, w = r.width, h = r.height;
       const deg = sel.dataset.shaderAngle || 132;
       const tilt = sel.dataset.shaderTilt || 58;
-      hudMarkup += `<div class="xray-pill blue" style="left:${x}px;top:${Math.max(8, y - 26)}px;">Hover &amp; tilt Pencil 2 · ${deg}° · tilt ${tilt}%</div>`;
+      hudMarkup += `<div class="xray-pill blue" id="shaderTiltHud" style="left:${x}px;top:${Math.max(8, y - 26)}px;">Hover &amp; tilt Pencil 2 · ${deg}° · tilt ${tilt}%</div>`;
     }
 
     // 3. Progressive 3D Z-Depth Hover ("CSS X-Ray") — rock-steady rounded mm readout, no jitter!
