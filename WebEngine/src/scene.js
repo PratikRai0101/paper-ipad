@@ -1,0 +1,448 @@
+/**
+ * Paper Scene Graph & Real DOM Artboard Manager
+ * Plain HTML/CSS DOM is the source of truth, supporting:
+ * - Responsive Flexbox & Component Artboards (Barley, PlantCard + Slots, Shaders, Sketch Pad)
+ * - Design Tokens (CSS variables) & Undo/Redo snapshots
+ * - Live MCP HTML artboard ingestion (Napkin-style plain .html files)
+ */
+
+export const DEFAULT_TOKENS = [
+  { group: 'Color', name: 'color-background', cssVar: '--tok-bg', value: '#FFFFFF', type: 'color' },
+  { group: 'Color', name: 'color-surface', cssVar: '--tok-surface', value: '#F7F7F6', type: 'color' },
+  { group: 'Color', name: 'color-canvas', cssVar: '--tok-canvas', value: '#EAE8E1', type: 'color' },
+  { group: 'Color', name: 'color-foreground', cssVar: '--tok-fg', value: '#181818', type: 'color' },
+  { group: 'Color', name: 'color-primary', cssVar: '--tok-primary', value: '#679EEE', type: 'color' },
+  { group: 'Color', name: 'color-component', cssVar: '--tok-comp', value: '#E052B4', type: 'color' },
+  { group: 'Color', name: 'color-teal', cssVar: '--tok-teal', value: '#68E5B3', type: 'color' },
+  { group: 'Color', name: 'color-teal-deep', cssVar: '--tok-teal-deep', value: '#268C64', type: 'color' },
+  { group: 'Radius', name: 'radius-card', cssVar: '--tok-r-card', value: '18px', type: 'radius' },
+  { group: 'Radius', name: 'radius-pill', cssVar: '--tok-r-pill', value: '999px', type: 'radius' },
+  { group: 'Spacing', name: 'space-gap', cssVar: '--tok-gap', value: '12px', type: 'spacing' },
+  { group: 'Spacing', name: 'space-pad', cssVar: '--tok-pad', value: '16px', type: 'spacing' }
+];
+
+let uidCounter = 100;
+export function nextId(prefix = 'node') {
+  uidCounter += 1;
+  return `${prefix}-${uidCounter}`;
+}
+
+export class PaperScene {
+  constructor(worldEl, shaderEngine, onChange) {
+    this.worldEl = worldEl;
+    this.shaderEngine = shaderEngine;
+    this.onChange = onChange;
+    this.tokens = DEFAULT_TOKENS.map((t) => ({ ...t }));
+    this.selectedEl = null;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.applyTokenVars();
+  }
+
+  applyTokenVars() {
+    const root = document.documentElement.style;
+    for (const t of this.tokens) root.setProperty(t.cssVar, t.value);
+  }
+
+  addToken(kind) {
+    const presets = {
+      color: { group: 'Color', name: `color-accent-${this.tokens.length}`, value: '#81ACEC', type: 'color' },
+      radius: { group: 'Radius', name: `radius-${this.tokens.length}`, value: '12px', type: 'radius' },
+      spacing: { group: 'Spacing', name: `space-${this.tokens.length}`, value: '20px', type: 'spacing' },
+      fontSize: { group: 'Typography', name: `text-display`, value: '36px', type: 'fontSize' },
+      letterSpacing: { group: 'Typography', name: `tracking-tight`, value: '-0.03em', type: 'letterSpacing' }
+    };
+    const p = presets[kind] || presets.color;
+    this.tokens.push({ ...p, cssVar: `--tok-${p.name}` });
+    this.applyTokenVars();
+    this.onChange('tokens');
+  }
+
+  snapshot() {
+    this.undoStack.push(this.worldEl.innerHTML);
+    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.redoStack.length = 0;
+  }
+
+  undo() {
+    if (!this.undoStack.length) return false;
+    this.redoStack.push(this.worldEl.innerHTML);
+    this.worldEl.innerHTML = this.undoStack.pop();
+    this.#hydrateCanvases();
+    this.select(this.worldEl.querySelector('.paper-artboard'));
+    this.onChange('undo');
+    return true;
+  }
+
+  redo() {
+    if (!this.redoStack.length) return false;
+    this.undoStack.push(this.worldEl.innerHTML);
+    this.worldEl.innerHTML = this.redoStack.pop();
+    this.#hydrateCanvases();
+    this.select(this.worldEl.querySelector('.paper-artboard'));
+    this.onChange('redo');
+    return true;
+  }
+
+  seedWorkspace(preset = 'barley') {
+    this.worldEl.innerHTML = '';
+
+    // 1. Barley Editorial Landing Artboard (Exact homage to barley-layout.png)
+    const barley = this.#createArtboard({
+      id: 'ab-barley',
+      name: 'Barley',
+      x: 46,
+      y: 54,
+      w: 440,
+      bg: '#EAE8E1',
+      radius: 0,
+      padX: 20,
+      padY: 18,
+      gap: 14,
+      innerHTML: `
+        <nav data-node-id="barley-nav" data-label="Nav Row" style="display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:11px;color:#44423C;">
+          <div data-node-id="barley-links" data-label="Links" style="display:flex;gap:14px;">
+            <span data-node-id="nav-pricing" data-label="Pricing">Pricing</span>
+            <span data-node-id="nav-about" data-label="About">About</span>
+            <span data-node-id="nav-docs" data-label="Docs">Docs</span>
+          </div>
+          <strong data-node-id="barley-logo" data-label="Barley" style="font-family:var(--font-serif);font-size:14px;color:#181816;">Barley</strong>
+          <div data-node-id="barley-auth" data-label="Actions" style="display:flex;align-items:center;gap:10px;">
+            <span data-node-id="nav-login" data-label="Log in">Log in</span>
+            <span data-node-id="nav-cta" data-label="Get started" style="padding:5px 12px;border-radius:999px;background:#1C1C1A;color:#F4F3EE;font-weight:600;font-size:10.5px;">Get started</span>
+          </div>
+        </nav>
+
+        <section data-node-id="barley-hero" data-label="Hero" style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:18px 16px;border-radius:10px;">
+          <span data-node-id="hero-eyebrow" data-label="Announcement" style="font-size:10.5px;padding:3px 10px;border-radius:999px;border:1px solid rgba(0,0,0,0.12);background:rgba(255,255,255,0.55);color:#363530;">Introducing Barley Agents · Learn more ›</span>
+          <h1 data-node-id="hero-title" data-label="Heading" style="font-family:var(--font-serif);font-size:32px;font-weight:400;letter-spacing:-0.025em;line-height:1.06;color:#161614;">Writing that feels like thinking.</h1>
+          <p data-node-id="hero-sub" data-label="Subtitle" style="font-size:12px;color:#525049;max-width:320px;line-height:1.45;">A non-linear writing tool where AI is your personal editor. Explore ideas with branches and refine prose.</p>
+          <div data-node-id="hero-cta-row" data-label="CTA Row" style="display:flex;align-items:center;gap:10px;margin-top:4px;">
+            <button data-node-id="hero-primary-btn" data-label="Start free trial" style="border:none;padding:8px 16px;border-radius:999px;background:#1C1C1A;color:#F4F3EE;font-size:11.5px;font-weight:600;cursor:pointer;">Start free trial</button>
+            <button data-node-id="hero-sec-btn" data-label="See how it works" style="border:1px solid rgba(0,0,0,0.18);padding:8px 14px;border-radius:999px;background:transparent;color:#1C1C1A;font-size:11.5px;font-weight:500;cursor:pointer;">See how it works →</button>
+          </div>
+        </section>
+
+        <div data-node-id="barley-sheet" data-label="Editor Preview" style="display:grid;grid-template-columns:1fr 1.2fr 0.85fr;gap:12px;padding:14px 16px;border-radius:10px;background:linear-gradient(180deg,#FBFBF8 0%,#F2F0E8 100%);border:1px solid rgba(0,0,0,0.08);font-size:10px;color:#5E5C54;line-height:1.45;">
+          <div data-node-id="sheet-col-1" data-label="Essay" style="display:flex;flex-direction:column;gap:4px;">
+            <strong style="color:#1C1C1A;font-size:10.5px;">Keep your identity small</strong>
+            <span>Real HTML, CSS Flexbox &amp; typography rendered natively on the canvas with zero translation loss.</span>
+          </div>
+          <div data-node-id="sheet-col-2" data-label="Draft" style="display:flex;flex-direction:column;gap:4px;">
+            <strong style="color:#1C1C1A;font-size:10.5px;">Draft</strong>
+            <span>Hover Apple Pencil 2 between 2–12mm to fade in Flexbox gaps and padding before glass contact.</span>
+          </div>
+          <div data-node-id="sheet-col-3" data-label="Outline" style="display:flex;flex-direction:column;gap:3px;">
+            <strong style="color:#1C1C1A;font-size:10.5px;">Outline</strong>
+            <span>• DOM Parity<br/>• 120Hz Metal<br/>• Paper MCP</span>
+          </div>
+        </div>
+      `
+    });
+
+    // 2. PlantCard Component (1:1 homage to paper-ui-props.png & components-slots.png!)
+    const plant = this.#createArtboard({
+      id: 'ab-plant-card',
+      name: 'PlantCard',
+      isComponent: true,
+      x: 522,
+      y: 54,
+      w: 224,
+      bg: '#FFFFFF',
+      radius: 20,
+      padX: 14,
+      padY: 14,
+      gap: 10,
+      innerHTML: `
+        <div data-node-id="plant-media" data-label="Image" style="height:122px;border-radius:12px;overflow:hidden;background:#F4F2E9;position:relative;">
+          <canvas data-botanical="true" width="280" height="170" style="width:100%;height:100%;display:block;"></canvas>
+        </div>
+        <h2 data-node-id="plant-title" data-label="Tomato" data-prop-bind="name" style="font-size:22px;font-weight:700;letter-spacing:-0.03em;line-height:1.05;color:#1A1C16;">Tomato</h2>
+        <span data-node-id="plant-latin" data-label="Latin Pill" data-prop-bind="latin" style="align-self:flex-start;padding:4px 10px;border-radius:999px;background:#E8EFE6;color:#253625;font-size:11px;font-weight:500;">Solanum lycopersicum</span>
+        <div data-node-id="plant-footer" data-label="footer" data-slot="true" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;">
+          <span data-node-id="plant-loc" data-label="Location" style="font-size:11.5px;color:#42443E;display:inline-flex;align-items:center;gap:4px;">⌖ London</span>
+          <button data-node-id="plant-more" data-label="More Button" style="border:none;padding:6px 13px;border-radius:999px;background:#1D2E22;color:#F4F4EE;font-size:11px;font-weight:600;cursor:pointer;">More ›</button>
+        </div>
+      `
+    });
+
+    // 3. Paper Shaders · WebGL2 Artboard (Fluted Glass + Liquid Metal + Mesh + Dither)
+    const shaders = this.#createArtboard({
+      id: 'ab-shaders',
+      name: 'Shaders · WebGL2',
+      x: 782,
+      y: 54,
+      w: 256,
+      bg: '#161618',
+      radius: 18,
+      padX: 12,
+      padY: 12,
+      gap: 10,
+      innerHTML: `
+        <div data-node-id="shader-fluted-wrap" data-label="FlutedGlass" data-shader="fluted-glass" data-shader-angle="132" data-shader-tilt="58" style="position:relative;height:152px;border-radius:11px;overflow:hidden;background:#111;">
+          <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
+          <span style="position:absolute;top:8px;left:8px;padding:3px 7px;border-radius:5px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:9.5px;pointer-events:none;">fluted-glass · 132°</span>
+        </div>
+        <div data-node-id="shader-meta" data-label="Shader Row" style="display:flex;align-items:center;justify-content:space-between;color:#EFEFE4;font-size:11.5px;">
+          <strong>Optical Ribs</strong>
+          <span style="font-family:var(--font-mono);font-size:10px;color:#9A9AA0;">WebGL2 · 0 deps</span>
+        </div>
+        <div data-node-id="shader-pair" data-label="Mini Shaders" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div data-node-id="shader-metal-wrap" data-label="LiquidMetal" data-shader="liquid-metal" data-shader-angle="42" data-shader-tilt="64" style="position:relative;height:78px;border-radius:9px;overflow:hidden;">
+            <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
+            <span style="position:absolute;bottom:5px;left:6px;padding:2px 5px;border-radius:4px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:8.5px;pointer-events:none;">liquid-metal</span>
+          </div>
+          <div data-node-id="shader-mesh-wrap" data-label="MeshGradient" data-shader="mesh-gradient" data-shader-angle="110" data-shader-tilt="48" style="position:relative;height:78px;border-radius:9px;overflow:hidden;">
+            <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
+            <span style="position:absolute;bottom:5px;left:6px;padding:2px 5px;border-radius:4px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:8.5px;pointer-events:none;">mesh-p3</span>
+          </div>
+        </div>
+      `
+    });
+
+    this.worldEl.append(barley, plant, shaders);
+    this.#hydrateCanvases();
+
+    if (preset === 'sunlight') this.select(plant);
+    else if (preset === 'shaders') this.select(shaders.querySelector('[data-shader="fluted-glass"]'));
+    else this.select(barley.querySelector('[data-node-id="barley-hero"]'));
+  }
+
+  #createArtboard({ id, name, isComponent = false, x, y, w, bg, radius = 0, padX = 16, padY = 16, gap = 12, innerHTML = '' }) {
+    const ab = document.createElement('article');
+    ab.className = 'paper-artboard';
+    ab.dataset.nodeId = id || nextId('ab');
+    ab.dataset.label = name;
+    if (isComponent) ab.dataset.component = 'true';
+    ab.style.left = `${x}px`;
+    ab.style.top = `${y}px`;
+    ab.style.width = `${w}px`;
+    ab.style.backgroundColor = bg;
+    ab.style.borderRadius = `${radius}px`;
+    ab.style.padding = `${padY}px ${padX}px`;
+    ab.style.gap = `${gap}px`;
+    ab.style.display = 'flex';
+    ab.style.flexDirection = 'column';
+
+    const lbl = document.createElement('div');
+    lbl.className = 'ab-label';
+    lbl.textContent = isComponent ? `◇ ${name}` : name;
+    ab.appendChild(lbl);
+
+    const tmp = document.createElement('div');
+    tmp.innerHTML = innerHTML.trim();
+    while (tmp.firstChild) ab.appendChild(tmp.firstChild);
+    return ab;
+  }
+
+  insertComponent(kind) {
+    this.snapshot();
+    const count = this.worldEl.querySelectorAll('.paper-artboard').length;
+    const x = 120 + (count % 4) * 260;
+    const y = 440 + Math.floor(count / 4) * 220;
+    let node;
+    if (kind === 'plant-card') {
+      node = this.#createArtboard({
+        name: 'PlantCard', isComponent: true, x, y, w: 224, bg: '#FFFFFF', radius: 20, padX: 14, padY: 14, gap: 10,
+        innerHTML: `
+          <div data-node-id="${nextId('media')}" data-label="Image" style="height:104px;border-radius:12px;overflow:hidden;background:#F4F2E9;">
+            <canvas data-botanical="true" width="280" height="170" style="width:100%;height:100%;display:block;"></canvas>
+          </div>
+          <h2 data-node-id="${nextId('h')}" data-label="Title" data-prop-bind="name" style="font-size:20px;font-weight:700;letter-spacing:-0.03em;color:#1A1C16;">Garlic</h2>
+          <span data-node-id="${nextId('lat')}" data-label="Latin Pill" data-prop-bind="latin" style="align-self:flex-start;padding:4px 10px;border-radius:999px;background:#EAEAF6;color:#2E2B48;font-size:11px;font-weight:500;">Allium sativum</span>
+        `
+      });
+    } else if (kind === 'shader-tile') {
+      node = this.#createArtboard({
+        name: 'FlutedShader', x, y, w: 240, bg: '#161618', radius: 16, padX: 12, padY: 12, gap: 8,
+        innerHTML: `
+          <div data-node-id="${nextId('sh')}" data-label="FlutedGlass" data-shader="fluted-glass" data-shader-angle="132" data-shader-tilt="58" style="height:150px;border-radius:10px;overflow:hidden;">
+            <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
+          </div>
+          <span style="color:#EFEFE4;font-family:var(--font-mono);font-size:10px;">FlutedGlass · WebGL2</span>
+        `
+      });
+    } else if (kind === 'button-pill') {
+      node = this.#createArtboard({
+        name: 'Button', isComponent: true, x, y, w: 180, bg: '#1D2E22', radius: 999, padX: 18, padY: 10, gap: 6,
+        innerHTML: `<span data-node-id="${nextId('lbl')}" data-label="Label" style="color:#F4F4EE;font-size:13px;font-weight:600;text-align:center;">Add to garden</span>`
+      });
+    } else {
+      node = this.#createArtboard({
+        name: 'FlexRow', x, y, w: 280, bg: '#FFFFFF', radius: 14, padX: 14, padY: 14, gap: 10,
+        innerHTML: `
+          <div data-node-id="${nextId('row')}" data-label="Row" style="display:flex;gap:10px;">
+            <div data-node-id="${nextId('c')}" data-label="Col A" style="flex:1;height:68px;border-radius:9px;background:#F5F5F2;border:1px solid #E3E3E0;padding:10px;font-size:11px;color:#444;">Flex 1</div>
+            <div data-node-id="${nextId('c')}" data-label="Col B" style="flex:1;height:68px;border-radius:9px;background:#F5F5F2;border:1px solid #E3E3E0;padding:10px;font-size:11px;color:#444;">Flex 2</div>
+          </div>
+        `
+      });
+    }
+    this.worldEl.appendChild(node);
+    this.#hydrateCanvases();
+    this.select(node);
+    this.onChange('insert');
+    return node;
+  }
+
+  /** Napkin-inspired MCP live HTML artboard ingestion */
+  upsertHtmlArtboard(id, name, htmlString) {
+    this.snapshot();
+    let ab = this.worldEl.querySelector(`[data-node-id="${id}"]`);
+    if (!ab) {
+      const count = this.worldEl.querySelectorAll('.paper-artboard').length;
+      ab = this.#createArtboard({
+        id, name: name || 'MCP Artboard',
+        x: 60 + (count % 3) * 320, y: 450, w: 340, bg: '#FFFFFF', radius: 16, padX: 16, padY: 16, gap: 10
+      });
+      this.worldEl.appendChild(ab);
+    }
+    const labelEl = ab.querySelector(':scope > .ab-label');
+    ab.innerHTML = '';
+    if (labelEl) ab.appendChild(labelEl);
+    const wrap = document.createElement('div');
+    wrap.dataset.nodeId = `${id}-body`;
+    wrap.dataset.label = 'MCP Content';
+    wrap.style.display = 'flex';
+    wrap.style.flexDirection = 'column';
+    wrap.style.gap = '10px';
+    wrap.innerHTML = htmlString;
+    ab.appendChild(wrap);
+    this.#hydrateCanvases();
+    this.select(ab);
+    this.onChange('mcp-upsert');
+    return ab;
+  }
+
+  applyShaderToNode(el, shaderType, angle = 132, tilt = 58) {
+    if (!el) return;
+    this.snapshot();
+    el.dataset.shader = shaderType;
+    el.dataset.shaderAngle = String(Math.round(angle));
+    el.dataset.shaderTilt = String(Math.round(tilt));
+    let canvas = el.querySelector(':scope > canvas.paper-gl-canvas');
+    if (shaderType === 'none') {
+      if (canvas) {
+        this.shaderEngine.unregister(canvas);
+        canvas.remove();
+      }
+      delete el.dataset.shader;
+      this.onChange('shader');
+      return;
+    }
+    if (!canvas) {
+      if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+      el.style.overflow = 'hidden';
+      canvas = document.createElement('canvas');
+      canvas.className = 'paper-gl-canvas';
+      canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;';
+      el.prepend(canvas);
+      for (const ch of el.children) {
+        if (ch !== canvas && !ch.classList.contains('ab-label')) {
+          if (getComputedStyle(ch).position === 'static') ch.style.position = 'relative';
+          ch.style.zIndex = '1';
+        }
+      }
+    }
+    this.shaderEngine.register(canvas, {
+      type: shaderType,
+      angle,
+      tilt: tilt / 100,
+      intensity: 0.62
+    });
+    this.shaderEngine.update(canvas, { type: shaderType, angle, tilt: tilt / 100 });
+    this.onChange('shader');
+  }
+
+  select(el) {
+    this.selectedEl = el && el.isConnected ? el : null;
+    this.onChange('select');
+  }
+
+  getNodeTree() {
+    const walk = (el, depth = 0) => {
+      const out = [];
+      for (const child of el.children) {
+        if (child.classList.contains('ab-label') || child.tagName === 'CANVAS' || child.tagName === 'BR') continue;
+        if (!child.dataset.label && !child.classList.contains('paper-artboard') && child.children.length === 0) continue;
+        if (!child.dataset.nodeId) child.dataset.nodeId = nextId(child.tagName.toLowerCase());
+        const cs = getComputedStyle(child);
+        out.push({
+          el: child,
+          id: child.dataset.nodeId,
+          label: child.dataset.label || child.tagName.toLowerCase(),
+          depth,
+          isArtboard: child.classList.contains('paper-artboard'),
+          isComponent: child.dataset.component === 'true',
+          isSlot: child.dataset.slot === 'true',
+          isShader: Boolean(child.dataset.shader),
+          isFlexRow: cs.display === 'flex' && cs.flexDirection === 'row',
+          isFlexCol: cs.display === 'flex' && cs.flexDirection === 'column',
+          isText: ['H1', 'H2', 'H3', 'P', 'SPAN', 'STRONG', 'BUTTON'].includes(child.tagName)
+        });
+        out.push(...walk(child, depth + 1));
+      }
+      return out;
+    };
+    return walk(this.worldEl, 0);
+  }
+
+  #hydrateCanvases() {
+    this.worldEl.querySelectorAll('[data-shader]').forEach((wrap) => {
+      const canvas = wrap.querySelector(':scope > canvas.paper-gl-canvas');
+      if (!canvas) return;
+      this.shaderEngine.register(canvas, {
+        type: wrap.dataset.shader,
+        angle: Number(wrap.dataset.shaderAngle || 132),
+        tilt: Number(wrap.dataset.shaderTilt || 58) / 100,
+        intensity: 0.62
+      });
+    });
+    this.worldEl.querySelectorAll('canvas[data-botanical="true"]').forEach((c) => this.#drawBotanical(c));
+  }
+
+  #drawBotanical(canvas) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = '#F4F2E9';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#4A6942';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.56, h * 0.08);
+    ctx.quadraticCurveTo(w * 0.48, h * 0.36, w * 0.50, h * 0.56);
+    ctx.stroke();
+
+    const leaf = (x, y, rx, ry, rot) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.fillStyle = '#587A4C';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    leaf(w * 0.42, h * 0.25, 16, 6, -0.4);
+    leaf(w * 0.62, h * 0.24, 15, 5.5, 0.35);
+
+    const fruit = (x, y, r, c1, c2) => {
+      const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+      g.addColorStop(0, c1);
+      g.addColorStop(1, c2);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(x - r * 0.3, y - r * 0.3, r * 0.22, r * 0.12, -0.6, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    fruit(w * 0.39, h * 0.61, 27, '#F2744B', '#C93A1E');
+    fruit(w * 0.63, h * 0.69, 23, '#F5B547', '#D67C1A');
+    fruit(w * 0.60, h * 0.44, 18, '#EB5E3C', '#BA2F16');
+  }
+}

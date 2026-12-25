@@ -1,0 +1,664 @@
+/**
+ * Paper for iPad — Main Zero-Dependency Engine Entry
+ * Coordinates Infinite Pan/Zoom Viewport, 4-Column Paper Desktop Panels,
+ * WebGL2 Shader Loop, Dual-Metric Telemetry, and window.__paperBridge for iPadOS Metal host.
+ */
+
+import { PaperShaderEngine } from './shaders/gl-engine.js';
+import { PaperScene } from './scene.js';
+import { PencilTools } from './tools.js';
+import { extractSelectionColors, rgbToHex, serializeCode } from './codegen.js';
+
+class PaperApp {
+  constructor() {
+    this.stageEl = document.getElementById('canvasStage');
+    this.worldEl = document.getElementById('canvasWorld');
+    this.camera = { tx: 24, ty: 20, scale: 0.92 };
+    this.codeTab = 'tailwind';
+    this.nativeHz = 0;
+    this.isNativeHost = Boolean(window.webkit?.messageHandlers?.paperNative);
+
+    if (this.isNativeHost) {
+      document.body.classList.add('native-ipad');
+    }
+
+    this.shaderEngine = new PaperShaderEngine();
+    this.scene = new PaperScene(this.worldEl, this.shaderEngine, () => this.onSceneMutated());
+    this.tools = new PencilTools(this);
+
+    this.#bindUI();
+    this.#bindCanvasPointer();
+    this.#bindKeyboard();
+    this.#exposeNativeBridge();
+
+    this.scene.seedWorkspace('barley');
+    this.applyCamera();
+    this.renderThemeTokens();
+    this.#startRenderLoop();
+  }
+
+  applyCamera() {
+    const { tx, ty, scale } = this.camera;
+    this.worldEl.style.transform = `matrix(${scale}, 0, 0, ${scale}, ${tx}, ${ty})`;
+    document.getElementById('btnZoomReset').textContent = `${Math.round(scale * 100)}%`;
+    this.tools.renderOverlay();
+  }
+
+  onSceneMutated() {
+    this.renderLayersTree();
+    this.syncInspectorValues();
+    this.renderCodeDrawer();
+    this.tools.renderOverlay();
+    this.#notifyNativeLayoutRects();
+  }
+
+  setLeftTab(tab) {
+    document.querySelectorAll('#leftTabs button').forEach((b) => b.classList.toggle('active', b.dataset.ltab === tab));
+    document.getElementById('paneDesign').classList.toggle('active', tab === 'design');
+    document.getElementById('paneComponents').classList.toggle('active', tab === 'components');
+    document.getElementById('paneTheme').classList.toggle('active', tab === 'theme');
+  }
+
+  renderLayersTree() {
+    const container = document.getElementById('layersTree');
+    const items = this.scene.getNodeTree();
+    container.innerHTML = items.map((item) => {
+      const isSel = item.el === this.scene.selectedEl;
+      const cls = [
+        'layer-row',
+        isSel ? 'selected' : (item.depth > 0 ? 'muted' : ''),
+        item.isComponent ? 'comp' : '',
+        item.isSlot ? 'slot-row' : ''
+      ].filter(Boolean).join(' ');
+      const glyph = item.isComponent ? '◇'
+        : item.isSlot ? '⌞'
+        : item.isArtboard ? '▭'
+        : item.isShader ? '◈'
+        : item.isFlexRow ? '⫴'
+        : item.isFlexCol ? '⫵'
+        : item.isText ? 'Aa' : '□';
+      const padLeft = 8 + item.depth * 14;
+      return `<button class="${cls}" style="padding-left:${padLeft}px" data-lid="${item.id}"><span>${glyph}</span><span>${item.label}</span></button>`;
+    }).join('');
+
+    container.querySelectorAll('.layer-row').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = this.worldEl.querySelector(`[data-node-id="${btn.dataset.lid}"]`);
+        if (target) this.scene.select(target);
+      });
+    });
+  }
+
+  renderThemeTokens() {
+    const wrap = document.getElementById('tokenGroups');
+    const groups = new Map();
+    for (const t of this.scene.tokens) {
+      if (!groups.has(t.group)) groups.set(t.group, []);
+      groups.get(t.group).push(t);
+    }
+    document.getElementById('tokenCountLbl').textContent = `${this.scene.tokens.length} tokens`;
+    wrap.innerHTML = [...groups.entries()].map(([gName, list]) => `
+      <div>
+        <div class="tok-group-title">${gName}</div>
+        ${list.map((t) => `
+          <div class="tok-row" data-tok-val="${t.value}" data-tok-type="${t.type}">
+            ${t.type === 'color' ? `<span class="tok-swatch" style="background:${t.value}"></span>` : ''}
+            <span>${t.name}</span>
+            <span class="tok-val">${t.value}</span>
+          </div>
+        `).join('')}
+      </div>
+    `).join('');
+
+    // Color Token Picker Dropdown in Right Inspector Fill section
+    const drop = document.getElementById('colorTokenDropdown');
+    const colorToks = this.scene.tokens.filter((t) => t.type === 'color');
+    drop.innerHTML = colorToks.map((t) => `
+      <button class="td-item" data-apply-hex="${t.value}">
+        <span class="td-sw" style="background:${t.value}"></span>
+        <span>${t.name.replace('color-', '')}</span>
+      </button>
+    `).join('');
+    drop.querySelectorAll('.td-item').forEach((b) => {
+      b.addEventListener('click', () => {
+        const sel = this.scene.selectedEl;
+        if (!sel) return;
+        this.scene.snapshot();
+        sel.style.backgroundColor = b.dataset.applyHex;
+        drop.classList.add('hidden');
+        this.onSceneMutated();
+      });
+    });
+  }
+
+  syncInspectorValues() {
+    const sel = this.scene.selectedEl;
+    const unEl = document.getElementById('inspUnselected');
+    const selEl = document.getElementById('inspSelected');
+    const headerLeft = document.getElementById('inspHeaderLeft');
+
+    if (!sel) {
+      unEl.classList.remove('hidden');
+      selEl.classList.add('hidden');
+      headerLeft.innerHTML = `<div class="avatar-badge" style="width:20px;height:20px;font-size:10px;">P</div>`;
+      return;
+    }
+
+    unEl.classList.add('hidden');
+    selEl.classList.remove('hidden');
+    headerLeft.innerHTML = `<span class="insp-doc-label">${sel.dataset.label || 'Document'}</span>`;
+
+    const cs = getComputedStyle(sel);
+    document.getElementById('inpX').value = Math.round(parseFloat(sel.style.left) || 0);
+    document.getElementById('inpY').value = Math.round(parseFloat(sel.style.top) || 0);
+    document.getElementById('inpW').value = sel.style.width ? Math.round(parseFloat(sel.style.width)) : 'Fit';
+    document.getElementById('inpH').value = sel.style.height ? Math.round(parseFloat(sel.style.height)) : 'Fit';
+    document.getElementById('inpGap').value = Math.round(parseFloat(cs.gap) || 0);
+    document.getElementById('inpPadX').value = Math.round(parseFloat(cs.paddingLeft) || 0);
+    document.getElementById('inpPadY').value = Math.round(parseFloat(cs.paddingTop) || 0);
+    document.getElementById('inpClip').checked = cs.overflow === 'hidden';
+
+    const rad = Math.round(parseFloat(cs.borderRadius) || 0);
+    document.getElementById('inpRadius').value = rad;
+    document.getElementById('inpRadiusSlider').value = Math.min(48, rad);
+    document.getElementById('inpOpacity').value = Math.round((parseFloat(cs.opacity) || 1) * 100);
+    document.getElementById('inpOutlineW').value = Math.round(parseFloat(cs.borderWidth) || 0);
+
+    document.querySelectorAll('#flexDirSeg button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.dir === cs.flexDirection);
+    });
+
+    // Component Props section
+    const compRoot = sel.closest('[data-component="true"]');
+    const propsSec = document.getElementById('propsSection');
+    if (compRoot) {
+      propsSec.classList.remove('hidden');
+      const nameNode = compRoot.querySelector('[data-prop-bind="name"]');
+      const latinNode = compRoot.querySelector('[data-prop-bind="latin"]');
+      if (nameNode) document.getElementById('propName').value = nameNode.textContent;
+      if (latinNode) document.getElementById('propLatin').value = latinNode.textContent;
+    } else {
+      propsSec.classList.add('hidden');
+    }
+
+    // Fill & Shader mode
+    const hex = rgbToHex(cs.backgroundColor) || '#FFFFFF';
+    document.getElementById('inpFillColor').value = hex;
+    document.getElementById('inpFillHex').value = hex.replace('#', '');
+    const hasShader = Boolean(sel.dataset.shader);
+    document.getElementById('shaderUniformBox').classList.toggle('hidden', !hasShader);
+    document.querySelectorAll('#fillModeSeg button').forEach((b) => {
+      b.classList.toggle('active', hasShader ? b.dataset.fmode === 'shader' : b.dataset.fmode === 'solid');
+    });
+    if (hasShader) {
+      document.getElementById('inpShaderAngle').value = sel.dataset.shaderAngle || 132;
+      document.getElementById('inpShaderTilt').value = sel.dataset.shaderTilt || 58;
+      document.querySelectorAll('#shaderTypeGrid button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.stype === sel.dataset.shader);
+      });
+    }
+
+    // Selection Colors (OKLCH + counts)
+    const colors = extractSelectionColors(sel);
+    document.getElementById('selectionColorsList').innerHTML = colors.map((c) => `
+      <div class="sel-color-item">
+        <span class="sel-color-left"><span class="sel-sw" style="background:${c.hex}"></span><span>${c.oklch}</span></span>
+        <span>⊙ ${c.count}</span>
+      </div>
+    `).join('');
+  }
+
+  renderCodeDrawer() {
+    const drawer = document.getElementById('codeDrawer');
+    if (drawer.classList.contains('hidden')) return;
+    document.getElementById('codeOutput').textContent = serializeCode(this.scene.selectedEl, this.codeTab);
+  }
+
+  #bindUI() {
+    // Home / Editor navigation
+    document.getElementById('btnGoHome').addEventListener('click', () => {
+      document.getElementById('paperEditor').classList.add('hidden');
+      document.getElementById('projectsHome').classList.remove('hidden');
+    });
+    document.querySelectorAll('[data-open-project]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const key = card.dataset.openProject;
+        document.getElementById('docName').textContent = key === 'sunlight' ? 'Sunlight App' : (key === 'shaders' ? 'Shader Kit' : 'Barley');
+        this.scene.seedWorkspace(key);
+        document.getElementById('projectsHome').classList.add('hidden');
+        document.getElementById('paperEditor').classList.remove('hidden');
+      });
+    });
+    document.getElementById('btnNewFile').addEventListener('click', () => {
+      document.getElementById('docName').textContent = 'Untitled';
+      this.scene.seedWorkspace('barley');
+      document.getElementById('projectsHome').classList.add('hidden');
+      document.getElementById('paperEditor').classList.remove('hidden');
+    });
+
+    // Theme Light / Dark toggle
+    const toggleTheme = () => {
+      const next = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.body.dataset.theme = next;
+      const pageHex = next === 'dark' ? '282828' : 'EEEEEE';
+      document.getElementById('inpPageBgHex').value = pageHex;
+      document.getElementById('inpPageBgColor').value = `#${pageHex}`;
+      window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'themeChanged', theme: next });
+    };
+    document.getElementById('btnTheme').addEventListener('click', toggleTheme);
+    document.getElementById('btnHomeTheme').addEventListener('click', toggleTheme);
+
+    // Focus Mode (Collapse / Restore Sidebars)
+    const toggleFocus = () => {
+      const ed = document.getElementById('paperEditor');
+      const isFocus = ed.classList.toggle('focus-mode');
+      document.getElementById('btnRestorePanels').classList.toggle('hidden', !isFocus);
+      setTimeout(() => this.tools.renderOverlay(), 190);
+    };
+    document.getElementById('btnCollapsePanels').addEventListener('click', toggleFocus);
+    document.getElementById('btnRestorePanels').addEventListener('click', toggleFocus);
+
+    // Left Tabs
+    document.getElementById('leftTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-ltab]');
+      if (b) this.setLeftTab(b.dataset.ltab);
+    });
+
+    // Components Insert
+    document.getElementById('compList').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-insert-comp]');
+      if (b) this.scene.insertComponent(b.dataset.insertComp);
+    });
+
+    // Add Token Popover
+    const tokPop = document.getElementById('addTokenPopover');
+    document.getElementById('btnAddTokenMenu').addEventListener('click', () => tokPop.classList.toggle('hidden'));
+    tokPop.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-newtok]');
+      if (!b) return;
+      this.scene.addToken(b.dataset.newtok);
+      this.renderThemeTokens();
+      tokPop.classList.add('hidden');
+    });
+
+    // Vertical Tool Rail
+    document.getElementById('toolRail').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-tool]');
+      if (b) this.tools.setTool(b.dataset.tool);
+    });
+    document.getElementById('btnRailCode').addEventListener('click', () => {
+      document.getElementById('codeDrawer').classList.toggle('hidden');
+      this.renderCodeDrawer();
+    });
+
+    // MCP Connect Card
+    const toggleMcpCard = () => document.getElementById('mcpCalloutCard').classList.toggle('hidden');
+    document.getElementById('btnOpenMcpModal').addEventListener('click', toggleMcpCard);
+    document.getElementById('btnInspConnectAgent').addEventListener('click', toggleMcpCard);
+    document.getElementById('btnHomeMcp').addEventListener('click', () => {
+      document.getElementById('projectsHome').classList.add('hidden');
+      document.getElementById('paperEditor').classList.remove('hidden');
+      document.getElementById('mcpCalloutCard').classList.remove('hidden');
+    });
+    document.getElementById('btnDismissMcp').addEventListener('click', () => document.getElementById('mcpCalloutCard').classList.add('hidden'));
+    document.getElementById('btnCopyMcpUrl').addEventListener('click', () => {
+      navigator.clipboard?.writeText(document.getElementById('mcpEndpointPill').textContent);
+      document.getElementById('btnCopyMcpUrl').textContent = 'Copied!';
+      setTimeout(() => { document.getElementById('btnCopyMcpUrl').textContent = 'Copy MCP config'; }, 1200);
+    });
+
+    // Left Thumb Modifier Rail
+    document.getElementById('thumbRail').addEventListener('click', (e) => {
+      const modBtn = e.target.closest('[data-mod]');
+      if (modBtn) {
+        const m = modBtn.dataset.mod;
+        this.tools.modifiers[m] = !this.tools.modifiers[m];
+        modBtn.classList.toggle('active', this.tools.modifiers[m]);
+        if (m === 'agent' && this.tools.modifiers[m]) this.tools.setTool('agent');
+      }
+    });
+    document.getElementById('btnUndo').addEventListener('click', () => this.scene.undo());
+    document.getElementById('btnRedo').addEventListener('click', () => this.scene.redo());
+
+    // Radial Palette Items
+    document.getElementById('radialPalette').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-rtool]');
+      if (btn) this.tools.setTool(btn.dataset.rtool);
+    });
+
+    // Circle-to-Prompt Send
+    const sendPrompt = () => this.tools.runAgentPrompt(document.getElementById('agentPromptInput').value);
+    document.getElementById('btnAgentSend').addEventListener('click', sendPrompt);
+    document.getElementById('agentPromptInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') sendPrompt();
+      if (e.key === 'Escape') document.getElementById('agentPromptBar').classList.add('hidden');
+    });
+    document.getElementById('btnCloseTrace').addEventListener('click', () => document.getElementById('mcpTraceCard').classList.add('hidden'));
+
+    // Code Drawer
+    document.getElementById('codeTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ctab]');
+      if (!b) return;
+      this.codeTab = b.dataset.ctab;
+      document.querySelectorAll('#codeTabs .code-tab').forEach((t) => t.classList.toggle('active', t === b));
+      this.renderCodeDrawer();
+    });
+    document.getElementById('btnCloseCode').addEventListener('click', () => document.getElementById('codeDrawer').classList.add('hidden'));
+    document.getElementById('btnCopyCode').addEventListener('click', () => {
+      navigator.clipboard?.writeText(document.getElementById('codeOutput').textContent);
+      document.getElementById('btnCopyCode').textContent = 'Copied';
+      setTimeout(() => { document.getElementById('btnCopyCode').textContent = 'Copy'; }, 1000);
+    });
+
+    // Inspector Bindings
+    const bindStyle = (id, fn) => {
+      document.getElementById(id).addEventListener('input', (e) => {
+        const sel = this.scene.selectedEl;
+        if (!sel) return;
+        fn(sel, e.target.value, e.target.checked);
+        this.onSceneMutated();
+      });
+    };
+    bindStyle('inpX', (el, v) => { el.style.left = `${v}px`; });
+    bindStyle('inpY', (el, v) => { el.style.top = `${v}px`; });
+    bindStyle('inpW', (el, v) => { el.style.width = v === 'Fit' ? '' : `${parseFloat(v)}px`; });
+    bindStyle('inpH', (el, v) => { el.style.height = v === 'Fit' ? '' : `${parseFloat(v)}px`; });
+    bindStyle('inpGap', (el, v) => { el.style.gap = `${v}px`; });
+    bindStyle('inpPadX', (el, v) => { el.style.paddingLeft = `${v}px`; el.style.paddingRight = `${v}px`; });
+    bindStyle('inpPadY', (el, v) => { el.style.paddingTop = `${v}px`; el.style.paddingBottom = `${v}px`; });
+    bindStyle('inpClip', (el, _, chk) => { el.style.overflow = chk ? 'hidden' : 'visible'; });
+    bindStyle('inpRadius', (el, v) => { el.style.borderRadius = `${v}px`; document.getElementById('inpRadiusSlider').value = Math.min(48, v); });
+    bindStyle('inpRadiusSlider', (el, v) => { el.style.borderRadius = `${v}px`; document.getElementById('inpRadius').value = v; });
+    bindStyle('inpOpacity', (el, v) => { el.style.opacity = `${Math.max(0, Math.min(100, v)) / 100}`; });
+    bindStyle('inpBlend', (el, v) => { el.style.mixBlendMode = v; });
+    bindStyle('inpFillColor', (el, v) => { el.style.backgroundColor = v; });
+    bindStyle('inpOutlineW', (el, v) => { el.style.border = Number(v) > 0 ? `${v}px solid rgba(0,0,0,0.12)` : 'none'; });
+
+    // Flex Direction & 3x3 Matrix
+    document.getElementById('flexDirSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-dir]');
+      const sel = this.scene.selectedEl;
+      if (!b || !sel) return;
+      this.scene.snapshot();
+      sel.style.display = 'flex';
+      sel.style.flexDirection = b.dataset.dir;
+      this.onSceneMutated();
+    });
+    document.getElementById('alignMatrix').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-align]');
+      const sel = this.scene.selectedEl;
+      if (!b || !sel) return;
+      const [ai, jc] = b.dataset.align.split(',');
+      document.querySelectorAll('#alignMatrix button').forEach((x) => x.classList.toggle('active', x === b));
+      sel.style.display = 'flex';
+      sel.style.alignItems = ai;
+      sel.style.justifyContent = jc;
+      this.onSceneMutated();
+    });
+
+    // Component Props live binding
+    document.getElementById('propName').addEventListener('input', (e) => {
+      const node = this.scene.selectedEl?.closest('[data-component="true"]')?.querySelector('[data-prop-bind="name"]');
+      if (node) { node.textContent = e.target.value; this.onSceneMutated(); }
+    });
+    document.getElementById('propLatin').addEventListener('input', (e) => {
+      const node = this.scene.selectedEl?.closest('[data-component="true"]')?.querySelector('[data-prop-bind="latin"]');
+      if (node) { node.textContent = e.target.value; this.onSceneMutated(); }
+    });
+    document.getElementById('propCompact').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-val]');
+      const comp = this.scene.selectedEl?.closest('[data-component="true"]');
+      if (!b || !comp) return;
+      document.querySelectorAll('#propCompact button').forEach((x) => x.classList.toggle('active', x === b));
+      comp.style.padding = b.dataset.val === 'on' ? '8px' : '14px';
+      comp.style.gap = b.dataset.val === 'on' ? '5px' : '10px';
+      this.onSceneMutated();
+    });
+
+    // Fill Mode & Paper Shader Picker
+    document.getElementById('btnToggleTokenDrop').addEventListener('click', () => {
+      document.getElementById('colorTokenDropdown').classList.toggle('hidden');
+    });
+    document.getElementById('fillModeSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-fmode]');
+      const sel = this.scene.selectedEl;
+      if (!b || !sel) return;
+      if (b.dataset.fmode === 'shader') {
+        this.scene.applyShaderToNode(sel, sel.dataset.shader || 'fluted-glass', 132, 58);
+      } else if (b.dataset.fmode === 'gradient') {
+        this.scene.applyShaderToNode(sel, 'none');
+        sel.style.background = 'linear-gradient(135deg, #81ACEC 0%, #EFEFE4 100%)';
+        this.onSceneMutated();
+      } else {
+        this.scene.applyShaderToNode(sel, 'none');
+        sel.style.background = '#FFFFFF';
+        this.onSceneMutated();
+      }
+    });
+    document.getElementById('shaderTypeGrid').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-stype]');
+      if (b && this.scene.selectedEl) {
+        this.scene.applyShaderToNode(this.scene.selectedEl, b.dataset.stype, Number(document.getElementById('inpShaderAngle').value || 132), Number(document.getElementById('inpShaderTilt').value || 58));
+      }
+    });
+    document.getElementById('inpShaderAngle').addEventListener('input', (e) => {
+      if (this.scene.selectedEl) this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(e.target.value), 90 - Number(document.getElementById('inpShaderTilt').value || 50) * 0.75);
+    });
+    document.getElementById('inpShaderTilt').addEventListener('input', (e) => {
+      if (this.scene.selectedEl) this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(document.getElementById('inpShaderAngle').value || 132), 90 - Number(e.target.value) * 0.75);
+    });
+
+    // Zoom Reset & Copy Link
+    document.getElementById('btnZoomReset').addEventListener('click', () => {
+      this.camera = { tx: 24, ty: 20, scale: 1.0 };
+      this.applyCamera();
+    });
+    document.getElementById('btnCopyLink').addEventListener('click', () => {
+      navigator.clipboard?.writeText(window.location.href);
+      const btn = document.getElementById('btnCopyLink');
+      btn.innerHTML = '<span>Copied link</span>';
+      setTimeout(() => { btn.innerHTML = '<span>Copy link</span><span class="kbd">⌘L</span>'; }, 1000);
+    });
+
+    // Desktop M2 Pencil Simulator Controls
+    const simZ = document.getElementById('simZ');
+    const simAz = document.getElementById('simAz');
+    const simTilt = document.getElementById('simTilt');
+    simZ.addEventListener('input', () => {
+      const z = Number(simZ.value) / 100;
+      document.getElementById('simZVal').textContent = `${(z * 12).toFixed(1)}mm`;
+      this.tools.hoverState.z = z;
+      this.tools.renderOverlay();
+    });
+    simAz.addEventListener('input', () => {
+      document.getElementById('simAzVal').textContent = `${simAz.value}°`;
+      const target = this.scene.selectedEl?.closest('[data-shader]') || this.worldEl.querySelector('[data-shader]');
+      if (target) this.tools.applyTiltAzimuthScrub(target, Number(simAz.value), Number(simTilt.value));
+    });
+    simTilt.addEventListener('input', () => {
+      document.getElementById('simTiltVal').textContent = `${simTilt.value}°`;
+      const target = this.scene.selectedEl?.closest('[data-shader]') || this.worldEl.querySelector('[data-shader]');
+      if (target) this.tools.applyTiltAzimuthScrub(target, Number(simAz.value), Number(simTilt.value));
+    });
+    document.getElementById('btnSimRadial').addEventListener('click', () => this.tools.toggleRadial());
+    document.getElementById('btnSimDrill').addEventListener('click', () => {
+      const target = this.worldEl.querySelector('[data-node-id="plant-more"]') || this.scene.selectedEl;
+      if (!target) return;
+      const r = target.getBoundingClientRect();
+      this.tools.handleForceDrill(r.left + r.width / 2, r.top + r.height / 2, 0.76, 'began');
+    });
+  }
+
+  #bindCanvasPointer() {
+    let draggingPan = false;
+    let dragArtboard = null;
+    let startX = 0, startY = 0, origTx = 0, origTy = 0;
+
+    this.stageEl.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills')) return;
+      this.tools.hideRadial();
+
+      if (this.tools.activeTool === 'sketch' || this.tools.activeTool === 'agent' || this.tools.modifiers.agent) {
+        this.tools.beginStroke(e.clientX, e.clientY);
+        return;
+      }
+
+      if (this.tools.activeTool === 'hand' || e.button === 1) {
+        draggingPan = true;
+        startX = e.clientX; startY = e.clientY;
+        origTx = this.camera.tx; origTy = this.camera.ty;
+        return;
+      }
+
+      const hit = e.target.closest('[data-node-id]');
+      if (hit && this.worldEl.contains(hit)) {
+        this.scene.select(hit);
+        if (e.target.classList.contains('ab-label') || hit.classList.contains('paper-artboard')) {
+          dragArtboard = hit.closest('.paper-artboard');
+          startX = e.clientX; startY = e.clientY;
+          origTx = parseFloat(dragArtboard.style.left) || 0;
+          origTy = parseFloat(dragArtboard.style.top) || 0;
+        }
+      } else {
+        this.scene.select(null);
+      }
+    });
+
+    this.stageEl.addEventListener('pointermove', (e) => {
+      if (this.tools.isDrawing) {
+        this.tools.appendStroke(e.clientX, e.clientY);
+        return;
+      }
+      if (draggingPan) {
+        this.camera.tx = origTx + (e.clientX - startX);
+        this.camera.ty = origTy + (e.clientY - startY);
+        this.applyCamera();
+        return;
+      }
+      if (dragArtboard) {
+        dragArtboard.style.left = `${Math.round(origTx + (e.clientX - startX) / this.camera.scale)}px`;
+        dragArtboard.style.top = `${Math.round(origTy + (e.clientY - startY) / this.camera.scale)}px`;
+        this.onSceneMutated();
+        return;
+      }
+      const simZ = Number(document.getElementById('simZ').value) / 100;
+      const simAz = Number(document.getElementById('simAz').value);
+      const simTilt = Number(document.getElementById('simTilt').value);
+      this.tools.handleHover(e.clientX, e.clientY, simZ, simTilt, simAz, 'moved');
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (this.tools.isDrawing) this.tools.endStroke();
+      draggingPan = false;
+      dragArtboard = null;
+    });
+
+    // Smooth Trackpad Pinch & Pan
+    this.stageEl.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        const factor = Math.exp(-e.deltaY * 0.004);
+        const nextScale = Math.min(3.5, Math.max(0.25, this.camera.scale * factor));
+        const sr = this.stageEl.getBoundingClientRect();
+        const cx = e.clientX - sr.left, cy = e.clientY - sr.top;
+        this.camera.tx = cx - (cx - this.camera.tx) * (nextScale / this.camera.scale);
+        this.camera.ty = cy - (cy - this.camera.ty) * (nextScale / this.camera.scale);
+        this.camera.scale = nextScale;
+      } else {
+        this.camera.tx -= e.deltaX;
+        this.camera.ty -= e.deltaY;
+      }
+      this.applyCamera();
+    }, { passive: false });
+  }
+
+  #bindKeyboard() {
+    window.addEventListener('keydown', (e) => {
+      if (e.target.matches('input, textarea, [contenteditable="true"]')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === '.') {
+        e.preventDefault();
+        document.getElementById('btnCollapsePanels').click();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) this.scene.redo(); else this.scene.undo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        document.getElementById('btnRailCode').click();
+      } else if (e.key === 'v') this.tools.setTool('select');
+      else if (e.key === 'h') this.tools.setTool('hand');
+      else if (e.key === 'p') this.tools.setTool('sketch');
+      else if (e.key === 's') this.tools.setTool('shader');
+      else if (e.key === 'm') this.tools.setTool('agent');
+    });
+  }
+
+  /** Native Swift + Metal 120Hz Bridge Contract */
+  #exposeNativeBridge() {
+    window.__paperBridge = {
+      setNativeMetrics: (hz, mcpUrl) => {
+        this.nativeHz = hz;
+        document.getElementById('hudHz').textContent = `${Math.round(hz)}Hz`;
+        if (mcpUrl) {
+          document.getElementById('mcpEndpointPill').textContent = mcpUrl;
+          document.getElementById('mcpFootLabel').textContent = 'MCP live';
+        }
+      },
+      camera: (tx, ty, scale) => {
+        this.camera.tx = tx; this.camera.ty = ty; this.camera.scale = scale;
+        this.applyCamera();
+      },
+      hover: (x, y, z, altDeg, azDeg, phase) => this.tools.handleHover(x, y, z, altDeg, azDeg, phase),
+      forceDrill: (x, y, normForce, phase) => this.tools.handleForceDrill(x, y, normForce, phase),
+      doubleTap: (x, y) => this.tools.toggleRadial(x, y),
+      commitStroke: (flatCoords, tool) => this.tools.commitNativeStroke(flatCoords, tool),
+      undo: () => this.scene.undo(),
+      redo: () => this.scene.redo(),
+      mcpUpsertHtml: (id, name, html) => {
+        this.scene.upsertHtmlArtboard(id, name, html);
+        const traceCard = document.getElementById('mcpTraceCard');
+        traceCard.classList.remove('hidden');
+        document.getElementById('mcpTraceLines').innerHTML = `
+          <div>✓ mcp.write_html("${name}") · live</div>
+          <div>✓ layout_reflow() · 1.2ms</div>
+        `;
+      }
+    };
+  }
+
+  #notifyNativeLayoutRects() {
+    const sel = this.scene.selectedEl;
+    if (!sel || !window.webkit?.messageHandlers?.paperNative) return;
+    const r = sel.getBoundingClientRect();
+    window.webkit.messageHandlers.paperNative.postMessage({
+      type: 'selectionRect',
+      x: r.left, y: r.top, w: r.width, h: r.height,
+      isComponent: sel.dataset.component === 'true'
+    });
+  }
+
+  #startRenderLoop() {
+    let lastTs = performance.now();
+    let frameAvg = 8.3;
+    let tickCount = 0;
+
+    const frame = (now) => {
+      const dt = Math.min(50, now - lastTs);
+      lastTs = now;
+      frameAvg = frameAvg * 0.9 + dt * 0.1;
+
+      const glMs = this.shaderEngine.renderAll(now);
+      tickCount += 1;
+      if (tickCount % 15 === 0) {
+        const displayHz = this.nativeHz > 0 ? Math.round(this.nativeHz) : Math.min(120, Math.round(1000 / Math.max(4, frameAvg)));
+        document.getElementById('hudHz').textContent = `${displayHz}Hz`;
+        document.getElementById('hudMs').textContent = `${(glMs + 1.4).toFixed(1)}ms`;
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  window.__paperApp = new PaperApp();
+});

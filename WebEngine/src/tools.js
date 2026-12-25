@@ -1,0 +1,428 @@
+/**
+ * Apple Pencil 2 + M2 iPad Pro Interaction Suite
+ * 1. Progressive 3D Z-Depth Hover ("CSS X-Ray")
+ * 2. Force-to-Drill (Pressure-sensitive DOM tree peeling with hysteresis)
+ * 3. Azimuth + Tilt Live Shader & Radius Scrubbing (45° magnetic snap + micro-audio)
+ * 4. Double-Tap Spring Radial Palette
+ * 5. Sketch-to-Real-DOM (240Hz ink -> Flexbox containers & splits)
+ * 6. Circle-to-Prompt (Paper MCP live mutation stream)
+ */
+
+import { nextId } from './scene.js';
+import { rgbToOklchLabel } from './codegen.js';
+
+export class PencilTools {
+  constructor(app) {
+    this.app = app;
+    this.activeTool = 'select';
+    this.modifiers = { shift: false, alt: false, agent: false };
+    this.strokePoints = [];
+    this.isDrawing = false;
+    this.hoverState = { x: 0, y: 0, z: 0.28, alt: 46, az: 132, active: false, target: null };
+    this.drillState = { active: false, stack: [], level: 0, force: 0 };
+    this.lassoTarget = null;
+    this.lastSnapAngle = null;
+  }
+
+  emitAudio(kind) {
+    window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'microAudio', kind });
+  }
+
+  setTool(tool) {
+    this.activeTool = tool;
+    document.querySelectorAll('#toolRail .rail-tool[data-tool]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tool === tool);
+    });
+    const stage = this.app.stageEl;
+    stage.style.cursor = tool === 'hand' ? 'grab' : (tool === 'sketch' || tool === 'agent' ? 'crosshair' : 'default');
+    this.hideRadial();
+    if (tool === 'components') this.app.setLeftTab('components');
+    window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'toolChanged', tool });
+  }
+
+  /** 1. Progressive 3D Z-Depth Hover ("CSS X-Ray") */
+  handleHover(clientX, clientY, zOffset, altitudeDeg, azimuthDeg, phase = 'moved') {
+    if (phase === 'ended') {
+      this.hoverState.active = false;
+      this.renderOverlay();
+      return;
+    }
+
+    const hit = this.#hitNode(clientX, clientY);
+    this.hoverState = {
+      x: clientX,
+      y: clientY,
+      z: zOffset,
+      alt: altitudeDeg,
+      az: azimuthDeg,
+      active: true,
+      target: hit
+    };
+
+    // If Shader tool is active and hovering a shader node, preview live azimuth & tilt at 120Hz!
+    if (this.activeTool === 'shader' && hit) {
+      const shaderWrap = hit.closest('[data-shader]');
+      if (shaderWrap) {
+        this.applyTiltAzimuthScrub(shaderWrap, azimuthDeg, altitudeDeg);
+      }
+    }
+
+    this.renderOverlay();
+  }
+
+  /** 2. Force-to-Drill (Pressure-Sensitive DOM Tree Peeling) */
+  handleForceDrill(clientX, clientY, normForce, phase) {
+    const popover = document.getElementById('drillPopover');
+    if (phase === 'began' || !this.drillState.active) {
+      const raw = document.elementsFromPoint(clientX, clientY)
+        .filter((el) => this.app.worldEl.contains(el) && !el.classList.contains('ab-label') && el.tagName !== 'CANVAS')
+        .reverse(); // Outer Artboard -> Deepest Child
+      if (!raw.length) return;
+      this.drillState = { active: true, stack: raw, level: 0, force: normForce };
+    }
+
+    const { stack } = this.drillState;
+    const targetLevel = Math.min(stack.length - 1, Math.floor(normForce * stack.length));
+    if (targetLevel !== this.drillState.level) {
+      this.drillState.level = targetLevel;
+      this.emitAudio('drillStep');
+    }
+    this.drillState.force = normForce;
+
+    const picked = stack[this.drillState.level];
+    if (picked) this.app.scene.select(picked);
+
+    const sr = this.app.stageEl.getBoundingClientRect();
+    popover.classList.remove('hidden');
+    popover.style.left = `${Math.min(sr.width - 210, Math.max(16, clientX - sr.left + 22))}px`;
+    popover.style.top = `${Math.min(sr.height - 190, Math.max(16, clientY - sr.top - 50))}px`;
+    popover.innerHTML = `
+      <div class="drill-head"><span>FORCE-TO-DRILL</span><span>${normForce.toFixed(2)} · ♪</span></div>
+      ${stack.map((el, idx) => `
+        <div class="drill-row ${idx === this.drillState.level ? 'active' : ''}" data-didx="${idx}">
+          <span>${idx} · ${el.dataset.label || el.tagName.toLowerCase()}</span><span>L${idx}</span>
+        </div>
+      `).join('')}
+      <div class="drill-bar"><div style="width:${Math.round(normForce * 100)}%"></div></div>
+    `;
+
+    popover.querySelectorAll('.drill-row').forEach((row) => {
+      row.addEventListener('click', () => {
+        const i = Number(row.dataset.didx);
+        if (stack[i]) this.app.scene.select(stack[i]);
+        popover.classList.add('hidden');
+        this.drillState.active = false;
+      });
+    });
+
+    if (phase === 'ended') {
+      setTimeout(() => {
+        popover.classList.add('hidden');
+        this.drillState.active = false;
+      }, 900);
+    }
+  }
+
+  /** 3. Azimuth + Tilt Live Shader & CSS Scrubbing */
+  applyTiltAzimuthScrub(targetEl, azimuthDeg, altitudeDeg) {
+    if (!targetEl) return;
+    let deg = ((azimuthDeg % 360) + 360) % 360;
+    // Magnetic 45° snap when Shift Lock is active or within 3°
+    const nearest45 = Math.round(deg / 45) * 45;
+    if (this.modifiers.shift || Math.abs(deg - nearest45) < 3.0) {
+      deg = nearest45 % 360;
+      if (this.lastSnapAngle !== deg) {
+        this.lastSnapAngle = deg;
+        this.emitAudio('angleLock');
+      }
+    } else {
+      this.lastSnapAngle = null;
+    }
+
+    const tiltNorm = Math.max(0.1, Math.min(1.0, (90 - altitudeDeg) / 75));
+    const tiltPct = Math.round(tiltNorm * 100);
+
+    const canvas = targetEl.querySelector(':scope > canvas.paper-gl-canvas');
+    if (canvas && targetEl.dataset.shader) {
+      targetEl.dataset.shaderAngle = String(Math.round(deg));
+      targetEl.dataset.shaderTilt = String(tiltPct);
+      this.app.shaderEngine.update(canvas, { angle: deg, tilt: tiltNorm });
+      const chip = targetEl.querySelector('span');
+      if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}°`;
+      this.app.syncInspectorValues();
+    }
+  }
+
+  /** 4. Double-Tap Spring Radial Palette */
+  toggleRadial(clientX, clientY) {
+    const pal = document.getElementById('radialPalette');
+    if (!pal.classList.contains('hidden')) {
+      this.hideRadial();
+      return;
+    }
+    const sr = this.app.stageEl.getBoundingClientRect();
+    const x = Math.min(sr.width - 96, Math.max(96, (clientX || sr.left + sr.width / 2) - sr.left));
+    const y = Math.min(sr.height - 96, Math.max(96, (clientY || sr.top + sr.height / 2) - sr.top));
+    pal.style.left = `${x}px`;
+    pal.style.top = `${y}px`;
+    pal.classList.remove('hidden');
+    document.getElementById('radialLbl').textContent = this.activeTool[0].toUpperCase() + this.activeTool.slice(1);
+    this.emitAudio('radialTick');
+  }
+
+  hideRadial() {
+    document.getElementById('radialPalette')?.classList.add('hidden');
+  }
+
+  /** 5. Sketch-to-Real-DOM & 6. Circle-to-Prompt Stroke Pipeline */
+  beginStroke(clientX, clientY) {
+    this.isDrawing = true;
+    const sr = this.app.stageEl.getBoundingClientRect();
+    this.strokePoints = [{ x: clientX - sr.left, y: clientY - sr.top, cx: clientX, cy: clientY }];
+    this.renderOverlay();
+  }
+
+  appendStroke(clientX, clientY) {
+    if (!this.isDrawing) return;
+    const sr = this.app.stageEl.getBoundingClientRect();
+    this.strokePoints.push({ x: clientX - sr.left, y: clientY - sr.top, cx: clientX, cy: clientY });
+    this.renderOverlay();
+  }
+
+  endStroke() {
+    if (!this.isDrawing) return;
+    this.isDrawing = false;
+    const pts = this.strokePoints;
+    this.strokePoints = [];
+    this.renderOverlay();
+    if (pts.length < 4) return;
+
+    if (this.activeTool === 'agent' || this.modifiers.agent) {
+      this.#finishAgentLasso(pts);
+    } else if (this.activeTool === 'sketch') {
+      this.#finishSketchToDom(pts);
+    }
+  }
+
+  commitNativeStroke(flatCoords, toolOverride) {
+    if (!flatCoords || flatCoords.length < 8) return;
+    const prev = this.activeTool;
+    if (toolOverride) this.activeTool = toolOverride;
+    const sr = this.app.stageEl.getBoundingClientRect();
+    const pts = [];
+    for (let i = 0; i < flatCoords.length; i += 2) {
+      pts.push({ x: flatCoords[i] - sr.left, y: flatCoords[i + 1] - sr.top, cx: flatCoords[i], cy: flatCoords[i + 1] });
+    }
+    if (this.activeTool === 'agent' || this.modifiers.agent) this.#finishAgentLasso(pts);
+    else this.#finishSketchToDom(pts);
+    this.activeTool = prev;
+  }
+
+  #finishSketchToDom(pts) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of pts) {
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+    }
+    const w = maxX - minX, h = maxY - minY;
+    const sr = this.app.stageEl.getBoundingClientRect();
+    const midClientX = sr.left + (minX + maxX) / 2;
+    const midClientY = sr.top + (minY + maxY) / 2;
+
+    // Detect vertical/horizontal slash inside an existing artboard -> splits into 2-column or 2-row Flex stack!
+    const existing = this.#hitNode(midClientX, midClientY)?.closest('.paper-artboard');
+    const isVerticalSlash = h > 55 && w < h * 0.35;
+    const isHorizontalSlash = w > 55 && h < w * 0.35;
+
+    if (existing && (isVerticalSlash || isHorizontalSlash)) {
+      this.app.scene.snapshot();
+      existing.style.display = 'flex';
+      existing.style.flexDirection = isVerticalSlash ? 'row' : 'column';
+      existing.style.gap = '12px';
+      const c1 = document.createElement('div');
+      const c2 = document.createElement('div');
+      c1.dataset.nodeId = nextId('flex'); c1.dataset.label = isVerticalSlash ? 'Col 1' : 'Row 1';
+      c2.dataset.nodeId = nextId('flex'); c2.dataset.label = isVerticalSlash ? 'Col 2' : 'Row 2';
+      const boxCss = 'flex:1;min-height:64px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;padding:12px;font-size:11.5px;color:#444;';
+      c1.style.cssText = boxCss; c1.textContent = isVerticalSlash ? 'Flex Column 1' : 'Flex Row 1';
+      c2.style.cssText = boxCss; c2.textContent = isVerticalSlash ? 'Flex Column 2' : 'Flex Row 2';
+      existing.append(c1, c2);
+      this.app.scene.select(existing);
+      this.emitAudio('commit');
+      return;
+    }
+
+    // Otherwise materialize a crisp real CSS Flexbox Artboard where drawn
+    const cam = this.app.camera;
+    const wx = Math.round((minX - cam.tx) / cam.scale);
+    const wy = Math.round((minY - cam.ty) / cam.scale);
+    const ww = Math.max(160, Math.round(w / cam.scale));
+    const wh = Math.max(110, Math.round(h / cam.scale));
+
+    this.app.scene.snapshot();
+    const ab = document.createElement('article');
+    ab.className = 'paper-artboard';
+    ab.dataset.nodeId = nextId('sketch-ab');
+    ab.dataset.label = 'Sketched Flex';
+    ab.style.cssText = `left:${wx}px;top:${wy}px;width:${ww}px;min-height:${wh}px;background:#FFFFFF;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;`;
+    ab.innerHTML = `
+      <div class="ab-label">Sketched Flex</div>
+      <div data-node-id="${nextId('sk-h')}" data-label="Heading" style="font-size:16px;font-weight:600;letter-spacing:-0.02em;color:#181818;">Flex Container</div>
+      <div data-node-id="${nextId('sk-p')}" data-label="Body" style="font-size:11.5px;color:#666;">Slash vertically or horizontally inside to split into real CSS Flexbox columns.</div>
+    `;
+    this.app.worldEl.appendChild(ab);
+    this.app.scene.select(ab);
+    this.emitAudio('commit');
+  }
+
+  #finishAgentLasso(pts) {
+    const mid = pts[Math.floor(pts.length / 2)];
+    const hit = this.#hitNode(mid.cx, mid.cy) || this.app.scene.selectedEl;
+    if (!hit) return;
+    this.lassoTarget = hit;
+    this.app.scene.select(hit);
+    const bar = document.getElementById('agentPromptBar');
+    const inp = document.getElementById('agentPromptInput');
+    bar.classList.remove('hidden');
+    inp.value = '';
+    inp.focus();
+    this.emitAudio('snap');
+  }
+
+  /** Executes a Circle-to-Prompt mutation with visible Paper MCP stream trace */
+  runAgentPrompt(promptText) {
+    const target = this.lassoTarget || this.app.scene.selectedEl;
+    if (!target || !promptText.trim()) return;
+    const p = promptText.toLowerCase();
+    this.app.scene.snapshot();
+
+    const traceCard = document.getElementById('mcpTraceCard');
+    const traceLines = document.getElementById('mcpTraceLines');
+    traceCard.classList.remove('hidden');
+    const label = target.dataset.label || target.dataset.nodeId;
+    const steps = [`✓ get_computed_styles("${label}") · 2ms`];
+
+    if (p.includes('fluted') || p.includes('glass')) {
+      this.app.scene.applyShaderToNode(target, 'fluted-glass', 132, 58);
+      steps.push(`✓ apply_shader("fluted-glass", { angle: 132 }) · 4ms`);
+    } else if (p.includes('metal') || p.includes('chrome')) {
+      this.app.scene.applyShaderToNode(target, 'liquid-metal', 45, 65);
+      steps.push(`✓ apply_shader("liquid-metal", { angle: 45 }) · 4ms`);
+    } else if (p.includes('mesh') || p.includes('gradient')) {
+      this.app.scene.applyShaderToNode(target, 'mesh-gradient', 110, 50);
+      steps.push(`✓ apply_shader("mesh-gradient") · 3ms`);
+    } else if (p.includes('dither') || p.includes('halftone')) {
+      this.app.scene.applyShaderToNode(target, 'halftone-dither', 90, 55);
+      steps.push(`✓ apply_shader("halftone-dither") · 3ms`);
+    }
+
+    if (p.includes('3-col') || p.includes('bento') || p.includes('grid')) {
+      target.style.display = 'grid';
+      target.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+      target.style.gap = '12px';
+      steps.push(`✓ update_styles({ display: "grid", cols: 3, gap: "12px" })`);
+    }
+    if (p.includes('tight') || p.includes('compact')) {
+      target.style.gap = '6px';
+      target.style.padding = '10px';
+      steps.push(`✓ update_styles({ gap: "6px", padding: "10px" })`);
+    }
+    if (p.includes('dark')) {
+      target.style.backgroundColor = '#18181A';
+      target.style.color = '#EFEFE4';
+      steps.push(`✓ update_styles({ bg: "#18181A", color: "#EFEFE4" })`);
+    }
+    if (p.includes('round') || p.includes('pill')) {
+      target.style.borderRadius = '24px';
+      steps.push(`✓ update_styles({ borderRadius: "24px" })`);
+    }
+    if (steps.length === 1) {
+      target.style.gap = '12px';
+      target.style.borderRadius = '18px';
+      steps.push(`✓ update_styles({ gap: "12px", borderRadius: "18px" })`);
+    }
+
+    traceLines.innerHTML = steps.map((s) => `<div>${s}</div>`).join('');
+    document.getElementById('agentPromptBar').classList.add('hidden');
+    this.app.onSceneMutated();
+    this.emitAudio('commit');
+  }
+
+  /** Renders selection handles, 3D Z-Depth X-Ray guides, and live ink strokes */
+  renderOverlay() {
+    const svg = document.getElementById('overlaySvg');
+    const hud = document.getElementById('overlayHud');
+    const sr = this.app.stageEl.getBoundingClientRect();
+    svg.setAttribute('viewBox', `0 0 ${Math.max(1, sr.width)} ${Math.max(1, sr.height)}`);
+
+    let svgMarkup = '';
+    let hudMarkup = '';
+
+    // 1. Selected Element Bounds (Paper Blue or Component Magenta)
+    const sel = this.app.scene.selectedEl;
+    if (sel && sel.isConnected) {
+      const r = sel.getBoundingClientRect();
+      const x = r.left - sr.left, y = r.top - sr.top, w = r.width, h = r.height;
+      const isComp = sel.dataset.component === 'true';
+      const dimTxt = `${Math.round(w / this.app.camera.scale)} × ${sel.style.height ? Math.round(h / this.app.camera.scale) : `Fit ${Math.round(h / this.app.camera.scale)}`}`;
+      hudMarkup += `
+        <div class="sel-outline ${isComp ? 'component' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;">
+          <span class="sel-handle" style="top:-4px;left:-4px;"></span>
+          <span class="sel-handle" style="top:-4px;right:-4px;"></span>
+          <span class="sel-handle" style="bottom:-4px;left:-4px;"></span>
+          <span class="sel-handle" style="bottom:-4px;right:-4px;"></span>
+          <span class="sel-dim-pill">${dimTxt}</span>
+        </div>
+      `;
+    }
+
+    // 2. Progressive 3D Z-Depth Hover ("CSS X-Ray")
+    const hv = this.hoverState;
+    if (hv.active && hv.target && hv.target.isConnected && this.activeTool === 'select') {
+      const r = hv.target.getBoundingClientRect();
+      const x = r.left - sr.left, y = r.top - sr.top, w = r.width, h = r.height;
+      const zMm = (hv.z * 12).toFixed(1);
+      const cs = getComputedStyle(hv.target);
+
+      // L1 (always on hover): hairline outline
+      svgMarkup += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="#4C8EEF" stroke-width="1" stroke-dasharray="3 2" opacity="${(1 - hv.z * 0.45).toFixed(2)}" />`;
+
+      // L2 (closer than 8mm): fade in padding & flex gap bands
+      if (hv.z < 0.72) {
+        const pt = (parseFloat(cs.paddingTop) || 0) * this.app.camera.scale;
+        if (pt > 2) {
+          svgMarkup += `<rect x="${x}" y="${y}" width="${w}" height="${pt}" fill="rgba(76,142,239,0.18)" stroke="rgba(76,142,239,0.55)" stroke-width="0.8" />`;
+        }
+        const gapVal = Math.round(parseFloat(cs.gap) || 0);
+        if (gapVal > 0) {
+          hudMarkup += `<div class="xray-pill blue" style="left:${x + w + 8}px;top:${y}px;">gap: ${gapVal}px · ${cs.flexDirection}</div>`;
+        }
+      }
+
+      // L3 (close hover < 4.5mm): OKLCH token + Z-depth pill
+      if (hv.z < 0.42) {
+        const oklch = rgbToOklchLabel(cs.backgroundColor);
+        hudMarkup += `<div class="xray-pill paper" style="left:${x}px;top:${Math.max(8, y - 24)}px;">z ${zMm}mm · ${oklch}</div>`;
+      }
+    }
+
+    // 3. Live Pencil Ink / Agent Lasso Preview (Standalone Web fallback; Native Metal renders at 120Hz on iPadOS)
+    if (this.strokePoints.length > 1) {
+      const d = this.strokePoints.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+      const isAgent = this.activeTool === 'agent' || this.modifiers.agent;
+      svgMarkup += `<path d="${d}" fill="${isAgent ? 'rgba(103,158,238,0.10)' : 'none'}" stroke="#4C8EEF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${isAgent ? 'stroke-dasharray="5 4"' : ''} />`;
+    }
+
+    svg.innerHTML = svgMarkup;
+    hud.innerHTML = hudMarkup;
+  }
+
+  #hitNode(clientX, clientY) {
+    const els = document.elementsFromPoint(clientX, clientY);
+    return els.find((el) =>
+      this.app.worldEl.contains(el) &&
+      !el.classList.contains('ab-label') &&
+      el.tagName !== 'CANVAS'
+    ) || null;
+  }
+}

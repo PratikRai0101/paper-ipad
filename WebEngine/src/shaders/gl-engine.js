@@ -1,0 +1,324 @@
+/**
+ * Zero-dependency WebGL2 Paper Shader Engine (GLSL 300 es)
+ * Implements 4 flagship Paper-style shaders with live Apple Pencil 2 azimuth & tilt uniforms:
+ * - fluted-glass    (ribbed optical refraction steered by azimuth & tilt)
+ * - liquid-metal    (brushed titanium-mercury chrome steered by directional light vector)
+ * - mesh-gradient   (wide-gamut organic warped gradient)
+ * - halftone-dither (ordered Bayer 4x4 + dot matrix reactive to tilt)
+ */
+
+const VERT_SRC = `#version 300 es
+precision highp float;
+const vec2 POS[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+out vec2 v_uv;
+void main() {
+  vec2 p = POS[gl_VertexID];
+  v_uv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}`;
+
+const FRAG_SHADERS = {
+  'fluted-glass': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  float ribs = mix(12.0, 34.0, u_intensity);
+  float phase = dot(uv - 0.5, dir) * ribs * 6.2831853 + u_time * 0.45;
+  float refractAmt = mix(0.015, 0.068, u_tilt);
+  vec2 sampleUv = clamp(uv + dir * sin(phase) * refractAmt + vec2(-dir.y, dir.x) * cos(phase) * 0.012, 0.0, 1.0);
+
+  // Rich Display-P3-inspired underlying color fields
+  float t = u_time * 0.28;
+  vec2 p1 = vec2(0.32 + 0.07 * sin(t), 0.46 + 0.06 * cos(t * 1.2));
+  vec2 p2 = vec2(0.72 + 0.06 * cos(t * 0.9), 0.54 + 0.07 * sin(t * 1.1));
+  vec2 p3 = vec2(0.50 + 0.05 * sin(t * 1.4), 0.22);
+
+  float g1 = exp(-dot((sampleUv - p1) * vec2(2.8, 2.2), (sampleUv - p1) * vec2(2.8, 2.2)));
+  float g2 = exp(-dot((sampleUv - p2) * vec2(2.6, 2.1), (sampleUv - p2) * vec2(2.6, 2.1)));
+  float g3 = exp(-dot((sampleUv - p3) * vec2(3.6, 2.8), (sampleUv - p3) * vec2(3.6, 2.8)));
+
+  vec3 col = vec3(0.08, 0.085, 0.115);
+  col += g1 * vec3(0.95, 0.37, 0.25);   // warm vermilion
+  col += g2 * vec3(0.29, 0.59, 0.96);   // Paper cornflower cobalt
+  col += g3 * vec3(0.96, 0.93, 0.84);   // Paper cream highlight
+
+  float ribShade = 0.86 + 0.14 * sin(phase + 0.65);
+  float specular = pow(max(0.0, cos(phase)), 6.0) * (0.20 + 0.18 * u_tilt);
+  col = col * ribShade + vec3(specular);
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'liquid-metal': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  float t = u_time * 0.45;
+  float rad = radians(u_angle);
+  vec2 lightDir = vec2(cos(rad), sin(rad));
+
+  vec2 q = uv * mix(3.8, 6.2, u_intensity);
+  float w1 = sin(q.x * 1.35 + cos(q.y * 1.15 + t) * 1.45);
+  float w2 = cos(q.y * 1.25 - sin(q.x * 1.05 - t * 0.8) * 1.55);
+  float ridge = sin((w1 + w2) * 2.0 + dot(uv - 0.5, lightDir) * 5.2);
+
+  float spec = pow(max(0.0, ridge * 0.5 + 0.5), mix(2.2, 4.4, u_tilt));
+  float sheen = pow(max(0.0, 1.0 - abs(ridge)), 4.5);
+  vec2 lightPos = vec2(0.5) + lightDir * 0.28;
+  float rim = pow(max(0.0, 1.0 - length(uv - lightPos) * 1.35), 2.0);
+
+  // Brushed liquid titanium-mercury chrome (monochrome + subtle warm tungsten & cool steel)
+  float base = 0.07 + spec * 0.84 + sheen * 0.14;
+  vec3 col = vec3(base) + rim * vec3(0.16, 0.11, 0.06) + (1.0 - spec) * vec3(0.01, 0.02, 0.045);
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'mesh-gradient': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  float t = u_time * 0.35;
+  float rad = radians(u_angle);
+  float warp = mix(0.06, 0.20, u_tilt);
+
+  vec2 w = uv + vec2(
+    sin(uv.y * 4.2 + t + rad) * warp,
+    cos(uv.x * 4.0 - t * 0.9) * warp
+  );
+
+  float a = exp(-dot(w - vec2(0.24, 0.28), w - vec2(0.24, 0.28)) * 3.8);
+  float b = exp(-dot(w - vec2(0.78, 0.72), w - vec2(0.78, 0.72)) * 3.4);
+  float c = exp(-dot(w - vec2(0.74, 0.22), w - vec2(0.74, 0.22)) * 4.4);
+  float d = exp(-dot(w - vec2(0.26, 0.78), w - vec2(0.26, 0.78)) * 4.2);
+
+  vec3 col = vec3(0.09, 0.10, 0.14);
+  col += a * vec3(0.50, 0.68, 0.93);  // Paper Blue #81ACEC
+  col += b * vec3(0.88, 0.32, 0.71);  // Paper Component Magenta #E052B4
+  col += c * vec3(0.95, 0.93, 0.86);  // Paper Cream #EFEFE4
+  col += d * vec3(0.22, 0.74, 0.56);  // Paper Emerald
+  outColor = vec4(clamp(col * (0.85 + 0.25 * u_intensity), 0.0, 1.0), 1.0);
+}`,
+
+  'halftone-dither': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float bayer4(ivec2 p) {
+  int idx = (p.y & 3) * 4 + (p.x & 3);
+  const float M[16] = float[16](
+     0.0,  8.0,  2.0, 10.0,
+    12.0,  4.0, 14.0,  6.0,
+     3.0, 11.0,  1.0,  9.0,
+    15.0,  7.0, 13.0,  5.0
+  );
+  return (M[idx] + 0.5) / 16.0;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  float rad = radians(u_angle);
+  vec2 center = vec2(0.5) + vec2(cos(rad), sin(rad)) * 0.18;
+  float dist = length((uv - center) * vec2(1.15, 1.0));
+  float wave = 0.12 * sin(uv.x * 10.0 + u_time * 0.8) * cos(uv.y * 8.0 - u_time * 0.6);
+  float lum = clamp(mix(0.95, 1.15, u_intensity) - dist * mix(1.0, 1.55, u_tilt) + wave, 0.0, 1.0);
+
+  float cell = mix(2.0, 4.0, u_tilt);
+  ivec2 px = ivec2(floor(gl_FragCoord.xy / cell));
+  float on = step(bayer4(px), lum);
+
+  vec3 dark = vec3(0.09, 0.095, 0.11);
+  vec3 paper = vec3(0.94, 0.94, 0.89);
+  vec3 tint = mix(paper, vec3(0.51, 0.68, 0.93), clamp(dist * 0.9, 0.0, 1.0));
+  outColor = vec4(mix(dark, tint, on), 1.0);
+}`
+};
+
+export class PaperShaderEngine {
+  constructor() {
+    this.instances = new Map();
+    this.lastDrawMs = 0.6;
+    this.startTime = performance.now();
+  }
+
+  register(canvas, config = {}) {
+    if (!canvas) return null;
+    const existing = this.instances.get(canvas);
+    if (existing) {
+      Object.assign(existing, config);
+      return existing;
+    }
+
+    const inst = {
+      canvas,
+      type: config.type || 'fluted-glass',
+      angle: config.angle ?? 132,
+      tilt: config.tilt ?? 0.52,
+      intensity: config.intensity ?? 0.58,
+      gl: null,
+      programs: {},
+      ctx2d: null,
+      useWebGL: false
+    };
+
+    const gl = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false
+    });
+
+    if (gl) {
+      inst.gl = gl;
+      inst.useWebGL = true;
+      this.#compileProgram(inst, inst.type);
+    } else {
+      inst.ctx2d = canvas.getContext('2d');
+    }
+
+    this.instances.set(canvas, inst);
+    this.#renderInstance(inst, (performance.now() - this.startTime) * 0.001);
+    return inst;
+  }
+
+  unregister(canvas) {
+    this.instances.delete(canvas);
+  }
+
+  update(canvas, patch) {
+    const inst = this.instances.get(canvas);
+    if (!inst) return;
+    if (patch.type && patch.type !== inst.type) {
+      inst.type = patch.type;
+      if (inst.useWebGL) this.#compileProgram(inst, inst.type);
+    }
+    if (patch.angle != null) inst.angle = patch.angle;
+    if (patch.tilt != null) inst.tilt = patch.tilt;
+    if (patch.intensity != null) inst.intensity = patch.intensity;
+  }
+
+  renderAll(nowMs) {
+    const t0 = performance.now();
+    const tSec = (nowMs - this.startTime) * 0.001;
+    for (const [canvas, inst] of this.instances) {
+      if (!canvas.isConnected) {
+        this.instances.delete(canvas);
+        continue;
+      }
+      this.#renderInstance(inst, tSec);
+    }
+    const elapsed = performance.now() - t0;
+    this.lastDrawMs = this.lastDrawMs * 0.85 + elapsed * 0.15;
+    return this.lastDrawMs;
+  }
+
+  #compileProgram(inst, type) {
+    if (inst.programs[type]) return inst.programs[type];
+    const gl = inst.gl;
+    const fragSrc = FRAG_SHADERS[type] || FRAG_SHADERS['fluted-glass'];
+    const vs = this.#shader(gl, gl.VERTEX_SHADER, VERT_SRC);
+    const fs = this.#shader(gl, gl.FRAGMENT_SHADER, fragSrc);
+    if (!vs || !fs) return null;
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      console.warn('WebGL2 link failed:', gl.getProgramInfoLog(prog));
+      return null;
+    }
+
+    const record = {
+      prog,
+      u_res: gl.getUniformLocation(prog, 'u_res'),
+      u_time: gl.getUniformLocation(prog, 'u_time'),
+      u_angle: gl.getUniformLocation(prog, 'u_angle'),
+      u_tilt: gl.getUniformLocation(prog, 'u_tilt'),
+      u_intensity: gl.getUniformLocation(prog, 'u_intensity')
+    };
+    inst.programs[type] = record;
+    return record;
+  }
+
+  #shader(gl, kind, src) {
+    const sh = gl.createShader(kind);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.warn('WebGL2 shader compile error:', gl.getShaderInfoLog(sh));
+      gl.deleteShader(sh);
+      return null;
+    }
+    return sh;
+  }
+
+  #renderInstance(inst, tSec) {
+    const { canvas } = inst;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(64, Math.round((canvas.clientWidth || 260) * dpr));
+    const ch = Math.max(64, Math.round((canvas.clientHeight || 180) * dpr));
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+
+    if (inst.useWebGL && inst.gl) {
+      const gl = inst.gl;
+      const rec = this.#compileProgram(inst, inst.type);
+      if (!rec) return;
+      gl.viewport(0, 0, cw, ch);
+      gl.useProgram(rec.prog);
+      gl.uniform2f(rec.u_res, cw, ch);
+      gl.uniform1f(rec.u_time, tSec);
+      gl.uniform1f(rec.u_angle, inst.angle);
+      gl.uniform1f(rec.u_tilt, inst.tilt);
+      gl.uniform1f(rec.u_intensity, inst.intensity);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return;
+    }
+
+    // Crisp fallback when WebGL2 is disabled
+    if (inst.ctx2d) {
+      const ctx = inst.ctx2d;
+      const g = ctx.createLinearGradient(0, 0, cw, ch);
+      g.addColorStop(0, '#4C8EEF');
+      g.addColorStop(0.5, '#E052B4');
+      g.addColorStop(1, '#EFEFE4');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, cw, ch);
+    }
+  }
+}
