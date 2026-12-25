@@ -603,6 +603,60 @@ export class PaperScene {
     this.#hydrateCanvases();
   }
 
+  insertImageDataURL(dataURL) {
+    this.snapshot();
+    const hostAb = this.selectedEl?.closest('.paper-artboard');
+    const imgWrap = document.createElement('div');
+    imgWrap.dataset.nodeId = nextId('img');
+    imgWrap.dataset.label = 'Photo';
+    imgWrap.style.cssText = 'border-radius:10px;overflow:hidden;background:#F2F2EE;';
+    imgWrap.innerHTML = `<img src="${dataURL}" alt="Imported photo" style="width:100%;height:180px;object-fit:cover;display:block;" />`;
+
+    if (hostAb) {
+      hostAb.appendChild(imgWrap);
+      this.select(imgWrap);
+    } else {
+      const ab = this.#createArtboard({
+        name: 'Photo Frame', x: 160, y: 120, w: 280, bg: '#FFFFFF', radius: 14, padX: 10, padY: 10, gap: 8
+      });
+      ab.appendChild(imgWrap);
+      this.worldEl.appendChild(ab);
+      this.select(ab);
+    }
+    this.onChange('insert-image');
+    return imgWrap;
+  }
+
+  pasteClipboardText(rawText) {
+    const text = (rawText || '').trim();
+    if (!text) return null;
+    if (text.includes('<svg')) {
+      this.snapshot();
+      const wrap = document.createElement('div');
+      wrap.dataset.nodeId = nextId('svg');
+      wrap.dataset.label = 'Pasted SVG';
+      wrap.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;padding:8px;';
+      wrap.innerHTML = text;
+      const host = this.selectedEl?.closest('.paper-artboard');
+      if (host) host.appendChild(wrap);
+      else {
+        const ab = this.#createArtboard({ name: 'SVG Artboard', x: 180, y: 120, w: 240, bg: '#FFFFFF', radius: 14, padX: 16, padY: 16, gap: 8 });
+        ab.appendChild(wrap);
+        this.worldEl.appendChild(ab);
+      }
+      this.select(wrap);
+      this.onChange('paste-svg');
+      return wrap;
+    }
+    if (/<[a-z][\s\S]*>/i.test(text)) {
+      return this.upsertHtmlArtboard(nextId('pasted'), 'Pasted HTML', text);
+    }
+    const created = this.createTextAt(180, 140, this.selectedEl);
+    created.textContent = text.slice(0, 280);
+    this.onChange('paste-text');
+    return created;
+  }
+
   #hydrateCanvases() {
     this.worldEl.querySelectorAll('[data-shader]').forEach((wrap) => {
       const canvas = wrap.querySelector(':scope > canvas.paper-gl-canvas');

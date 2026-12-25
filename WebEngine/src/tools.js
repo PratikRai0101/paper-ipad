@@ -255,7 +255,55 @@ export class PencilTools {
     const midClientX = sr.left + (minX + maxX) / 2;
     const midClientY = sr.top + (minY + maxY) / 2;
 
-    // Detect small horizontal pill inside an existing artboard -> inserts a crisp Button!
+    const existing = this.#hitNode(midClientX, midClientY)?.closest('.paper-artboard');
+
+    // Geometric shape features for smarter Sketch-to-DOM classification
+    const first = pts[0], last = pts[pts.length - 1];
+    const startEndDist = Math.hypot(last.x - first.x, last.y - first.y);
+    const diag = Math.hypot(w, h) || 1;
+    const isClosed = startEndDist < diag * 0.42;
+    const aspect = w / Math.max(1, h);
+
+    // Count horizontal Y-direction reversals to detect text squiggles
+    let yFlips = 0, lastDy = 0;
+    for (let i = 2; i < pts.length; i += 2) {
+      const dy = pts[i].y - pts[i - 2].y;
+      if (Math.abs(dy) > 2.5) {
+        if (lastDy && Math.sign(dy) !== Math.sign(lastDy)) yFlips += 1;
+        lastDy = dy;
+      }
+    }
+
+    // 1. Small horizontal wavy squiggle inside an artboard -> real Text paragraph!
+    if (existing && !isClosed && w > 52 && h < 48 && yFlips >= 2) {
+      this.app.scene.snapshot();
+      const p = document.createElement('p');
+      p.dataset.nodeId = nextId('txt');
+      p.dataset.label = 'Sketched Text';
+      p.style.cssText = 'font-size:12.5px;line-height:1.45;color:#444;';
+      p.textContent = 'Double-tap to edit this sketched text block.';
+      existing.appendChild(p);
+      this.app.scene.select(p);
+      this.emitAudio('commit');
+      return;
+    }
+
+    // 2. Small round closed loop inside an artboard -> Circular Avatar / Icon badge!
+    if (existing && isClosed && aspect > 0.72 && aspect < 1.38 && w < 96 && h < 96) {
+      this.app.scene.snapshot();
+      const size = Math.max(36, Math.round((w + h) / (2 * this.app.camera.scale)));
+      const av = document.createElement('div');
+      av.dataset.nodeId = nextId('avatar');
+      av.dataset.label = 'Avatar';
+      av.style.cssText = `width:${size}px;height:${size}px;border-radius:999px;background:#81ACEC;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:${Math.round(size * 0.4)}px;`;
+      av.textContent = 'P';
+      existing.appendChild(av);
+      this.app.scene.select(av);
+      this.emitAudio('commit');
+      return;
+    }
+
+    // 3. Small horizontal pill inside an existing artboard -> crisp Button!
     const isSmallPill = existing && h < 58 && w > h * 2.1 && w < 240;
     if (isSmallPill) {
       this.app.scene.snapshot();
@@ -270,8 +318,7 @@ export class PencilTools {
       return;
     }
 
-    // Detect vertical/horizontal slash inside an existing artboard -> splits into 2-column or 2-row Flex stack!
-    const existing = this.#hitNode(midClientX, midClientY)?.closest('.paper-artboard');
+    // 4. Vertical/horizontal divider slash inside an existing artboard -> splits into 2-column or 2-row Flex stack!
     const isVerticalSlash = h > 55 && w < h * 0.35;
     const isHorizontalSlash = w > 55 && h < w * 0.35;
 
@@ -289,6 +336,20 @@ export class PencilTools {
       c2.style.cssText = boxCss; c2.textContent = isVerticalSlash ? 'Flex Column 2' : 'Flex Row 2';
       existing.append(c1, c2);
       this.app.scene.select(existing);
+      this.emitAudio('commit');
+      return;
+    }
+
+    // 5. Box drawn INSIDE an existing artboard -> nests cleanly as a Flex child card!
+    if (existing && w > 56 && h > 44 && w < existing.getBoundingClientRect().width * 0.92) {
+      this.app.scene.snapshot();
+      const card = document.createElement('div');
+      card.dataset.nodeId = nextId('card');
+      card.dataset.label = 'Nested Flex Card';
+      card.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;';
+      card.innerHTML = `<strong data-node-id="${nextId('h')}" data-label="Title" style="font-size:13px;color:#181818;">Nested Card</strong><span data-node-id="${nextId('s')}" data-label="Caption" style="font-size:11px;color:#666;">Auto-nested Flexbox child.</span>`;
+      existing.appendChild(card);
+      this.app.scene.select(card);
       this.emitAudio('commit');
       return;
     }

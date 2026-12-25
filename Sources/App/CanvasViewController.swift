@@ -1,4 +1,5 @@
 import MetalKit
+import PhotosUI
 import UIKit
 import WebKit
 
@@ -7,7 +8,7 @@ import WebKit
 /// - Plane 2: 120Hz ProMotion Metal overlay (OverlayMetalRenderer) for zero-lag Pencil 2 ink & hover reticles
 /// - Plane 3: Root-mounted M2 Hover, Pencil 2 Double-Tap (+ iOS 17.5+ Squeeze), simultaneous 2-finger
 ///            pan & pinch-to-zoom, 2/3-finger Undo/Redo, MicroAudioEngine, and LocalMCPServer (port 4318).
-final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, PencilOverlayDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
+final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, PencilOverlayDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate, PHPickerViewControllerDelegate {
     private var webView: WKWebView!
     private var metalView: MTKView!
     private var metalRenderer: OverlayMetalRenderer?
@@ -279,6 +280,13 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                let plainHTML = body["plainHTML"] as? String {
                 projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML)
             }
+        case "pickPhoto":
+            presentPhotoPicker()
+        case "pasteClipboard":
+            if let text = UIPasteboard.general.string, !text.isEmpty {
+                let js = "window.__paperBridge && window.__paperBridge.pasteContent(\(jsString(text)));"
+                webView.evaluateJavaScript(js, completionHandler: nil)
+            }
         default:
             break
         }
@@ -334,6 +342,46 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     func canvasDidThreeFingerRedo() {
         audioEngine.play(.snap)
         webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.redo();", completionHandler: nil)
+    }
+
+    private func presentPhotoPicker() {
+        var config = PHPickerConfiguration()
+        config.selectionLimit = 1
+        config.filter = .images
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider,
+              provider.canLoadObject(ofClass: UIImage.self) else {
+            return
+        }
+        provider.loadObject(ofClass: UIImage.self) { [weak self] obj, _ in
+            guard let self, let image = obj as? UIImage else { return }
+            let resized = Self.downscale(image: image, maxDimension: 1200)
+            guard let jpeg = resized.jpegData(compressionQuality: 0.84) else { return }
+            let dataURL = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+            DispatchQueue.main.async {
+                self.audioEngine.play(.commit)
+                let js = "window.__paperBridge && window.__paperBridge.insertImage(\(self.jsString(dataURL)));"
+                self.webView.evaluateJavaScript(js, completionHandler: nil)
+            }
+        }
+    }
+
+    private static func downscale(image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let size = image.size
+        let longest = max(size.width, size.height)
+        guard longest > maxDimension else { return image }
+        let ratio = maxDimension / longest
+        let target = CGSize(width: size.width * ratio, height: size.height * ratio)
+        let renderer = UIGraphicsImageRenderer(size: target)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
     }
 
     private func jsString(_ str: String) -> String {

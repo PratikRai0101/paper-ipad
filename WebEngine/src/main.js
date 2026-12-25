@@ -495,6 +495,37 @@ class PaperApp {
       this.renderCodeDrawer();
     });
 
+    // Native Photo Picker (iPadOS PHPickerViewController) + Web File Input Fallback
+    document.getElementById('btnRailImage').addEventListener('click', () => {
+      if (this.isNativeHost) {
+        window.webkit.messageHandlers.paperNative.postMessage({ type: 'pickPhoto' });
+      } else {
+        document.getElementById('webPhotoInput').click();
+      }
+    });
+    document.getElementById('webPhotoInput').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') this.scene.insertImageDataURL(reader.result);
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    });
+
+    // Paste HTML / SVG / Text from iPadOS UIPasteboard or Browser Clipboard
+    document.getElementById('btnRailPaste').addEventListener('click', async () => {
+      if (this.isNativeHost) {
+        window.webkit.messageHandlers.paperNative.postMessage({ type: 'pasteClipboard' });
+      } else {
+        try {
+          const txt = await navigator.clipboard.readText();
+          if (txt) this.scene.pasteClipboardText(txt);
+        } catch {}
+      }
+    });
+
     // MCP Connect Card
     const toggleMcpCard = () => document.getElementById('mcpCalloutCard').classList.toggle('hidden');
     document.getElementById('btnOpenMcpModal').addEventListener('click', toggleMcpCard);
@@ -1138,6 +1169,8 @@ class PaperApp {
       undo: () => this.scene.undo(),
       redo: () => this.scene.redo(),
       restoreProject: (stateJSON) => this.restoreProjectState(stateJSON),
+      insertImage: (dataURL) => this.scene.insertImageDataURL(dataURL),
+      pasteContent: (rawText) => this.scene.pasteClipboardText(rawText),
       mcpUpsertHtml: (id, name, html) => {
         this.scene.upsertHtmlArtboard(id, name, html);
         const traceCard = document.getElementById('mcpTraceCard');
