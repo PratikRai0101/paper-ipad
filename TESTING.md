@@ -1,0 +1,64 @@
+# Paper for iPad — Manual Testing Guide
+
+A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (M2) + Apple Pencil 2** (no prior Paper Desktop experience needed).
+
+---
+
+## 1. Navigation & Viewport (Works in Every Tool Mode)
+- **Two-finger drag:** Pan smoothly across the infinite canvas without switching tools.
+- **Two-finger pinch:** Zoom smoothly in/out around your fingers.
+- **Auto-Fit Zoom:** Tap the zoom percentage (e.g. `72%`) at the top-right of the Right Inspector to re-center and fit all artboards cleanly on screen.
+- **Two-finger tap / Three-finger tap:** Undo / Redo.
+- **Focus Canvas Mode:** Tap the **sidebar-split icon** at the top-right of the Left Panel to slide both sidebars away for full-screen sketching; tap the floating **Panels** pill top-right to bring them back.
+- **Light / Dark Paper Theme:** Tap the **Sun icon** at the top-right of the Left Panel to switch between exact Paper Light (`#EEEEEE` canvas) and Paper Dark (`#282828` canvas).
+
+## 2. Hover Tooltips & Clean CSS X-Ray
+- Select the top **Arrow icon** on the vertical rail.
+- **Tool Rail Tooltips:** Hover your Apple Pencil 2 over any icon on the vertical rail or floating bar -> crisp plain-English iPad tooltips appear (no desktop shortcut clutter).
+- **3D Z-Depth CSS X-Ray:** Hover your Pencil 2 from ~10mm down toward ~2mm over any card (`Barley` or `PlantCard`) -> dashed blue outline, padding tint, `gap`, and `oklch(...)` token pills fade in before glass contact, with **no floating circle** and **no tap stutter**.
+- **Selection Behavior:** Tapping an element locks a solid blue (or magenta for Components) selection box with 4 corner handles so you can edit it in the Right Inspector. Tap empty grey canvas to deselect and reveal the **Page background color** + **Connect your agent (MCP)** inspector.
+
+## 3. Direct Manipulation & All Creation Tools
+- **Corner Resize:** Select any card or frame -> drag any of the **4 white corner handles** to resize live. Turn on **Lock** on the floating modifier bar to preserve aspect ratio while resizing.
+- **Artboard Tool** *(4th icon down — dashed corners)*: Drag on empty grey canvas to draw a new Paper Artboard.
+- **Frame Tool** *(5th icon down — square)*: Drag inside an artboard (or on empty canvas) to insert a nested Flexbox container.
+- **Text Tool (`Aa`) & Inline Editing:** Tap anywhere with the `Aa` tool to place a text layer and type immediately—or **double-tap any existing text** (like `"Writing that feels like thinking."`) in Select mode to edit it directly on the canvas.
+- **Comment Tool** *(speech bubble with `+`)*: Tap on any card to drop a numbered **Comment Pin**. Type a note (e.g., *"fluted glass and dark card"*) and tap **Apply with MCP** to execute it live on that card.
+- **Duplicate (`Dup`) & Draggable Modifier Bar:** Grab the **6-dot grip** at the top of the floating `Lock / Dup / MCP / Wheel / Undo / Redo` bar to move it anywhere on screen. Tap **Dup** to clone the selected element or artboard.
+
+## 4. Paper Shaders (8 Zero-Dep WebGL2 Shaders) + Pencil 2 Tilt & Azimuth
+- **Shader Kit Gallery (Page 2):** In the Left Panel under **Pages**, tap **`Shader Kit`** to open a live gallery of all **8 zero-dependency WebGL2 shaders**:
+  1. `FlutedGlass` · 2. `LiquidMetal` · 3. `MeshGradient` · 4. `HalftoneDither`
+  5. `GrainGradient` · 6. `HalftoneCMYK` · 7. `GodRays` · 8. `PaperTexture`
+- **Steer with Apple Pencil 2:**
+  1. Tap the **3D Cube icon** (*Paper Shaders — Hover & Tilt Pencil*) on the vertical tool rail.
+  2. Hold your Apple Pencil 2 tip ~5mm above any shader card (hovering):
+     - **Rotate the back end of the Pencil like a compass dial (Azimuth):** rotates glass ribs, light rays, and CMYK halftone screens live.
+     - **Tilt the Pencil flatter vs. upright (Altitude):** scrubs optical refraction, grain intensity, and dot size live.
+  3. You can also **drag directly across any shader card** in Shader mode, or switch shader types in the Right Inspector under **Fill → Shader**.
+
+## 5. Right Inspector Parity (Typography, Component Props, Shadow, Blur, Tokens)
+- **Typography:** Tap any text layer (e.g., `Barley` heading) -> the **Typography** section automatically appears in the Right Inspector (SF Pro / New York Serif / SF Mono, Weight, Size, Tracking, Text Color, Left/Center/Right alignment).
+- **Component Props:** Tap **`PlantCard`** (`Tomato`, magenta outline) -> edit **Name**, **Latin name**, or **Compact (`Off / On`)** in the Right Inspector and watch the live component update instantly.
+- **Theme Tokens & Fill Token Dropdown:** Switch the Left Panel to **Theme** -> tap **`+`** to add new Color/Radius/Spacing tokens. On any selected box, tap the **`⊞`** icon in **Fill** to apply a color token from the dropdown.
+- **Shadow & Blur:** Adjust **Shadow (`None / Soft / Deep`)** and the **Blur** slider under the Shadow/Filters section.
+- **Code Drawer:** Tap the **`</>`** icon at the bottom of the vertical tool rail to inspect and copy live **JSX + Tailwind**, **Source `.html`**, **Raw CSS**, or **Paper MCP JSON**.
+
+## 6. Sketch-to-DOM & Quick Tool Wheel
+- Tap the **Pen Nib icon** (*Sketch — Draw Boxes & Splits*) on the vertical rail:
+  - **Box** on empty canvas -> snaps into a real white Flexbox Artboard.
+  - **Straight vertical/horizontal slash** inside a card -> splits into 2 Flexbox columns or rows.
+  - **Small flat horizontal oval** inside a card -> inserts a crisp `Continue →` Button pill.
+- Tap **Wheel** on the floating bar (or **Double-Tap** the flat side of Apple Pencil 2 once enabled in *iPadOS Settings → Apple Pencil → Double Tap*) to pop the spring Radial Tool Wheel.
+
+## 7. Live Mac-to-iPad Paper MCP Streaming (Claude Code / Cursor)
+1. Tap **`MCP live`** in the bottom-left footer of Paper on your iPad to see your iPad’s LAN URL (e.g. `http://192.168.1.42:4318/mcp`).
+2. **Quick terminal smoke test from your Mac:**
+   ```bash
+   ./scripts/test-mcp-push.sh <YOUR_IPAD_IP>
+   ```
+3. **Connect Claude Code directly to your iPad Pro:**
+   ```bash
+   claude mcp add paper-ipad -- node "$(pwd)/scripts/paper-ipad-mcp.mjs" <YOUR_IPAD_IP>
+   ```
+   Claude can then call `paper_get_tree`, `paper_write_html`, `paper_update_styles`, and `paper_apply_shader` live onto your iPad screen over Wi-Fi.
