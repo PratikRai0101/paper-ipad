@@ -43,24 +43,26 @@
         <button class="p-icon-btn" id="btnHomeTheme" title="Toggle Theme" aria-label="Toggle Theme">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.3" /><path d="M8 1.8V3M8 13V14.2M1.8 8H3M13 8H14.2M3.6 3.6L4.5 4.5M11.5 11.5L12.4 12.4M12.4 3.6L11.5 4.5M4.5 11.5L3.6 12.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
         </button>
-        <!-- Creator Profile & Build Popover -->
-        <div class="profile-popover hidden" id="profilePopover">
-          <div class="prof-head">
-            <div class="avatar-badge">P</div>
-            <div>
-              <strong>Pratik Rai</strong>
-              <span>Paper for iPad · Design Eng Prototype</span>
-            </div>
-            <button class="p-mini-btn" id="btnCloseProfile">×</button>
+        <!-- Minimal Native Account Menu (Paper / macOS Dropdown Craft) -->
+        <div class="profile-menu hidden" id="profilePopover">
+          <div class="pm-header">
+            <strong>Pratik Rai</strong>
+            <span>Paper for iPad · M2 120Hz</span>
           </div>
-          <div class="prof-specs">
-            <span>120Hz Metal</span><span>0-dep WebGL2</span><span>MCP :4318</span>
-          </div>
-          <div class="prof-actions">
-            <a class="prof-link-btn" href="https://github.com/PratikRai0101/paper-ipad" target="_blank" rel="noopener">View Source on GitHub ↗</a>
-            <button class="prof-link-btn" id="btnProfGuide">Replay Interactive Guide</button>
-            <button class="prof-link-btn" id="btnProfMcp">Universal MCP Setup</button>
-          </div>
+          <div class="pm-div"></div>
+          <button class="pm-item" id="btnProfGuide">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.3" /><path d="M6.5 6.2C6.5 5.3 7.2 4.7 8.1 4.7C9 4.7 9.6 5.3 9.6 6C9.6 6.8 8.9 7.2 8.3 7.6C8 7.8 8 8.1 8 8.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /><circle cx="8" cy="11" r="0.8" fill="currentColor" /></svg>
+            <span>Interactive Guide</span>
+          </button>
+          <button class="pm-item" id="btnProfMcp">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.5 2" /><circle cx="8" cy="8" r="1.5" fill="currentColor" /></svg>
+            <span>Connect Paper MCP</span>
+          </button>
+          <div class="pm-div"></div>
+          <a class="pm-item" href="https://github.com/PratikRai0101/paper-ipad" target="_blank" rel="noopener">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M6 3H3.5C2.7 3 2 3.7 2 4.5V12.5C2 13.3 2.7 14 3.5 14H11.5C12.3 14 13 13.3 13 12.5V10M9 2H14V7M14 2L7.5 8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            <span>GitHub Repository</span>
+          </a>
         </div>
       </div>
     </aside>
@@ -767,16 +769,10 @@
     </aside>
   </div>
 
-  <!-- First-Run Interactive Onboarding Modal (Top-level outside #canvasStage so taps always work!) -->
+  <!-- First-Run Product Guide Modal (Full-Bleed Real App Screenshots + Live Interactive WebGL2) -->
   <div class="onboarding-backdrop hidden" id="onboardingOverlay">
     <div class="onboarding-card">
-      <div class="ob-top">
-        <div class="ob-brand">
-          <svg width="16" height="16" viewBox="0 0 21 21" fill="none"><path d="M3 0H21V13H13V3H3ZM0 3H3V13H13V21H0Z" fill="#81ACEC" shape-rendering="crispEdges" /></svg>
-          <span>Paper for iPad</span>
-        </div>
-        <button class="p-btn-ghost" id="btnSkipOnboarding">Skip</button>
-      </div>
+      <button class="ob-skip-float" id="btnSkipOnboarding">Skip</button>
       <div class="ob-stage" id="obStage"></div>
       <div class="ob-foot">
         <div class="ob-dots" id="obDots">
