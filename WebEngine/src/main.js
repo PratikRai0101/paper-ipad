@@ -464,16 +464,7 @@ class PaperApp {
   #renderMcpSnippet() {
     const url = this.mcpEndpointUrl || 'http://127.0.0.1:4318/mcp';
     const pill = document.getElementById('mcpEndpointPill');
-    if (!pill) return;
-    if (this.activeMcpAgent === 'claude') {
-      pill.textContent = `claude mcp add --transport http paper-ipad ${url}`;
-    } else if (this.activeMcpAgent === 'cursor') {
-      pill.textContent = JSON.stringify({ mcpServers: { 'paper-ipad': { url } } }, null, 2);
-    } else if (this.activeMcpAgent === 'generic') {
-      pill.textContent = `URL: ${url}\nProtocol: MCP JSON-RPC 2.0 (Streamable HTTP)\nTools: paper_get_tree, paper_write_html, paper_update_styles, paper_apply_shader`;
-    } else {
-      pill.textContent = `./scripts/test-mcp-push.sh ${url}`;
-    }
+    if (pill) pill.textContent = url;
   }
 
   renderSavedProjectsList(listJSON) {
@@ -980,19 +971,12 @@ class PaperApp {
       }
     });
 
-    // MCP Connect Card (Multi-Agent Tabs: Claude Code, Cursor, Codex/Any, cURL)
+    // Universal Single-Protocol MCP Connect Card (1 URL -> Claude Code, T3 Code, Codex, OpenCode, Pi, Cursor, Any MCP)
     const toggleMcpCard = () => {
       document.getElementById('mcpCalloutCard').classList.toggle('hidden');
       this.#renderMcpSnippet();
       this.#syncFloatingExcludedRects();
     };
-    document.getElementById('mcpAgentTabs')?.addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-magent]');
-      if (!b) return;
-      this.activeMcpAgent = b.dataset.magent;
-      document.querySelectorAll('#mcpAgentTabs button').forEach((btn) => btn.classList.toggle('active', btn === b));
-      this.#renderMcpSnippet();
-    });
     document.getElementById('btnOpenMcpModal').addEventListener('click', toggleMcpCard);
     document.getElementById('btnInspConnectAgent').addEventListener('click', toggleMcpCard);
     document.getElementById('btnHomeMcp').addEventListener('click', () => {
@@ -1006,10 +990,19 @@ class PaperApp {
       this.#syncFloatingExcludedRects();
     });
     document.getElementById('btnCopyMcpUrl').addEventListener('click', () => {
-      navigator.clipboard?.writeText(document.getElementById('mcpEndpointPill').textContent);
+      const url = this.mcpEndpointUrl || 'http://127.0.0.1:4318/mcp';
+      navigator.clipboard?.writeText(url);
       document.getElementById('btnCopyMcpUrl').textContent = 'Copied!';
-      this.showToast('Copied MCP agent config');
-      setTimeout(() => { document.getElementById('btnCopyMcpUrl').textContent = 'Copy config'; }, 1200);
+      this.showToast(`Copied universal MCP URL: ${url}`);
+      setTimeout(() => { document.getElementById('btnCopyMcpUrl').textContent = 'Copy URL'; }, 1200);
+    });
+    document.getElementById('btnCopyMcpJson')?.addEventListener('click', () => {
+      const url = this.mcpEndpointUrl || 'http://127.0.0.1:4318/mcp';
+      const jsonCfg = JSON.stringify({ mcpServers: { 'paper-ipad': { type: 'http', url } } }, null, 2);
+      navigator.clipboard?.writeText(jsonCfg);
+      document.getElementById('btnCopyMcpJson').textContent = 'Copied!';
+      this.showToast('Copied universal MCP JSON config');
+      setTimeout(() => { document.getElementById('btnCopyMcpJson').textContent = 'Copy JSON'; }, 1200);
     });
 
     // Left Thumb Modifier Rail

@@ -104,6 +104,11 @@ final class LocalMCPServer {
                 return
             }
 
+            if raw.hasPrefix("GET /mcp ") || raw.hasPrefix("GET /mcp/") || raw.hasPrefix("GET /mcp?") {
+                self.sendJSON(connection, body: #"{"name":"paper-for-ipad","protocol":"mcp-streamable-http","jsonrpc":"2.0","endpoint":"/mcp","tools":["paper_get_tree","paper_write_html","paper_update_styles","paper_apply_shader"]}"#)
+                return
+            }
+
             guard let split = raw.range(of: "\r\n\r\n") else {
                 self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Missing HTTP body"}"#)
                 return
@@ -115,8 +120,8 @@ final class LocalMCPServer {
                 return
             }
 
-            // Universal MCP JSON-RPC 2.0 endpoint: POST /mcp (or POST /mcp )
-            if raw.hasPrefix("POST /mcp ") || raw.hasPrefix("POST /mcp?") {
+            // Universal MCP JSON-RPC 2.0 endpoint: POST /mcp (or /mcp/ or /) — works with Claude Code, T3 Code, Codex, OpenCode, Pi, Cursor, etc.
+            if raw.hasPrefix("POST /mcp ") || raw.hasPrefix("POST /mcp/ ") || raw.hasPrefix("POST /mcp?") || raw.hasPrefix("POST / ") {
                 self.handleMCPJsonRPC(json: json, connection: connection)
                 return
             }

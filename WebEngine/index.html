@@ -365,7 +365,7 @@
         <button data-newtok="letterSpacing">Letter spacing</button>
       </div>
 
-      <!-- Connect Agents with Paper MCP Callout Card (Works with ANY MCP Agent!) -->
+      <!-- Universal Single-Protocol Paper MCP Callout Card (1 Endpoint -> Every Agent) -->
       <div class="mcp-callout-card hidden" id="mcpCalloutCard">
         <div class="mcp-callout-banner">
           <span class="agent-badge light">✳</span>
@@ -373,17 +373,15 @@
           <span class="agent-badge coral">✺</span>
         </div>
         <div class="mcp-callout-body">
-          <h3>Connect any agent via Paper MCP</h3>
-          <p>Standard MCP JSON-RPC 2.0 on port 4318 — works with Claude Code, Cursor, Windsurf, Codex, Zed, VS Code, or any MCP client over Wi-Fi.</p>
-          <div class="mcp-agent-tabs" id="mcpAgentTabs">
-            <button class="active" data-magent="claude">Claude Code</button>
-            <button data-magent="cursor">Cursor / Windsurf</button>
-            <button data-magent="generic">Codex / Any</button>
-            <button data-magent="curl">cURL</button>
+          <h3>One Universal MCP Endpoint</h3>
+          <p>Standard <strong>MCP Streamable HTTP (JSON-RPC 2.0)</strong> running directly on your iPad. Paste this single URL into any coding agent over Wi-Fi:</p>
+          <div class="mcp-compat-chips">
+            <span>Claude Code</span><span>T3 Code</span><span>Codex</span><span>OpenCode</span><span>Pi</span><span>Cursor</span><span>Any MCP</span>
           </div>
-          <pre class="mcp-endpoint-pill" id="mcpEndpointPill">http://127.0.0.1:4318/mcp</pre>
+          <div class="mcp-endpoint-pill" id="mcpEndpointPill">http://127.0.0.1:4318/mcp</div>
           <div class="mcp-callout-actions">
-            <button class="p-btn-secondary" id="btnCopyMcpUrl">Copy config</button>
+            <button class="p-btn-primary" id="btnCopyMcpUrl">Copy URL</button>
+            <button class="p-btn-secondary" id="btnCopyMcpJson">Copy JSON</button>
             <button class="p-btn-ghost" id="btnDismissMcp">Done</button>
           </div>
         </div>

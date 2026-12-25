@@ -43,6 +43,7 @@
 }
 
 body[data-theme="dark"] {
+  color-scheme: dark;
   --c-canvas: #282828;
   --c-panel: #202022;
   --c-panel-sub: #262629;
@@ -1209,35 +1210,25 @@ button, input, select { font-family: inherit; }
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 356px;
+  width: min(356px, calc(100% - 28px));
   border-radius: 14px;
   background: var(--c-panel);
   box-shadow: var(--c-shadow);
   overflow: hidden;
   z-index: 36;
 }
-.mcp-agent-tabs {
+.mcp-compat-chips {
   display: flex;
-  gap: 3px;
-  padding: 2px;
-  border-radius: 7px;
-  background: var(--c-seg);
+  flex-wrap: wrap;
+  gap: 4px;
 }
-.mcp-agent-tabs button {
-  flex: 1;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
+.mcp-compat-chips span {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--c-seg);
   color: var(--c-ink-2);
   font-size: 10px;
-  font-weight: 600;
-  padding: 5px 4px;
-  cursor: pointer;
-}
-.mcp-agent-tabs button.active {
-  background: var(--c-seg-on);
-  color: var(--c-ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  font-weight: 500;
 }
 
 /* Multi-Project Home Section Labels & Delete Pill */
@@ -1568,19 +1559,22 @@ body[data-theme="dark"] .mcp-callout-banner {
 .mcp-callout-body h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.015em; }
 .mcp-callout-body p { font-size: 12px; line-height: 1.45; color: var(--c-ink-2); }
 .mcp-endpoint-pill {
-  padding: 7px 9px;
-  border-radius: 7px;
+  padding: 8px 10px;
+  border-radius: 8px;
   background: var(--c-input);
   border: 1px solid var(--c-input-b);
   font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 1.4;
+  font-size: 11px;
+  line-height: 1.45;
   color: var(--c-row-blue-ink);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
-  word-break: break-all;
+  word-break: break-word;
+  max-width: 100%;
   user-select: text;
 }
-.mcp-callout-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.mcp-callout-actions { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.mcp-callout-actions .p-btn-ghost { margin-left: auto; }
 
 /* Force-to-Drill Breadcrumb */
 .drill-popover {
