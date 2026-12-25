@@ -18,12 +18,16 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 - **3D Z-Depth CSS X-Ray:** Hover your Pencil 2 from ~10mm down toward ~2mm over any card (`Barley` or `PlantCard`) -> dashed blue outline, padding tint, `gap`, and `oklch(...)` token pills fade in before glass contact, with **no floating circle** and **no tap stutter**.
 - **Selection Behavior:** Tapping an element locks a solid blue (or magenta for Components) selection box with 4 corner handles so you can edit it in the Right Inspector. Tap empty grey canvas to deselect and reveal the **Page background color** + **Connect your agent (MCP)** inspector.
 
-## 3. Direct Manipulation & All Creation Tools
+## 3. Direct Manipulation, Smart Snap Guides & All Creation Tools
+- **Smart Magnetic Alignment Guides:** Drag any artboard by its title or background near another artboard’s edge or center -> it magnetically snaps with a subtle micro-audio click and shows crisp magenta alignment hairlines.
+- **Floating Touch Action Bar (`↑`, `↓`, `Dup`, `Delete`):** Whenever any element or artboard is selected, a compact bar appears right above the selection box so you can reorder Flexbox children (`↑` / `↓`), duplicate, or delete without needing a keyboard. You can also tap `↑` / `↓` directly on the selected row in the Left **Layers** panel.
 - **Corner Resize:** Select any card or frame -> drag any of the **4 white corner handles** to resize live. Turn on **Lock** on the floating modifier bar to preserve aspect ratio while resizing.
 - **Artboard Tool** *(4th icon down — dashed corners)*: Drag on empty grey canvas to draw a new Paper Artboard.
 - **Frame Tool** *(5th icon down — square)*: Drag inside an artboard (or on empty canvas) to insert a nested Flexbox container.
 - **Text Tool (`Aa`) & Inline Editing:** Tap anywhere with the `Aa` tool to place a text layer and type immediately—or **double-tap any existing text** (like `"Writing that feels like thinking."`) in Select mode to edit it directly on the canvas.
 - **Comment Tool** *(speech bubble with `+`)*: Tap on any card to drop a numbered **Comment Pin**. Type a note (e.g., *"fluted glass and dark card"*) and tap **Apply with MCP** to execute it live on that card.
+- **Import Photo Tool** *(landscape photo icon)*: Opens iPadOS’s native Photo Library picker (`PHPicker`) and drops the chosen photo directly into your selected artboard (or as a new Photo Frame).
+- **Paste HTML / SVG Tool** *(clipboard icon)*: Copies any `<svg>`, HTML snippet, or text from your iPad clipboard directly onto the canvas as editable layers.
 - **Duplicate (`Dup`) & Draggable Modifier Bar:** Grab the **6-dot grip** at the top of the floating `Lock / Dup / MCP / Wheel / Undo / Redo` bar to move it anywhere on screen. Tap **Dup** to clone the selected element or artboard.
 
 ## 4. Paper Shaders (8 Zero-Dep WebGL2 Shaders) + Pencil 2 Tilt & Azimuth
@@ -44,14 +48,21 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 - **Shadow & Blur:** Adjust **Shadow (`None / Soft / Deep`)** and the **Blur** slider under the Shadow/Filters section.
 - **Code Drawer:** Tap the **`</>`** icon at the bottom of the vertical tool rail to inspect and copy live **JSX + Tailwind**, **Source `.html`**, **Raw CSS**, or **Paper MCP JSON**.
 
-## 6. Sketch-to-DOM & Quick Tool Wheel
+## 6. Smarter Sketch-to-DOM & Quick Tool Wheel
 - Tap the **Pen Nib icon** (*Sketch — Draw Boxes & Splits*) on the vertical rail:
-  - **Box** on empty canvas -> snaps into a real white Flexbox Artboard.
+  - **Box on empty canvas** -> snaps into a real white Flexbox Artboard.
+  - **Box drawn inside an existing card** -> auto-nests a crisp **Nested Flex Card** inside that artboard.
   - **Straight vertical/horizontal slash** inside a card -> splits into 2 Flexbox columns or rows.
   - **Small flat horizontal oval** inside a card -> inserts a crisp `Continue →` Button pill.
+  - **Small closed circle** inside a card -> drops in a circular **Avatar** badge.
+  - **Wavy horizontal squiggle** inside a card -> drops in a real **Text Paragraph** block.
 - Tap **Wheel** on the floating bar (or **Double-Tap** the flat side of Apple Pencil 2 once enabled in *iPadOS Settings → Apple Pencil → Double Tap*) to pop the spring Radial Tool Wheel.
 
-## 7. Live Mac-to-iPad Paper MCP Streaming (Claude Code / Cursor)
+## 7. Auto-Save & Apple Files Persistence
+- Every edit auto-saves after ~450ms to `Documents/PaperProjects/<ProjectName>/` as both `index.html` (plain HTML you can inspect in the **Apple Files** app under *On My iPad → Paper*) and `project.paper.json`.
+- Force-quit and reopen Paper — your artboards, edits, pages, and theme automatically restore where you left off.
+
+## 8. Live Mac-to-iPad Paper MCP Streaming (Claude Code / Cursor)
 1. Tap **`MCP live`** in the bottom-left footer of Paper on your iPad to see your iPad’s LAN URL (e.g. `http://192.168.1.42:4318/mcp`).
 2. **Quick terminal smoke test from your Mac:**
    ```bash
