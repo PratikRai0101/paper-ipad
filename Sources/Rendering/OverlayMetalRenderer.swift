@@ -117,7 +117,7 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
             onMeasuredHz?(smoothedHz)
         }
 
-        let hasContent = hoverActive || !strokePoints.isEmpty || activeForce > 0.02
+        let hasContent = !strokePoints.isEmpty || activeForce > 0.02
         if hasContent {
             needsClearPass = true
             mtkView?.draw()
@@ -161,22 +161,7 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
             appendRibbon(points: [last] + predictedPoints, scale: scale, halfWidth: 1.8 * scale, color: predictedBlue, into: &verts)
         }
 
-        // 2. M2 3D Z-Depth Hover Concentric Reticle & Azimuth Ray
-        if hoverActive {
-            let cx = Float(hoverPoint.x) * scale
-            let cy = Float(hoverPoint.y) * scale
-            let outerR = Float(11.0 + hoverZOffset * 26.0) * scale
-            let ringAlpha = Float(max(0.28, 1.0 - hoverZOffset * 0.55))
-            let ringCol = SIMD4<Float>(0.298, 0.557, 0.937, ringAlpha)
-            appendRing(cx: cx, cy: cy, radius: outerR, thickness: 1.5 * scale, color: ringCol, into: &verts)
-            appendRing(cx: cx, cy: cy, radius: 4.0 * scale, thickness: 1.8 * scale, color: SIMD4<Float>(1, 1, 1, 0.95), into: &verts)
-
-            let ax = cx + cos(Float(hoverAzimuth)) * (outerR + 8 * scale)
-            let ay = cy + sin(Float(hoverAzimuth)) * (outerR + 8 * scale)
-            appendSegment(p0: SIMD2(cx, cy), p1: SIMD2(ax, ay), halfWidth: 1.0 * scale, color: SIMD4<Float>(0.506, 0.675, 0.925, 0.55), into: &verts)
-        }
-
-        // 3. Force-to-Drill Pressure Ring
+        // 2. Force-to-Drill Pressure Ring (Hover visuals are rendered cleanly in CSS X-Ray without a floating Metal circle)
         if activeForce > 0.05 {
             let cx = Float(hoverPoint.x) * scale
             let cy = Float(hoverPoint.y) * scale

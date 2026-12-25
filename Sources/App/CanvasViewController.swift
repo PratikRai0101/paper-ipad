@@ -17,6 +17,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private var mcpEndpointURL: String = "http://127.0.0.1:4318/mcp/write_html"
     private var isWebReady = false
     private var lastHoverPoint: CGPoint = CGPoint(x: 540, y: 380)
+    private var lastHoverDispatchTime: CFTimeInterval = 0
     private var lastPanTranslation: CGPoint = .zero
 
     override var prefersStatusBarHidden: Bool { true }
@@ -127,11 +128,6 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         let pt = gr.location(in: view)
         lastHoverPoint = pt
 
-        let zOffset = gr.zOffset
-        let altitudeDeg = gr.altitudeAngle * 180.0 / .pi
-        let azimuthRad = gr.azimuthAngle(in: view)
-        let azimuthDeg = azimuthRad * 180.0 / .pi
-
         let phase: String
         switch gr.state {
         case .began: phase = "began"
@@ -139,11 +135,18 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         default: phase = "ended"
         }
 
-        let active = (phase != "ended")
-        metalRenderer?.hoverActive = active
-        metalRenderer?.hoverPoint = pt
-        metalRenderer?.hoverZOffset = zOffset
-        metalRenderer?.hoverAzimuth = azimuthRad
+        // Coalesce hover IPC to ~60Hz (16ms) so WebKit's main thread never stutters on taps,
+        // while always delivering .began and .ended immediately so nothing ever sticks.
+        let now = CACurrentMediaTime()
+        if phase == "moved" && (now - lastHoverDispatchTime) < 0.016 {
+            return
+        }
+        lastHoverDispatchTime = now
+
+        let zOffset = gr.zOffset
+        let altitudeDeg = gr.altitudeAngle * 180.0 / .pi
+        let azimuthRad = gr.azimuthAngle(in: view)
+        let azimuthDeg = azimuthRad * 180.0 / .pi
 
         pencilDidHover(point: pt, zOffset: zOffset, altitudeDeg: altitudeDeg, azimuthDeg: azimuthDeg, phase: phase)
     }
