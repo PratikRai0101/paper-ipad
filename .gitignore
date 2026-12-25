@@ -1,0 +1,13 @@
+# macOS & Xcode
+.DS_Store
+PaperPad.xcodeproj/
+DerivedData/
+build/
+*.xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+
+# Local reference scrapes (not committed)
+designs/ref/
+designs/paper-apple-touch-icon.png
