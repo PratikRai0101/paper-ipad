@@ -126,6 +126,20 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         setupRootHardwareGestures()
         startMCPServer()
         loadWebEngine()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleWillEnterForeground() {
+        mcpServer.restartIfNeeded()
     }
 
     private func setupWebView() {
@@ -158,7 +172,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         metalRenderer = OverlayMetalRenderer(mtkView: metalView)
         metalRenderer?.onMeasuredHz = { [weak self] hz in
             guard let self, self.isWebReady else { return }
-            let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(\(String(format: "%.1f", hz)), \(self.jsString(self.mcpEndpointURL)), \(self.jsString(self.mcpServer.sessionToken)));"
+            let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(\(String(format: "%.1f", hz)), \(self.jsString(self.mcpEndpointURL)), \(self.jsString(self.mcpServer.sessionToken)), \(self.mcpServer.isListening ? "true" : "false"));"
             self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
 
@@ -361,6 +375,13 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     }
 
     private func startMCPServer() {
+        mcpServer.onStateChanged = { [weak self] isLive, url in
+            guard let self else { return }
+            self.mcpEndpointURL = url
+            guard self.isWebReady else { return }
+            let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(self.jsString(url)), \(self.jsString(self.mcpServer.sessionToken)), \(isLive ? "true" : "false"));"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
         mcpEndpointURL = mcpServer.start()
         mcpServer.onWriteHTML = { [weak self] id, name, html in
             guard let self else { return }
@@ -368,17 +389,37 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             let js = "window.__paperBridge && window.__paperBridge.mcpUpsertHtml(\(self.jsString(id)), \(self.jsString(name)), \(self.jsString(html)));"
             self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
-        mcpServer.onUpdateStyles = { [weak self] nodeId, stylesJSON in
-            guard let self else { return }
-            self.audioEngine.play(.snap)
-            let js = "window.__paperBridge && window.__paperBridge.mcpUpdateStyles(\(self.jsString(nodeId)), \(stylesJSON));"
-            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        mcpServer.onUpdateStyles = { [weak self] nodeId, stylesJSON, completion in
+            guard let self, self.isWebReady else {
+                completion(false, "Canvas not ready")
+                return
+            }
+            let js = "window.__paperBridge ? window.__paperBridge.mcpUpdateStyles(\(self.jsString(nodeId)), \(stylesJSON)) : false"
+            self.webView.evaluateJavaScript(js) { result, _ in
+                let ok = (result as? Bool) ?? false
+                if ok {
+                    self.audioEngine.play(.snap)
+                    completion(true, "ok")
+                } else {
+                    completion(false, "Node not found: \(nodeId)")
+                }
+            }
         }
-        mcpServer.onApplyShader = { [weak self] nodeId, shader, angle, tilt in
-            guard let self else { return }
-            self.audioEngine.play(.commit)
-            let js = "window.__paperBridge && window.__paperBridge.mcpApplyShader(\(self.jsString(nodeId)), \(self.jsString(shader)), \(angle), \(tilt));"
-            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        mcpServer.onApplyShader = { [weak self] nodeId, shader, angle, tilt, completion in
+            guard let self, self.isWebReady else {
+                completion(false, "Canvas not ready")
+                return
+            }
+            let js = "window.__paperBridge ? window.__paperBridge.mcpApplyShader(\(self.jsString(nodeId)), \(self.jsString(shader)), \(angle), \(tilt)) : false"
+            self.webView.evaluateJavaScript(js) { result, _ in
+                let ok = (result as? Bool) ?? false
+                if ok {
+                    self.audioEngine.play(.commit)
+                    completion(true, "ok")
+                } else {
+                    completion(false, "Node not found: \(nodeId)")
+                }
+            }
         }
         mcpServer.onGetTree = { [weak self] completion in
             guard let self, self.isWebReady else {
@@ -413,10 +454,27 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         webView.load(URLRequest(url: url))
     }
 
-    // MARK: - WKNavigationDelegate
+    // MARK: - WKNavigationDelegate (Lock WKWebView strictly to paper-app:// so artboard links can NEVER hijack the native bridge!)
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        let scheme = (url.scheme ?? "").lowercased()
+        if scheme == WebEngineSchemeHandler.scheme || scheme == "about" {
+            decisionHandler(.allow)
+            return
+        }
+        // Open external http(s) links safely in Safari outside WKWebView (never give external origins window.webkit.messageHandlers!)
+        if (scheme == "https" || scheme == "http"), navigationAction.navigationType == .linkActivated {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        }
+        decisionHandler(.cancel)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isWebReady = true
-        let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)), \(jsString(mcpServer.sessionToken)));"
+        let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)), \(jsString(mcpServer.sessionToken)), \(mcpServer.isListening ? "true" : "false"));"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
@@ -431,7 +489,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         switch type {
         case "engineReady":
             isWebReady = true
-            let metricsJS = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)), \(jsString(mcpServer.sessionToken)));"
+            let metricsJS = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)), \(jsString(mcpServer.sessionToken)), \(mcpServer.isListening ? "true" : "false"));"
             webView.evaluateJavaScript(metricsJS, completionHandler: nil)
             if let savedJSON = projectStore.loadLastProjectState() {
                 let restoreJS = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(savedJSON)));"

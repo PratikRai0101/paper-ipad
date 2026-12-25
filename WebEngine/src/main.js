@@ -7,7 +7,7 @@
 import { PaperShaderEngine } from './shaders/gl-engine.js';
 import { PaperScene } from './scene.js';
 import { PencilTools } from './tools.js';
-import { extractSelectionColors, rgbToHex, serializeCode } from './codegen.js';
+import { escapeHtml, extractSelectionColors, rgbToHex, serializeCode } from './codegen.js';
 
 class PaperApp {
   constructor() {
@@ -65,11 +65,16 @@ class PaperApp {
     this._saveTimer = setTimeout(() => {
       const name = document.getElementById('docName')?.textContent?.trim() || 'Barley';
       this.pageSnapshots[this.activePage] = this.worldEl.innerHTML;
+      const pageMeta = [...document.querySelectorAll('#pagesList .page-row')].map((r) => ({
+        id: r.dataset.page,
+        title: r.querySelector('.row-left span')?.textContent?.trim() || r.dataset.page
+      }));
       const payload = {
         version: 1,
         name,
         theme: document.body.dataset.theme || 'light',
         activePage: this.activePage,
+        pageMeta,
         pages: this.pageSnapshots,
         tokens: this.scene.tokens
       };
@@ -98,6 +103,23 @@ class PaperApp {
     } catch {}
   }
 
+  #rebuildPagesList(pageMeta) {
+    const list = document.getElementById('pagesList');
+    if (!list) return;
+    const rows = (Array.isArray(pageMeta) && pageMeta.length)
+      ? pageMeta
+      : [{ id: 'page1', title: 'Page 1' }, { id: 'page2', title: 'Shader Kit' }];
+    list.innerHTML = rows.map((p) => `
+      <button class="page-row ${p.id === this.activePage ? 'active' : ''}" data-page="${escapeHtml(p.id)}">
+        <span class="row-left">
+          <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="2" y="2.2" width="10" height="9.6" rx="1.6" stroke="currentColor" stroke-width="1.2" /></svg>
+          <span>${escapeHtml(p.title)}</span>
+        </span>
+        <svg class="page-check" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L5 8.6L9.6 3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+    `).join('');
+  }
+
   restoreProjectState(stateJSON) {
     const prevAllow = this._allowAutoSave;
     this._allowAutoSave = false;
@@ -105,6 +127,8 @@ class PaperApp {
     try {
       const data = JSON.parse(stateJSON);
       if (!data || !data.pages) return;
+      // Clear undo/redo history so previous project states can NEVER leak into this project!
+      this.scene.clearHistory();
       if (data.name) document.getElementById('docName').textContent = data.name;
       if (data.theme) document.body.dataset.theme = data.theme;
       if (Array.isArray(data.tokens) && data.tokens.length) {
@@ -114,9 +138,10 @@ class PaperApp {
       }
       this.pageSnapshots = data.pages;
       this.activePage = data.activePage || 'page1';
-      document.querySelectorAll('#pagesList .page-row').forEach((r) => r.classList.toggle('active', r.dataset.page === this.activePage));
+      this.#rebuildPagesList(data.pageMeta);
       const html = this.pageSnapshots[this.activePage];
-      if (html) {
+      // Explicitly allow empty-string pages (`typeof html === 'string'`) so emptied projects never show the previous project!
+      if (typeof html === 'string') {
         this.worldEl.innerHTML = html;
         this.scene.rehydrateCanvases();
         this.scene.select(this.worldEl.querySelector('.paper-artboard'));
@@ -368,11 +393,16 @@ class PaperApp {
     clearTimeout(this._saveTimer);
     const name = document.getElementById('docName')?.textContent?.trim() || 'Barley';
     this.pageSnapshots[this.activePage] = this.worldEl.innerHTML;
+    const pageMeta = [...document.querySelectorAll('#pagesList .page-row')].map((r) => ({
+      id: r.dataset.page,
+      title: r.querySelector('.row-left span')?.textContent?.trim() || r.dataset.page
+    }));
     const payload = {
       version: 1,
       name,
       theme: document.body.dataset.theme || 'light',
       activePage: this.activePage,
+      pageMeta,
       pages: this.pageSnapshots,
       tokens: this.scene.tokens
     };
@@ -583,15 +613,16 @@ class PaperApp {
     const buildCardsHTML = (list) => list.map((p, idx) => {
       const dt = new Date(p.updatedAt || Date.now());
       const stamp = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const safeName = escapeHtml(p.name);
       const previewMarkup = p.thumbnail
-        ? `<div class="project-preview saved-thumb-wrap"><img class="saved-thumb-img" src="${p.thumbnail}" alt="${p.name}" /></div>`
+        ? `<div class="project-preview saved-thumb-wrap"><img class="saved-thumb-img" src="${escapeHtml(p.thumbnail)}" alt="${safeName}" /></div>`
         : `<div class="project-preview saved-live-wrap ${p.theme === 'dark' ? 'is-dark' : ''}" data-live-prev-idx="${idx}"><div class="saved-live-world"></div></div>`;
       return `
-        <div class="project-card" data-saved-project="${p.name}">
-          <button class="project-del-btn" data-del-project="${p.name}" title="Delete Project">×</button>
+        <div class="project-card" data-saved-project="${safeName}">
+          <button class="project-del-btn" data-del-project="${safeName}" title="Delete Project">×</button>
           ${previewMarkup}
           <div class="project-meta">
-            <strong>${p.name}</strong>
+            <strong>${safeName}</strong>
             <span>On My iPad · ${stamp}</span>
           </div>
         </div>
@@ -640,6 +671,25 @@ class PaperApp {
           if (del) {
             e.stopPropagation();
             const name = del.dataset.delProject;
+            // Two-tap inline confirmation prevents accidental project deletion!
+            if (del.dataset.confirming !== '1') {
+              del.dataset.confirming = '1';
+              del.textContent = 'Del?';
+              del.style.width = 'auto';
+              del.style.padding = '0 8px';
+              del.style.background = '#E04B4B';
+              clearTimeout(del._confirmTimer);
+              del._confirmTimer = setTimeout(() => {
+                if (del.isConnected) {
+                  del.dataset.confirming = '0';
+                  del.textContent = '×';
+                  del.style.width = '';
+                  del.style.padding = '';
+                  del.style.background = '';
+                }
+              }, 2600);
+              return;
+            }
             window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'deleteProject', name });
             this.showToast(`Deleted "${name}"`);
             return;
@@ -769,7 +819,7 @@ class PaperApp {
       const moveBtns = isSel
         ? `<span class="layer-row-actions"><span class="layer-mini-act" data-lmove="up" title="Move Up">↑</span><span class="layer-mini-act" data-lmove="down" title="Move Down">↓</span></span>`
         : '';
-      return `<button class="${cls}" style="padding-left:${padLeft}px" data-lid="${item.id}"><span>${glyph}</span><span>${item.label}</span>${moveBtns}</button>`;
+      return `<button class="${cls}" style="padding-left:${padLeft}px" data-lid="${escapeHtml(item.id)}"><span>${glyph}</span><span>${escapeHtml(item.label)}</span>${moveBtns}</button>`;
     }).join('');
 
     container.querySelectorAll('.layer-row').forEach((btn) => {
@@ -1055,19 +1105,34 @@ class PaperApp {
           this._pendingTemplateKey = key;
           window.webkit.messageHandlers.paperNative.postMessage({ type: 'openProject', name });
         } else {
+          this.scene.clearHistory();
           document.getElementById('docName').textContent = name;
+          this.pageSnapshots = {};
+          this.activePage = 'page1';
+          this.#rebuildPagesList(null);
           this.scene.seedWorkspace(key);
           this.fitWorkspace();
         }
       });
     });
     document.getElementById('btnNewFile').addEventListener('click', () => {
-      const name = `Untitled ${Math.floor(10 + Math.random() * 89)}`;
+      // Pick guaranteed-unique sequential name so new files NEVER overwrite existing projects
+      const existingNames = new Set((this._savedProjectsCache || []).map((p) => String(p.name || '').toLowerCase()));
+      const curDoc = document.getElementById('docName')?.textContent?.trim()?.toLowerCase();
+      if (curDoc) existingNames.add(curDoc);
+      let idx = 1;
+      while (existingNames.has(`untitled ${idx}`)) idx += 1;
+      const name = `Untitled ${idx}`;
+
+      this.scene.clearHistory();
       document.getElementById('docName').textContent = name;
       this.pageSnapshots = {};
       this.activePage = 'page1';
+      this.#rebuildPagesList(null);
       this.worldEl.innerHTML = '';
+      this.shaderEngine.pruneDisconnected();
       this.scene.createArtboardAt(120, 80, 420, 320, name);
+      this.scene.clearHistory(); // New file starts with a clean undo stack
       this.fitWorkspace();
       document.getElementById('projectsHome').classList.add('hidden');
       document.getElementById('paperEditor').classList.remove('hidden');
@@ -1174,10 +1239,11 @@ class PaperApp {
     const switchPage = (pageId) => {
       if (pageId === this.activePage) return;
       this.pageSnapshots[this.activePage] = this.worldEl.innerHTML;
+      this.scene.clearHistory(); // Keep per-page undo isolated (prevents cross-page undo leaks)
       this.activePage = pageId;
       document.querySelectorAll('#pagesList .page-row').forEach((r) => r.classList.toggle('active', r.dataset.page === pageId));
 
-      if (this.pageSnapshots[pageId]) {
+      if (typeof this.pageSnapshots[pageId] === 'string') {
         this.worldEl.innerHTML = this.pageSnapshots[pageId];
         this.scene.rehydrateCanvases();
         this.scene.select(this.worldEl.querySelector('.paper-artboard'));
@@ -1500,11 +1566,21 @@ class PaperApp {
       setTimeout(() => { document.getElementById('btnCopyCode').textContent = 'Copy'; }, 1000);
     });
 
-    // Inspector Bindings
+    // Inspector Bindings (records one undo snapshot per editing gesture!)
+    let inspSnapKey = '';
     const bindStyle = (id, fn) => {
-      document.getElementById(id).addEventListener('input', (e) => {
+      const inp = document.getElementById(id);
+      if (!inp) return;
+      inp.addEventListener('change', () => { inspSnapKey = ''; });
+      inp.addEventListener('blur', () => { inspSnapKey = ''; });
+      inp.addEventListener('input', (e) => {
         const sel = this.scene.selectedEl;
         if (!sel) return;
+        const key = `${id}:${sel.dataset.nodeId || ''}`;
+        if (inspSnapKey !== key) {
+          inspSnapKey = key;
+          this.scene.snapshot();
+        }
         fn(sel, e.target.value, e.target.checked);
         this.onSceneMutated();
       });
@@ -2250,9 +2326,11 @@ class PaperApp {
       if (pendingDragAb && Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
         dragArtboard = pendingDragAb;
         pendingDragAb = null;
+        this.scene.snapshot();
         this.scene.select(dragArtboard);
       }
       if (dragArtboard) {
+        if (!dragMoved) this.scene.snapshot();
         dragMoved = true;
         let nx = Math.round(origTx + (e.clientX - startX) / this.camera.scale);
         let ny = Math.round(origTy + (e.clientY - startY) / this.camera.scale);
@@ -2440,14 +2518,14 @@ class PaperApp {
   /** Native Swift + Metal 120Hz Bridge Contract */
   #exposeNativeBridge() {
     window.__paperBridge = {
-      setNativeMetrics: (hz, mcpUrl, mcpToken) => {
+      setNativeMetrics: (hz, mcpUrl, mcpToken, mcpLive = true) => {
         this.nativeHz = hz;
         document.getElementById('hudHz').textContent = `${Math.round(hz)}Hz`;
         if (mcpToken) this.mcpSessionToken = mcpToken;
         if (mcpUrl) {
           this.mcpEndpointUrl = mcpUrl;
           this.#renderMcpSnippet();
-          document.getElementById('mcpFootLabel').textContent = 'MCP live';
+          document.getElementById('mcpFootLabel').textContent = mcpLive ? 'MCP live' : 'MCP offline';
         }
       },
       receiveProjectsList: (listJSON) => this.renderSavedProjectsList(listJSON),
@@ -2461,11 +2539,13 @@ class PaperApp {
         this.stageEl.classList.remove('capturing-thumb');
       },
       openNewProject: (name) => {
+        this.scene.clearHistory();
         document.getElementById('docName').textContent = name;
         const key = this._pendingTemplateKey || (name === 'Sunlight App' ? 'sunlight' : (name === 'Shader Kit' ? 'shaders' : 'barley'));
         this._pendingTemplateKey = null;
         this.pageSnapshots = {};
         this.activePage = 'page1';
+        this.#rebuildPagesList(null);
         this.scene.seedWorkspace(key);
         this.fitWorkspace();
         this.#saveCurrentProjectNow();
@@ -2520,37 +2600,49 @@ class PaperApp {
       },
       showToast: (msg) => this.showToast(msg),
       mcpUpsertHtml: (id, name, html) => {
+        const t0 = performance.now();
         this.scene.upsertHtmlArtboard(id, name, html);
+        const ms = (performance.now() - t0).toFixed(1);
         const traceCard = document.getElementById('mcpTraceCard');
+        const head = traceCard?.querySelector('.mcp-trace-head span');
+        if (head) head.textContent = 'PAPER MCP · LIVE STREAM';
         traceCard.classList.remove('hidden');
         document.getElementById('mcpTraceLines').innerHTML = `
-          <div>✓ mcp.write_html("${name}") · live</div>
-          <div>✓ layout_reflow() · 1.2ms</div>
+          <div>✓ mcp.write_html("${escapeHtml(name)}") · ${ms}ms</div>
+          <div>✓ sanitized DOM live</div>
         `;
       },
       mcpUpdateStyles: (nodeId, styles) => {
-        const el = this.worldEl.querySelector(`[data-node-id="${nodeId}"]`) || this.scene.selectedEl;
-        if (!el || !styles) return false;
+        if (!nodeId || !styles) return false;
+        const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(nodeId)) : String(nodeId).replace(/"/g, '\\"');
+        const el = this.worldEl.querySelector(`[data-node-id="${esc}"]`);
+        if (!el) return false;
         this.scene.snapshot();
         Object.assign(el.style, styles);
         this.scene.select(el);
         const traceCard = document.getElementById('mcpTraceCard');
+        const head = traceCard?.querySelector('.mcp-trace-head span');
+        if (head) head.textContent = 'PAPER MCP · LIVE STREAM';
         traceCard.classList.remove('hidden');
         document.getElementById('mcpTraceLines').innerHTML = `
-          <div>✓ mcp.update_styles("${el.dataset.label || nodeId}")</div>
-          <div>✓ keys: ${Object.keys(styles).join(', ')}</div>
+          <div>✓ mcp.update_styles("${escapeHtml(el.dataset.label || nodeId)}")</div>
+          <div>✓ keys: ${escapeHtml(Object.keys(styles).join(', '))}</div>
         `;
         return true;
       },
       mcpApplyShader: (nodeId, shader, angle = 132, tilt = 58) => {
-        const el = this.worldEl.querySelector(`[data-node-id="${nodeId}"]`) || this.scene.selectedEl;
+        if (!nodeId) return false;
+        const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(nodeId)) : String(nodeId).replace(/"/g, '\\"');
+        const el = this.worldEl.querySelector(`[data-node-id="${esc}"]`);
         if (!el) return false;
         this.scene.applyShaderToNode(el, shader, angle, tilt);
         this.scene.select(el);
         const traceCard = document.getElementById('mcpTraceCard');
+        const head = traceCard?.querySelector('.mcp-trace-head span');
+        if (head) head.textContent = 'PAPER MCP · LIVE STREAM';
         traceCard.classList.remove('hidden');
         document.getElementById('mcpTraceLines').innerHTML = `
-          <div>✓ mcp.apply_shader("${shader}", { angle: ${Math.round(angle)} })</div>
+          <div>✓ mcp.apply_shader("${escapeHtml(shader)}", { angle: ${Math.round(angle)} })</div>
           <div>✓ WebGL2 live on iPad Pro</div>
         `;
         return true;
@@ -2644,7 +2736,7 @@ class PaperApp {
       if (tickCount % 15 === 0) {
         const displayHz = this.nativeHz > 0 ? Math.round(this.nativeHz) : Math.min(120, Math.round(1000 / Math.max(4, frameAvg)));
         document.getElementById('hudHz').textContent = `${displayHz}Hz`;
-        document.getElementById('hudMs').textContent = `${(glMs + 1.4).toFixed(1)}ms`;
+        document.getElementById('hudMs').textContent = `${glMs.toFixed(1)}ms`;
       }
       requestAnimationFrame(frame);
     };

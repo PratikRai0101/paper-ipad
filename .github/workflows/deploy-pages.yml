@@ -23,6 +23,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Syntax check & unit tests
+        run: |
+          node --check WebEngine/src/main.js WebEngine/src/scene.js WebEngine/src/tools.js WebEngine/src/codegen.js WebEngine/src/shaders/gl-engine.js scripts/paper-ipad-mcp.mjs
+          node --test tests/engine.test.mjs
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload WebEngine artifact

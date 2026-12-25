@@ -1,7 +1,16 @@
 /**
- * Zero-Loss Code Serializer & OKLCH Selection Colors Extractor
- * Produces JSX + Tailwind, plain .html source, Raw CSS, and Paper MCP JSON directly from live DOM.
+ * Full Code Serializer, HTML Escaper & True CSS Color 4 OKLCH Extractor
+ * Produces complete JSX + Tailwind, full plain .html source, Raw CSS, and Paper MCP JSON from live DOM.
  */
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export function rgbToHex(rgbStr) {
   if (!rgbStr || rgbStr === 'transparent' || rgbStr === 'rgba(0, 0, 0, 0)') return null;
@@ -11,22 +20,35 @@ export function rgbToHex(rgbStr) {
   return `#${toH(m[1])}${toH(m[2])}${toH(m[3])}`;
 }
 
-/** Approximate perceptual lightness/chroma/hue label for Paper Selection Colors */
+function srgbToLinear(c) {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+/** Exact CSS Color 4 / Björn Ottosson sRGB -> OKLCH conversion */
+export function rgbToOklch(r255, g255, b255) {
+  const lr = srgbToLinear(r255 / 255);
+  const lg = srgbToLinear(g255 / 255);
+  const lb = srgbToLinear(b255 / 255);
+
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+
+  const L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+  const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  const b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+
+  const C = Math.hypot(a, b);
+  let H = C < 1e-6 ? 0 : (Math.atan2(b, a) * 180) / Math.PI;
+  if (H < 0) H += 360;
+  return { L: Math.max(0, Math.min(1, L)), C, H };
+}
+
 export function rgbToOklchLabel(rgbStr) {
   const m = rgbStr && rgbStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-  if (!m) return 'oklch(0.95 0.01 95)';
-  const r = Number(m[1]) / 255, g = Number(m[2]) / 255, b = Number(m[3]) / 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  const l = (0.2126 * r + 0.7152 * g + 0.0722 * b);
-  const c = (max - min) * 0.28;
-  let h = 0;
-  if (max !== min) {
-    if (max === r) h = ((g - b) / (max - min)) * 60;
-    else if (max === g) h = (2 + (b - r) / (max - min)) * 60;
-    else h = (4 + (r - g) / (max - min)) * 60;
-    if (h < 0) h += 360;
-  }
-  return `${(l * 100).toFixed(1)}% ${c.toFixed(3)} ${h.toFixed(1)}°`;
+  if (!m) return '0.0% 0.000 0.0°';
+  const { L, C, H } = rgbToOklch(Number(m[1]), Number(m[2]), Number(m[3]));
+  return `${(L * 100).toFixed(1)}% ${C.toFixed(3)} ${H.toFixed(1)}°`;
 }
 
 export function extractSelectionColors(rootEl) {
@@ -75,6 +97,23 @@ function tailwindFromStyle(el) {
   return cls.join(' ');
 }
 
+function serializeJsxNode(el, depth = 0) {
+  const pad = '  '.repeat(depth);
+  const tag = el.tagName.toLowerCase();
+  const cls = tailwindFromStyle(el);
+  const clsAttr = cls ? ` className="${cls}"` : '';
+  const shaderLine = el.dataset.shader
+    ? `\n${pad}  <PaperShader type="${el.dataset.shader}" angle={${el.dataset.shaderAngle || 132}} tilt={${el.dataset.shaderTilt || 58}} />`
+    : '';
+  const children = [...el.children].filter((c) => !c.classList.contains('ab-label') && c.tagName !== 'CANVAS' && !c.dataset.shaderChip);
+  if (!children.length && !shaderLine) {
+    const txt = (el.textContent || '').trim();
+    return `${pad}<${tag}${clsAttr}>${escapeHtml(txt)}</${tag}>`;
+  }
+  const inner = children.map((c) => serializeJsxNode(c, depth + 1)).join('\n');
+  return `${pad}<${tag}${clsAttr}>${shaderLine}${inner ? `\n${inner}` : ''}\n${pad}</${tag}>`;
+}
+
 export function serializeCode(el, mode = 'tailwind') {
   if (!el) return '// Select any frame, component, or shader on the canvas.';
   const cs = getComputedStyle(el);
@@ -100,7 +139,7 @@ export function serializeCode(el, mode = 'tailwind') {
   if (mode === 'mcp') {
     const rect = el.getBoundingClientRect();
     return JSON.stringify({
-      tool: 'paper.update_styles',
+      tool: 'paper_update_styles',
       nodeId: el.dataset.nodeId,
       label,
       component: el.dataset.component === 'true',
@@ -120,24 +159,8 @@ export function serializeCode(el, mode = 'tailwind') {
   if (mode === 'html') {
     const clone = el.cloneNode(true);
     clone.querySelectorAll('.ab-label').forEach((n) => n.remove());
-    return `<!doctype html>\n<!-- Plain .html source of truth for ${label} -->\n${clone.outerHTML.slice(0, 1400)}`;
+    return `<!doctype html>\n<!-- Plain .html source for ${label.replace(/--/g, '')} -->\n${clone.outerHTML}`;
   }
 
-  // JSX + Tailwind (Default Paper export)
-  const cls = tailwindFromStyle(el);
-  const shaderLine = el.dataset.shader
-    ? `\n  <PaperShader type="${el.dataset.shader}" angle={${el.dataset.shaderAngle || 132}} tilt={${el.dataset.shaderTilt || 58}} />`
-    : '';
-  const childLines = [...el.children]
-    .filter((c) => !c.classList.contains('ab-label') && c.tagName !== 'CANVAS')
-    .slice(0, 6)
-    .map((c) => {
-      const ct = c.tagName.toLowerCase();
-      const ccls = tailwindFromStyle(c);
-      const txt = c.children.length === 0 ? c.textContent.trim().slice(0, 48) : '/* ... */';
-      return `  <${ct}${ccls ? ` className="${ccls}"` : ''}>${txt}</${ct}>`;
-    })
-    .join('\n');
-
-  return `<${tag} className="${cls}">${shaderLine}${childLines ? `\n${childLines}\n` : el.textContent.trim().slice(0, 64)}</${tag}>`;
+  return serializeJsxNode(el, 0);
 }

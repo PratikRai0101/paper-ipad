@@ -370,8 +370,33 @@ export class PaperShaderEngine {
     return inst;
   }
 
+  #releaseInstance(inst) {
+    if (!inst) return;
+    if (inst.gl) {
+      try {
+        Object.values(inst.programs || {}).forEach((rec) => {
+          if (rec?.prog) inst.gl.deleteProgram(rec.prog);
+        });
+        inst.gl.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch {}
+      inst.gl = null;
+      inst.programs = {};
+    }
+  }
+
   unregister(canvas) {
+    const inst = this.instances.get(canvas);
+    if (inst) this.#releaseInstance(inst);
     this.instances.delete(canvas);
+  }
+
+  pruneDisconnected() {
+    for (const [canvas, inst] of this.instances) {
+      if (!canvas.isConnected) {
+        this.#releaseInstance(inst);
+        this.instances.delete(canvas);
+      }
+    }
   }
 
   #applyTintHex(inst, hex) {
@@ -417,6 +442,7 @@ export class PaperShaderEngine {
     const vh = window.innerHeight || 1024;
     for (const [canvas, inst] of this.instances) {
       if (!canvas.isConnected) {
+        this.#releaseInstance(inst);
         this.instances.delete(canvas);
         continue;
       }

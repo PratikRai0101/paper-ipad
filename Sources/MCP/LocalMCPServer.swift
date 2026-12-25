@@ -4,26 +4,24 @@ import Security
 
 /// Embedded local HTTP + MCP Streamable HTTP (JSON-RPC 2.0) server running directly on the iPad (port 4318).
 ///
-/// Security:
-/// - Per-session random Bearer token (`Authorization: Bearer <token>`) required on all POST endpoints.
-/// - Host & Origin header validation prevents browser DNS-rebinding attacks from external pages.
-///
-/// MCP Tools:
-/// - `paper_get_tree`       — Full live DOM hierarchy, bounds, components, and shaders
-/// - `paper_get_selection`  — Current selected/force-drilled node + computed styles + live M2 Pencil hover state
-/// - `paper_write_html`     — Create or update a sanitized HTML/CSS Flexbox artboard on the canvas
-/// - `paper_update_styles`  — Mutate inline CSS styles on any node
-/// - `paper_apply_shader`   — Attach any of the 8 live WebGL2 Paper shaders with angle & tilt
+/// Reliability & Security:
+/// - Full HTTP/1.1 framing loop: reads arbitrarily fragmented TCP chunks until full `Content-Length` arrives (up to 4 MB).
+/// - Per-session cryptographic Bearer token (`Authorization: Bearer <token>`) required on all state/mutation routes.
+/// - Strict `Host` (valid loopback / RFC1918 IPv4 octets only) & `Origin` (`URL.host` exact match) checks prevent DNS rebinding.
+/// - Reports real `NWListener.State` (`.ready` vs `.failed`) and supports automatic restart after iPadOS backgrounding.
 final class LocalMCPServer {
     let port: UInt16
     let sessionToken: String
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.pratikrai.paperpad.mcp", qos: .userInitiated)
     private let mcpSessionId = UUID().uuidString.lowercased()
+    private let maxBodyBytes = 4 * 1024 * 1024
+    private(set) var isListening: Bool = false
 
+    var onStateChanged: ((_ isLive: Bool, _ endpointURL: String) -> Void)?
     var onWriteHTML: ((_ id: String, _ name: String, _ html: String) -> Void)?
-    var onUpdateStyles: ((_ nodeId: String, _ stylesJSON: String) -> Void)?
-    var onApplyShader: ((_ nodeId: String, _ shader: String, _ angle: Double, _ tilt: Double) -> Void)?
+    var onUpdateStyles: ((_ nodeId: String, _ stylesJSON: String, _ completion: @escaping (Bool, String) -> Void) -> Void)?
+    var onApplyShader: ((_ nodeId: String, _ shader: String, _ angle: Double, _ tilt: Double, _ completion: @escaping (Bool, String) -> Void) -> Void)?
     var onGetTree: ((_ completion: @escaping (String) -> Void) -> Void)?
     var onGetSelection: ((_ completion: @escaping (String) -> Void) -> Void)?
 
@@ -35,45 +33,78 @@ final class LocalMCPServer {
     private static func generateToken() -> String {
         var bytes = [UInt8](repeating: 0, count: 6)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        let hex = bytes.map { String(format: "%02x", $0) }.joined()
-        return "paper_\(hex)"
+        return "paper_" + bytes.map { String(format: "%02x", $0) }.joined()
     }
 
+    var currentEndpointURL: String {
+        let ip = Self.localWiFiIPAddress() ?? "127.0.0.1"
+        return "http://\(ip):\(port)/mcp"
+    }
+
+    @discardableResult
     func start() -> String {
+        stop()
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
+        let endpoint = currentEndpointURL
+
         guard let nwPort = NWEndpoint.Port(rawValue: port),
               let listener = try? NWListener(using: params, on: nwPort) else {
-            return "http://127.0.0.1:\(port)/mcp"
+            isListening = false
+            DispatchQueue.main.async { self.onStateChanged?(false, endpoint) }
+            return endpoint
         }
 
         self.listener = listener
+        listener.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                self.isListening = true
+                let liveURL = self.currentEndpointURL
+                DispatchQueue.main.async { self.onStateChanged?(true, liveURL) }
+            case .failed, .cancelled:
+                self.isListening = false
+                let url = self.currentEndpointURL
+                DispatchQueue.main.async { self.onStateChanged?(false, url) }
+            default:
+                break
+            }
+        }
         listener.newConnectionHandler = { [weak self] conn in
             self?.handle(connection: conn)
         }
         listener.start(queue: queue)
-        let ip = Self.localWiFiIPAddress() ?? "127.0.0.1"
-        return "http://\(ip):\(port)/mcp"
+        return endpoint
+    }
+
+    func restartIfNeeded() {
+        if !isListening || listener == nil {
+            _ = start()
+        }
     }
 
     func stop() {
         listener?.cancel()
         listener = nil
+        isListening = false
     }
 
     private func sendJSON(_ connection: NWConnection, status: String = "200 OK", body: String) {
+        let bodyData = Data(body.utf8)
         let http = """
         HTTP/1.1 \(status)\r
         Content-Type: application/json\r
         Mcp-Session-Id: \(mcpSessionId)\r
         Access-Control-Allow-Methods: GET, POST, OPTIONS\r
         Access-Control-Allow-Headers: Content-Type, Accept, Authorization, Mcp-Session-Id\r
-        Content-Length: \(body.utf8.count)\r
+        Content-Length: \(bodyData.count)\r
         Connection: close\r
         \r
-        \(body)
         """
-        connection.send(content: http.data(using: .utf8), completion: .contentProcessed { _ in
+        var packet = Data(http.utf8)
+        packet.append(bodyData)
+        connection.send(content: packet, completion: .contentProcessed { _ in
             connection.cancel()
         })
     }
@@ -98,33 +129,46 @@ final class LocalMCPServer {
         return map
     }
 
-    /// Validates Host (loopback or RFC1918 LAN IP) and rejects cross-origin browser requests (DNS rebinding guard).
+    /// Strict IPv4 validation — rejects DNS-rebinding hostnames like `10.evil.com` or `192.168.evil.com`.
+    private static func isStrictLocalOrPrivateHost(_ rawHost: String) -> Bool {
+        let bare = rawHost.components(separatedBy: ":").first?.lowercased() ?? ""
+        if bare == "localhost" || bare == "127.0.0.1" || bare == "[::1]" || bare == "::1" {
+            return true
+        }
+        let parts = bare.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        let octets = parts.compactMap { Int($0) }
+        guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else { return false }
+        if octets[0] == 10 { return true }
+        if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
+        if octets[0] == 192 && octets[1] == 168 { return true }
+        return false
+    }
+
+    /// Strict Host & Origin validation — rejects `http://localhost.evil.com` and `10.evil.com`.
     private func isAllowedHostAndOrigin(headers: [String: String]) -> Bool {
         if let origin = headers["origin"], !origin.isEmpty {
-            let lowered = origin.lowercased()
-            let allowedOrigin = lowered.hasPrefix("http://127.0.0.1") ||
-                lowered.hasPrefix("http://localhost") ||
-                lowered.hasPrefix("paper-app://")
-            if !allowedOrigin {
+            guard let url = URL(string: origin),
+                  let scheme = url.scheme?.lowercased() else {
+                return false
+            }
+            if scheme == "paper-app" {
+                // Bundled WKWebView origin allowed
+            } else if scheme == "http" || scheme == "https" {
+                guard let host = url.host?.lowercased(),
+                      host == "127.0.0.1" || host == "localhost" else {
+                    return false
+                }
+            } else {
                 return false
             }
         }
         if let host = headers["host"], !host.isEmpty {
-            let bare = host.components(separatedBy: ":").first?.lowercased() ?? ""
-            let isLocal = bare == "127.0.0.1" || bare == "localhost" ||
-                bare.hasPrefix("10.") || bare.hasPrefix("192.168.") ||
-                Self.isRFC1918ClassB(bare)
-            if !isLocal {
+            if !Self.isStrictLocalOrPrivateHost(host) {
                 return false
             }
         }
         return true
-    }
-
-    private static func isRFC1918ClassB(_ ip: String) -> Bool {
-        let parts = ip.split(separator: ".")
-        guard parts.count == 4, parts[0] == "172", let second = Int(parts[1]) else { return false }
-        return (16...31).contains(second)
     }
 
     private func isAuthorized(headers: [String: String]) -> Bool {
@@ -132,129 +176,187 @@ final class LocalMCPServer {
         return auth == "Bearer \(sessionToken)"
     }
 
+    /// Reads arbitrarily fragmented TCP chunks until full HTTP headers + `Content-Length` body are buffered.
     private func handle(connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 262_144) { [weak self] data, _, _, _ in
-            guard let self, let data, let raw = String(data: data, encoding: .utf8) else {
+        receiveNextChunk(connection: connection, buffer: Data())
+    }
+
+    private func receiveNextChunk(connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+            guard let self else {
+                connection.cancel()
+                return
+            }
+            var acc = buffer
+            if let data, !data.isEmpty {
+                acc.append(data)
+            }
+            if acc.count > self.maxBodyBytes + 32_768 {
+                self.sendJSON(connection, status: "413 Payload Too Large", body: #"{"ok":false,"error":"Request exceeds 4 MB limit"}"#)
+                return
+            }
+
+            let sep = Data("\r\n\r\n".utf8)
+            if let sepRange = acc.range(of: sep) {
+                let headerData = acc[..<sepRange.lowerBound]
+                let bodyData = acc[sepRange.upperBound...]
+                guard let headerStr = String(data: headerData, encoding: .utf8) else {
+                    self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Malformed HTTP headers"}"#)
+                    return
+                }
+                let headers = self.parseHeaders(from: headerStr)
+                let expectedLen = Int(headers["content-length"] ?? "0") ?? 0
+                if bodyData.count >= expectedLen || isComplete || error != nil {
+                    let exactBody = expectedLen > 0 ? Data(bodyData.prefix(expectedLen)) : Data(bodyData)
+                    self.dispatchHTTPRequest(headerStr: headerStr, headers: headers, bodyData: exactBody, connection: connection)
+                    return
+                }
+            } else if isComplete || error != nil {
                 connection.cancel()
                 return
             }
 
-            let headerBlock: String
-            let bodyStr: String
-            if let split = raw.range(of: "\r\n\r\n") {
-                headerBlock = String(raw[..<split.lowerBound])
-                bodyStr = String(raw[split.upperBound...])
-            } else {
-                headerBlock = raw
-                bodyStr = ""
-            }
-            let headers = self.parseHeaders(from: headerBlock)
-
-            guard self.isAllowedHostAndOrigin(headers: headers) else {
-                self.sendJSON(connection, status: "403 Forbidden", body: #"{"ok":false,"error":"Disallowed Host or Origin header"}"#)
-                return
-            }
-
-            if raw.hasPrefix("OPTIONS ") {
-                self.sendJSON(connection, body: "{}")
-                return
-            }
-
-            if raw.hasPrefix("GET /health") {
-                self.sendJSON(connection, body: #"{"status":"ok","app":"Paper for iPad","mcp":"ready","auth":"bearer","protocol":"jsonrpc-2.0","port":4318,"tools":["paper_get_tree","paper_get_selection","paper_write_html","paper_update_styles","paper_apply_shader"]}"#)
-                return
-            }
-
-            if raw.hasPrefix("GET /mcp ") || raw.hasPrefix("GET /mcp/") || raw.hasPrefix("GET /mcp?") {
-                self.sendJSON(connection, body: #"{"name":"paper-for-ipad","protocol":"mcp-streamable-http","jsonrpc":"2.0","auth":"bearer","endpoint":"/mcp","tools":["paper_get_tree","paper_get_selection","paper_write_html","paper_update_styles","paper_apply_shader"]}"#)
-                return
-            }
-
-            // Require Bearer session token for all state-reading/mutating endpoints
-            guard self.isAuthorized(headers: headers) else {
-                self.sendJSON(connection, status: "401 Unauthorized", body: #"{"ok":false,"error":"Missing or invalid Authorization: Bearer <token>. Copy the session token from MCP live inside Paper for iPad."}"#)
-                return
-            }
-
-            if raw.hasPrefix("GET /mcp/tree") {
-                guard let onGetTree = self.onGetTree else {
-                    self.sendJSON(connection, body: #"{"ok":true,"nodes":[]}"#)
-                    return
-                }
-                DispatchQueue.main.async {
-                    onGetTree { treeJSON in
-                        self.sendJSON(connection, body: treeJSON)
-                    }
-                }
-                return
-            }
-
-            if raw.hasPrefix("GET /mcp/selection") {
-                guard let onGetSelection = self.onGetSelection else {
-                    self.sendJSON(connection, body: #"{"ok":true,"selected":null}"#)
-                    return
-                }
-                DispatchQueue.main.async {
-                    onGetSelection { selJSON in
-                        self.sendJSON(connection, body: selJSON)
-                    }
-                }
-                return
-            }
-
-            guard let bodyData = bodyStr.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] else {
-                self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Invalid JSON body"}"#)
-                return
-            }
-
-            // Universal MCP JSON-RPC 2.0 endpoint (Streamable HTTP)
-            if raw.hasPrefix("POST /mcp ") || raw.hasPrefix("POST /mcp/ ") || raw.hasPrefix("POST /mcp?") || raw.hasPrefix("POST / ") {
-                self.handleMCPJsonRPC(json: json, connection: connection)
-                return
-            }
-
-            if raw.hasPrefix("POST /mcp/write_html") {
-                guard let html = json["html"] as? String else {
-                    self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Missing html"}"#)
-                    return
-                }
-                let id = (json["id"] as? String) ?? "mcp-\(Int(Date().timeIntervalSince1970))"
-                let name = (json["name"] as? String) ?? "MCP Artboard"
-                DispatchQueue.main.async { self.onWriteHTML?(id, name, html) }
-                self.sendJSON(connection, body: #"{"ok":true,"action":"write_html","id":"\#(id)"}"#)
-                return
-            }
-
-            if raw.hasPrefix("POST /mcp/update_styles") {
-                guard let nodeId = json["nodeId"] as? String,
-                      let styles = json["styles"] as? [String: Any],
-                      let stylesData = try? JSONSerialization.data(withJSONObject: styles),
-                      let stylesJSON = String(data: stylesData, encoding: .utf8) else {
-                    self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Expected {nodeId, styles}"}"#)
-                    return
-                }
-                DispatchQueue.main.async { self.onUpdateStyles?(nodeId, stylesJSON) }
-                self.sendJSON(connection, body: #"{"ok":true,"action":"update_styles","nodeId":"\#(nodeId)"}"#)
-                return
-            }
-
-            if raw.hasPrefix("POST /mcp/apply_shader") {
-                guard let nodeId = json["nodeId"] as? String,
-                      let shader = json["shader"] as? String else {
-                    self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Expected {nodeId, shader, angle?, tilt?}"}"#)
-                    return
-                }
-                let angle = (json["angle"] as? Double) ?? 132.0
-                let tilt = (json["tilt"] as? Double) ?? 58.0
-                DispatchQueue.main.async { self.onApplyShader?(nodeId, shader, angle, tilt) }
-                self.sendJSON(connection, body: #"{"ok":true,"action":"apply_shader","nodeId":"\#(nodeId)","shader":"\#(shader)"}"#)
-                return
-            }
-
-            self.sendJSON(connection, status: "404 Not Found", body: #"{"ok":false,"endpoints":["GET /health","POST /mcp","GET /mcp/tree","GET /mcp/selection","POST /mcp/write_html","POST /mcp/update_styles","POST /mcp/apply_shader"]}"#)
+            self.receiveNextChunk(connection: connection, buffer: acc)
         }
+    }
+
+    private func dispatchHTTPRequest(headerStr: String, headers: [String: String], bodyData: Data, connection: NWConnection) {
+        guard isAllowedHostAndOrigin(headers: headers) else {
+            sendJSON(connection, status: "403 Forbidden", body: #"{"ok":false,"error":"Disallowed Host or Origin header"}"#)
+            return
+        }
+
+        let requestLine = headerStr.components(separatedBy: "\r\n").first ?? ""
+        let parts = requestLine.split(separator: " ")
+        guard parts.count >= 2 else {
+            sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Malformed request line"}"#)
+            return
+        }
+        let method = String(parts[0]).uppercased()
+        let rawTarget = String(parts[1])
+        let path = rawTarget.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawTarget
+
+        if method == "OPTIONS" {
+            sendJSON(connection, body: "{}")
+            return
+        }
+
+        if method == "GET" && path == "/health" {
+            sendJSON(connection, body: #"{"status":"ok","app":"Paper for iPad","mcp":"ready","auth":"bearer","protocol":"jsonrpc-2.0","port":4318,"tools":["paper_get_tree","paper_get_selection","paper_write_html","paper_update_styles","paper_apply_shader"]}"#)
+            return
+        }
+
+        // Exact discovery match ONLY (never shadows /mcp/tree or /mcp/selection!)
+        if method == "GET" && (path == "/mcp" || path == "/mcp/") {
+            sendJSON(connection, body: #"{"name":"paper-for-ipad","protocol":"mcp-streamable-http","jsonrpc":"2.0","auth":"bearer","endpoint":"/mcp","tools":["paper_get_tree","paper_get_selection","paper_write_html","paper_update_styles","paper_apply_shader"]}"#)
+            return
+        }
+
+        // Require Bearer token for all state-reading and mutating endpoints
+        guard isAuthorized(headers: headers) else {
+            sendJSON(connection, status: "401 Unauthorized", body: #"{"ok":false,"error":"Missing or invalid Authorization: Bearer <token>. Copy the session token from MCP live inside Paper for iPad."}"#)
+            return
+        }
+
+        if method == "GET" && path == "/mcp/tree" {
+            guard let onGetTree = self.onGetTree else {
+                sendJSON(connection, body: #"{"ok":true,"nodes":[]}"#)
+                return
+            }
+            DispatchQueue.main.async {
+                onGetTree { treeJSON in
+                    self.sendJSON(connection, body: treeJSON)
+                }
+            }
+            return
+        }
+
+        if method == "GET" && path == "/mcp/selection" {
+            guard let onGetSelection = self.onGetSelection else {
+                sendJSON(connection, body: #"{"ok":true,"selected":null}"#)
+                return
+            }
+            DispatchQueue.main.async {
+                onGetSelection { selJSON in
+                    self.sendJSON(connection, body: selJSON)
+                }
+            }
+            return
+        }
+
+        guard method == "POST",
+              let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] else {
+            sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Invalid JSON body"}"#)
+            return
+        }
+
+        if path == "/mcp" || path == "/mcp/" || path == "/" {
+            handleMCPJsonRPC(json: json, connection: connection)
+            return
+        }
+
+        if path == "/mcp/write_html" {
+            guard let html = json["html"] as? String else {
+                sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Missing html"}"#)
+                return
+            }
+            let id = (json["id"] as? String) ?? "mcp-\(Int(Date().timeIntervalSince1970))"
+            let name = (json["name"] as? String) ?? "MCP Artboard"
+            DispatchQueue.main.async { self.onWriteHTML?(id, name, html) }
+            sendJSON(connection, body: encodeJSON(["ok": true, "action": "write_html", "id": id]))
+            return
+        }
+
+        if path == "/mcp/update_styles" {
+            guard let nodeId = json["nodeId"] as? String, !nodeId.isEmpty,
+                  let styles = json["styles"] as? [String: Any],
+                  let stylesData = try? JSONSerialization.data(withJSONObject: styles),
+                  let stylesJSON = String(data: stylesData, encoding: .utf8) else {
+                sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Expected {nodeId, styles}"}"#)
+                return
+            }
+            guard let onUpdateStyles = self.onUpdateStyles else {
+                sendJSON(connection, status: "503 Service Unavailable", body: #"{"ok":false,"error":"Canvas not ready"}"#)
+                return
+            }
+            DispatchQueue.main.async {
+                onUpdateStyles(nodeId, stylesJSON) { ok, msg in
+                    if ok {
+                        self.sendJSON(connection, body: self.encodeJSON(["ok": true, "action": "update_styles", "nodeId": nodeId]))
+                    } else {
+                        self.sendJSON(connection, status: "404 Not Found", body: self.encodeJSON(["ok": false, "error": msg]))
+                    }
+                }
+            }
+            return
+        }
+
+        if path == "/mcp/apply_shader" {
+            guard let nodeId = json["nodeId"] as? String, !nodeId.isEmpty,
+                  let shader = json["shader"] as? String else {
+                sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Expected {nodeId, shader, angle?, tilt?}"}"#)
+                return
+            }
+            let angle = (json["angle"] as? Double) ?? 132.0
+            let tilt = (json["tilt"] as? Double) ?? 58.0
+            guard let onApplyShader = self.onApplyShader else {
+                sendJSON(connection, status: "503 Service Unavailable", body: #"{"ok":false,"error":"Canvas not ready"}"#)
+                return
+            }
+            DispatchQueue.main.async {
+                onApplyShader(nodeId, shader, angle, tilt) { ok, msg in
+                    if ok {
+                        self.sendJSON(connection, body: self.encodeJSON(["ok": true, "action": "apply_shader", "nodeId": nodeId, "shader": shader]))
+                    } else {
+                        self.sendJSON(connection, status: "404 Not Found", body: self.encodeJSON(["ok": false, "error": msg]))
+                    }
+                }
+            }
+            return
+        }
+
+        sendJSON(connection, status: "404 Not Found", body: #"{"ok":false,"endpoints":["GET /health","POST /mcp","GET /mcp/tree","GET /mcp/selection","POST /mcp/write_html","POST /mcp/update_styles","POST /mcp/apply_shader"]}"#)
     }
 
     // MARK: - Universal MCP JSON-RPC 2.0 (Streamable HTTP)
@@ -306,7 +408,7 @@ final class LocalMCPServer {
                 ],
                 [
                     "name": "paper_update_styles",
-                    "description": "Mutate inline CSS styles (padding, gap, backgroundColor, borderRadius, etc.) on a layer.",
+                    "description": "Mutate inline CSS styles (padding, gap, backgroundColor, borderRadius, etc.) on an explicit nodeId.",
                     "inputSchema": [
                         "type": "object",
                         "required": ["nodeId", "styles"],
@@ -318,7 +420,7 @@ final class LocalMCPServer {
                 ],
                 [
                     "name": "paper_apply_shader",
-                    "description": "Attach a live zero-dependency WebGL2 Paper shader (fluted-glass, liquid-metal, mesh-gradient, halftone-dither, grain-gradient, halftone-cmyk, god-rays, paper-texture) to any layer.",
+                    "description": "Attach a live zero-dependency WebGL2 Paper shader (fluted-glass, liquid-metal, mesh-gradient, halftone-dither, grain-gradient, halftone-cmyk, god-rays, paper-texture) to an explicit nodeId.",
                     "inputSchema": [
                         "type": "object",
                         "required": ["nodeId", "shader"],
@@ -368,15 +470,35 @@ final class LocalMCPServer {
                 let nodeId = (args["nodeId"] as? String) ?? ""
                 let styles = (args["styles"] as? [String: Any]) ?? [:]
                 let stylesJSON = encodeJSON(styles)
-                DispatchQueue.main.async { self.onUpdateStyles?(nodeId, stylesJSON) }
-                sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": "Updated styles on \(nodeId) live on Paper for iPad."]]]]))
+                guard !nodeId.isEmpty, let onUpdateStyles = self.onUpdateStyles else {
+                    sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["isError": true, "content": [["type": "text", "text": "Missing nodeId or canvas unavailable."]]]]))
+                    return
+                }
+                DispatchQueue.main.async {
+                    onUpdateStyles(nodeId, stylesJSON) { ok, msg in
+                        let payload: [String: Any] = ok
+                            ? ["content": [["type": "text", "text": "Updated styles on \(nodeId) live on Paper for iPad."]]]
+                            : ["isError": true, "content": [["type": "text", "text": msg]]]
+                        self.sendJSON(connection, body: self.encodeJSON(["jsonrpc": "2.0", "id": id, "result": payload]))
+                    }
+                }
             case "paper_apply_shader":
                 let nodeId = (args["nodeId"] as? String) ?? ""
                 let shader = (args["shader"] as? String) ?? "fluted-glass"
                 let angle = (args["angle"] as? Double) ?? 132.0
                 let tilt = (args["tilt"] as? Double) ?? 58.0
-                DispatchQueue.main.async { self.onApplyShader?(nodeId, shader, angle, tilt) }
-                sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": "Applied live WebGL2 shader '\(shader)' to \(nodeId) on Paper for iPad."]]]]))
+                guard !nodeId.isEmpty, let onApplyShader = self.onApplyShader else {
+                    sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["isError": true, "content": [["type": "text", "text": "Missing nodeId or canvas unavailable."]]]]))
+                    return
+                }
+                DispatchQueue.main.async {
+                    onApplyShader(nodeId, shader, angle, tilt) { ok, msg in
+                        let payload: [String: Any] = ok
+                            ? ["content": [["type": "text", "text": "Applied live WebGL2 shader '\(shader)' to \(nodeId) on Paper for iPad."]]]
+                            : ["isError": true, "content": [["type": "text", "text": msg]]]
+                        self.sendJSON(connection, body: self.encodeJSON(["jsonrpc": "2.0", "id": id, "result": payload]))
+                    }
+                }
             default:
                 sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Unknown tool: \(toolName)"]]))
             }

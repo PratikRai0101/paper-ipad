@@ -58,6 +58,24 @@ export class PaperScene {
     this.onChange('tokens');
   }
 
+  clearHistory() {
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+  }
+
+  /** Advances uidCounter past all existing [data-node-id] suffixes so reload/restore NEVER creates duplicate IDs! */
+  syncUidCounter() {
+    let maxSeen = uidCounter;
+    this.worldEl.querySelectorAll('[data-node-id]').forEach((el) => {
+      const m = String(el.dataset.nodeId || '').match(/-(\d+)$/);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxSeen) maxSeen = n;
+      }
+    });
+    uidCounter = maxSeen + 1;
+  }
+
   snapshot() {
     this.undoStack.push(this.worldEl.innerHTML);
     if (this.undoStack.length > 40) this.undoStack.shift();
@@ -68,7 +86,9 @@ export class PaperScene {
     if (!this.undoStack.length) return false;
     this.redoStack.push(this.worldEl.innerHTML);
     this.worldEl.innerHTML = this.undoStack.pop();
+    this.shaderEngine.pruneDisconnected();
     this.#hydrateCanvases();
+    this.syncUidCounter();
     this.select(this.worldEl.querySelector('.paper-artboard'));
     this.onChange('undo');
     return true;
@@ -78,7 +98,9 @@ export class PaperScene {
     if (!this.redoStack.length) return false;
     this.undoStack.push(this.worldEl.innerHTML);
     this.worldEl.innerHTML = this.redoStack.pop();
+    this.shaderEngine.pruneDisconnected();
     this.#hydrateCanvases();
+    this.syncUidCounter();
     this.select(this.worldEl.querySelector('.paper-artboard'));
     this.onChange('redo');
     return true;
@@ -181,7 +203,7 @@ export class PaperScene {
       innerHTML: `
         <div data-node-id="shader-fluted-wrap" data-label="FlutedGlass" data-shader="fluted-glass" data-shader-angle="132" data-shader-tilt="58" style="position:relative;height:152px;border-radius:11px;overflow:hidden;background:#111;">
           <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
-          <span style="position:absolute;top:8px;left:8px;padding:3px 7px;border-radius:5px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:9.5px;pointer-events:none;">fluted-glass · 132°</span>
+          <span data-shader-chip="true" style="position:absolute;top:8px;left:8px;padding:3px 7px;border-radius:5px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:9.5px;pointer-events:none;">fluted-glass · 132°</span>
         </div>
         <div data-node-id="shader-meta" data-label="Shader Row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;color:#EFEFE4;font-size:11.5px;">
           <strong>Optical Ribs</strong>
@@ -190,11 +212,11 @@ export class PaperScene {
         <div data-node-id="shader-pair" data-label="Mini Shaders" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <div data-node-id="shader-metal-wrap" data-label="LiquidMetal" data-shader="liquid-metal" data-shader-angle="42" data-shader-tilt="64" style="position:relative;height:78px;border-radius:9px;overflow:hidden;">
             <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
-            <span style="position:absolute;bottom:5px;left:6px;padding:2px 5px;border-radius:4px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:8.5px;pointer-events:none;">liquid-metal</span>
+            <span data-shader-chip="true" style="position:absolute;bottom:5px;left:6px;padding:2px 5px;border-radius:4px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:8.5px;pointer-events:none;">liquid-metal</span>
           </div>
           <div data-node-id="shader-mesh-wrap" data-label="MeshGradient" data-shader="mesh-gradient" data-shader-angle="110" data-shader-tilt="48" style="position:relative;height:78px;border-radius:9px;overflow:hidden;">
             <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
-            <span style="position:absolute;bottom:5px;left:6px;padding:2px 5px;border-radius:4px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:8.5px;pointer-events:none;">mesh-p3</span>
+            <span data-shader-chip="true" style="position:absolute;bottom:5px;left:6px;padding:2px 5px;border-radius:4px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:8.5px;pointer-events:none;">mesh-p3</span>
           </div>
         </div>
       `
@@ -239,7 +261,7 @@ export class PaperScene {
         innerHTML: `
           <div data-node-id="kit-sh-${sh.id}" data-label="${sh.label}" data-shader="${sh.id}" data-shader-angle="${sh.angle}" data-shader-tilt="${sh.tilt}" style="position:relative;height:148px;border-radius:10px;overflow:hidden;background:#111;">
             <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
-            <span style="position:absolute;top:7px;left:7px;padding:2.5px 6px;border-radius:5px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:9px;pointer-events:none;">${sh.id} · ${sh.angle}°</span>
+            <span data-shader-chip="true" style="position:absolute;top:7px;left:7px;padding:2.5px 6px;border-radius:5px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:9px;pointer-events:none;">${sh.id} · ${sh.angle}°</span>
           </div>
           <div data-node-id="kit-meta-${sh.id}" data-label="Caption" style="display:flex;justify-content:space-between;align-items:center;color:#EFEFE4;font-size:10.5px;">
             <strong>${sh.label}</strong>
@@ -618,7 +640,9 @@ export class PaperScene {
   }
 
   rehydrateCanvases() {
+    this.shaderEngine.pruneDisconnected();
     this.#hydrateCanvases();
+    this.syncUidCounter();
   }
 
   insertImageDataURL(dataURL) {

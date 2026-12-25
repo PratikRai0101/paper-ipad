@@ -1,16 +1,20 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency JSON-RPC 2.0 stdio MCP server bridging Claude Code / Cursor / Codex
- * directly to Paper for iPad running on your local Wi-Fi network (port 4318).
+ * Zero-dependency JSON-RPC 2.0 stdio MCP bridge for Paper for iPad (port 4318).
+ * Passes the per-session Bearer token shown in Paper for iPad's "MCP live" modal.
  *
- * Register in Claude Code:
- *   claude mcp add paper-ipad -- node /abs/path/to/PaperPad/scripts/paper-ipad-mcp.mjs <IPAD_LAN_IP>
+ * Usage:
+ *   PAPER_MCP_TOKEN=paper_xxxx node scripts/paper-ipad-mcp.mjs <IPAD_LAN_IP> [PORT]
+ *   node scripts/paper-ipad-mcp.mjs <IPAD_LAN_IP> <SESSION_TOKEN>
  */
 
 import readline from 'node:readline';
 
 const host = process.argv[2] || process.env.PAPER_IPAD_HOST || '127.0.0.1';
-const port = process.argv[3] || process.env.PAPER_IPAD_PORT || '4318';
+const arg3 = process.argv[3] || '';
+const isPortArg = /^\d+$/.test(arg3);
+const port = isPortArg ? arg3 : (process.env.PAPER_IPAD_PORT || '4318');
+const token = (!isPortArg && arg3) ? arg3 : (process.argv[4] || process.env.PAPER_MCP_TOKEN || '');
 const baseUrl = `http://${host}:${port}`;
 
 const TOOLS = [
@@ -20,8 +24,13 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {} }
   },
   {
+    name: 'paper_get_selection',
+    description: 'Inspect the exact node currently selected, force-drilled, or hovered by Apple Pencil 2 on Paper for iPad, including computed CSS styles and 3D hover telemetry.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
     name: 'paper_write_html',
-    description: 'Create or update an artboard on the Paper for iPad canvas using plain HTML & inline CSS.',
+    description: 'Create or update an artboard on the Paper for iPad canvas using sanitized HTML & inline CSS.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -34,11 +43,11 @@ const TOOLS = [
   },
   {
     name: 'paper_update_styles',
-    description: 'Apply CSS style overrides (camelCase JS style keys) to any nodeId on the Paper for iPad canvas.',
+    description: 'Apply CSS style overrides (camelCase JS style keys) to an explicit nodeId on the Paper for iPad canvas.',
     inputSchema: {
       type: 'object',
       properties: {
-        nodeId: { type: 'string', description: 'Target nodeId from paper_get_tree' },
+        nodeId: { type: 'string', description: 'Target nodeId from paper_get_tree or paper_get_selection' },
         styles: { type: 'object', description: 'CSS style properties, e.g. {"gap":"12px","borderRadius":"20px"}' }
       },
       required: ['nodeId', 'styles']
@@ -46,7 +55,7 @@ const TOOLS = [
   },
   {
     name: 'paper_apply_shader',
-    description: 'Attach one of the 8 zero-dependency WebGL2 Paper shaders to any nodeId on the iPad canvas.',
+    description: 'Attach one of the 8 zero-dependency WebGL2 Paper shaders to an explicit nodeId on the iPad canvas.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -68,9 +77,12 @@ function send(msg) {
 }
 
 async function callIpad(path, method = 'GET', payload = null) {
+  const headers = {};
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (payload) headers['Content-Type'] = 'application/json';
   const res = await fetch(`${baseUrl}${path}`, {
     method,
-    headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: payload ? JSON.stringify(payload) : undefined
   });
   const text = await res.text();
@@ -101,7 +113,7 @@ rl.on('line', async (line) => {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'paper-ipad-mcp', version: '0.2.0' }
+          serverInfo: { name: 'paper-ipad-mcp', version: '0.3.0' }
         }
       });
       return;
@@ -118,6 +130,8 @@ rl.on('line', async (line) => {
       let resultText = '';
       if (name === 'paper_get_tree') {
         resultText = await callIpad('/mcp/tree', 'GET');
+      } else if (name === 'paper_get_selection') {
+        resultText = await callIpad('/mcp/selection', 'GET');
       } else if (name === 'paper_write_html') {
         resultText = await callIpad('/mcp/write_html', 'POST', args);
       } else if (name === 'paper_update_styles') {
