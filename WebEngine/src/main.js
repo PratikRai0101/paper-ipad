@@ -867,12 +867,30 @@ class PaperApp {
     });
     document.getElementById('btnSharePng')?.addEventListener('click', () => {
       exportPop.classList.add('hidden');
-      const sr = this.stageEl.getBoundingClientRect();
       if (this.isNativeHost) {
-        window.webkit.messageHandlers.paperNative.postMessage({
-          type: 'shareSnapshot',
-          rect: { x: sr.left, y: sr.top, w: sr.width, h: sr.height }
-        });
+        // Hide all transient UI chrome (selection handles, 120Hz pill, thumb rail, popovers) for a pure export!
+        this.stageEl.classList.add('capturing-thumb');
+        const selAb = this.scene.selectedEl?.closest('.paper-artboard');
+        const sr = this.stageEl.getBoundingClientRect();
+        let targetRect = { x: sr.left, y: sr.top, w: sr.width, h: sr.height };
+        if (selAb) {
+          const ar = selAb.getBoundingClientRect();
+          // Intersect selected artboard with visible canvas stage (+ subtle 12px breathing room)
+          const pad = 12;
+          const x1 = Math.max(sr.left, ar.left - pad);
+          const y1 = Math.max(sr.top, ar.top - pad);
+          const x2 = Math.min(sr.right, ar.right + pad);
+          const y2 = Math.min(sr.bottom, ar.bottom + pad);
+          if ((x2 - x1) > 60 && (y2 - y1) > 60) {
+            targetRect = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+          }
+        }
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          window.webkit.messageHandlers.paperNative.postMessage({
+            type: 'shareSnapshot',
+            rect: targetRect
+          });
+        }));
       } else {
         this.showToast('PNG Share Sheet runs natively on iPadOS');
       }
@@ -2160,6 +2178,9 @@ class PaperApp {
         document.getElementById('paperEditor').classList.add('hidden');
         document.getElementById('projectsHome').classList.remove('hidden');
         if (listJSON) this.renderSavedProjectsList(listJSON);
+      },
+      finishCapture: () => {
+        this.stageEl.classList.remove('capturing-thumb');
       },
       openNewProject: (name) => {
         document.getElementById('docName').textContent = name;

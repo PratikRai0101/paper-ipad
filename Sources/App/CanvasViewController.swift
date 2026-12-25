@@ -530,7 +530,9 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 snapConfig.rect = CGRect(x: x, y: y, width: w, height: h)
             }
             webView.takeSnapshot(with: snapConfig) { [weak self] image, _ in
-                guard let self, let image else { return }
+                guard let self else { return }
+                self.webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.finishCapture();", completionHandler: nil)
+                guard let image else { return }
                 self.presentShareSheet(items: [image])
             }
         case "pickPhoto":

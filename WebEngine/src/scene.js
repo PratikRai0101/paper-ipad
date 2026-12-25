@@ -183,7 +183,7 @@ export class PaperScene {
           <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
           <span style="position:absolute;top:8px;left:8px;padding:3px 7px;border-radius:5px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:9.5px;pointer-events:none;">fluted-glass · 132°</span>
         </div>
-        <div data-node-id="shader-meta" data-label="Shader Row" style="display:flex;align-items:center;justify-content:space-between;color:#EFEFE4;font-size:11.5px;">
+        <div data-node-id="shader-meta" data-label="Shader Row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;color:#EFEFE4;font-size:11.5px;">
           <strong>Optical Ribs</strong>
           <span style="font-family:var(--font-mono);font-size:10px;color:#9A9AA0;">WebGL2 · 0 deps</span>
         </div>

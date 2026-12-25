@@ -490,24 +490,26 @@ export class PencilTools {
       return;
     }
 
-    // 4. Vertical/horizontal divider slash inside an existing artboard -> splits into 2-column or 2-row Flex stack!
+    // 4. Vertical/horizontal divider slash inside an existing artboard -> inserts a clean full-bleed 2-col/2-row Flex Split!
     const isVerticalSlash = h > 55 && w < h * 0.35;
     const isHorizontalSlash = w > 55 && h < w * 0.35;
 
     if (existing && (isVerticalSlash || isHorizontalSlash)) {
       this.app.scene.snapshot();
-      existing.style.display = 'flex';
-      existing.style.flexDirection = isVerticalSlash ? 'row' : 'column';
-      existing.style.gap = '12px';
+      const splitWrap = document.createElement('div');
+      splitWrap.dataset.nodeId = nextId('split');
+      splitWrap.dataset.label = isVerticalSlash ? 'Flex Split Row' : 'Flex Split Col';
+      splitWrap.style.cssText = `display:flex;flex:1;flex-direction:${isVerticalSlash ? 'row' : 'column'};gap:12px;width:100%;min-height:110px;`;
       const c1 = document.createElement('div');
       const c2 = document.createElement('div');
       c1.dataset.nodeId = nextId('flex'); c1.dataset.label = isVerticalSlash ? 'Col 1' : 'Row 1';
       c2.dataset.nodeId = nextId('flex'); c2.dataset.label = isVerticalSlash ? 'Col 2' : 'Row 2';
-      const boxCss = 'flex:1;min-height:64px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;padding:12px;font-size:11.5px;color:#444;';
+      const boxCss = 'flex:1;min-height:84px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;padding:12px;font-size:11.5px;color:#444;';
       c1.style.cssText = boxCss; c1.textContent = isVerticalSlash ? 'Flex Column 1' : 'Flex Row 1';
       c2.style.cssText = boxCss; c2.textContent = isVerticalSlash ? 'Flex Column 2' : 'Flex Row 2';
-      existing.append(c1, c2);
-      this.app.scene.select(existing);
+      splitWrap.append(c1, c2);
+      existing.appendChild(splitWrap);
+      this.app.scene.select(splitWrap);
       this.emitAudio('commit');
       return;
     }
