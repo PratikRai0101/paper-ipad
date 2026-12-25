@@ -1664,10 +1664,16 @@ body[data-theme="dark"] .mcp-callout-banner {
 .mcp-callout-actions { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .mcp-callout-actions .p-btn-ghost { margin-left: auto; }
 
-/* Force-to-Drill Breadcrumb */
+/* Force-to-Drill / Layer Stack Modal Backdrop & Popover */
+.drill-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.06);
+  z-index: 35;
+}
 .drill-popover {
   position: absolute;
-  width: 218px;
+  width: 232px;
   padding: 10px;
   border-radius: 12px;
   background: var(--c-float);
@@ -1692,23 +1698,29 @@ body[data-theme="dark"] .mcp-callout-banner {
   margin-bottom: 2px;
 }
 .drill-row {
+  width: 100%;
+  min-height: 30px;
+  border: none;
+  background: transparent;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 6px;
-  padding: 5px 7px;
-  border-radius: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--c-ink-2);
+  font-size: 11px;
+  color: var(--c-ink);
+  text-align: left;
   cursor: pointer;
   transition: background 90ms ease, color 90ms ease;
 }
+.drill-row:hover, .drill-row.hovered { background: var(--c-hover); color: var(--c-ink); }
 .drill-row.active { background: var(--paper-blue-fill); color: #FFFFFF; font-weight: 600; }
 .drill-bar { margin-top: 5px; height: 4px; border-radius: 3px; background: var(--c-seg); overflow: hidden; }
 .drill-bar > div { height: 100%; background: var(--paper-blue-fill); transition: width 45ms linear; }
 .drill-hint {
-  margin-top: 3px;
+  margin-top: 4px;
   font-size: 9.5px;
   color: var(--c-ink-3);
   text-align: center;

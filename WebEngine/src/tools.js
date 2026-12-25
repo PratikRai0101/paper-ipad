@@ -83,6 +83,25 @@ export class PencilTools {
       sensorEl.textContent = `z ${this.displayMm}mm · tilt ${Math.round(altitudeDeg)}° · az ${Math.round(((azimuthDeg % 360) + 360) % 360)}°`;
     }
 
+    // Check if the Layer Stack / Force-to-Drill modal is currently open!
+    // When open: NEVER hover canvas elements underneath; ONLY highlight rows inside #drillPopover!
+    const drillPop = document.getElementById('drillPopover');
+    if (drillPop && !drillPop.classList.contains('hidden')) {
+      tipEl?.classList.remove('visible');
+      if (this.hoverState.active) {
+        this.hoverState.active = false;
+        this.hoverState.target = null;
+        this._lastHoverRenderKey = '';
+        this.renderOverlay();
+      }
+      const hoveredEl = document.elementFromPoint(clientX, clientY);
+      const hoveredRow = hoveredEl?.closest?.('#drillPopover .drill-row');
+      drillPop.querySelectorAll('.drill-row').forEach((row) => {
+        row.classList.toggle('hovered', row === hoveredRow);
+      });
+      return;
+    }
+
     // Check for any UI icon button with [data-tip] under the hovered Apple Pencil 2 nib
     // Uses compositor-only opacity (.visible) — never display:none — so iPadOS WebKit never swallows taps!
     const topEl = document.elementFromPoint(clientX, clientY);
@@ -140,24 +159,39 @@ export class PencilTools {
     }
   }
 
-  /** 2. Force-to-Drill (240Hz Native Pressure-Sensitive DOM Tree Peeling + Hold Fallback) */
+  /** Closes the Layer Stack / Force-to-Drill popup and modal backdrop cleanly */
+  closeDrillModal() {
+    clearTimeout(this._drillHideTimer);
+    document.getElementById('drillPopover')?.classList.add('hidden');
+    document.getElementById('drillBackdrop')?.classList.add('hidden');
+    this.drillState.active = false;
+    this.drillState.modalOpen = false;
+  }
+
+  /** 2. Force-to-Drill (240Hz Native Pressure-Sensitive DOM Tree Peeling + Modal Layer Stack Picker) */
   handleForceDrill(clientX, clientY, normForce, phase, isManualHold = false) {
     const popover = document.getElementById('drillPopover');
+    const backdrop = document.getElementById('drillBackdrop');
     if (!popover) return;
 
+    // Never let a trailing native force event overwrite an open manual Layer Stack modal!
+    if (this.drillState.modalOpen && !isManualHold) return;
+
     if (phase === 'ended') {
-      if (!this.drillState.active) return;
+      if (!this.drillState.active || this.drillState.modalOpen) return;
       const locked = this.drillState.stack[this.drillState.level];
       if (locked && locked.isConnected) {
         this.app.scene.select(locked);
         this.emitAudio('commit');
       }
       this.drillState.active = false;
-      this.drillState.justEndedTs = performance.now();
       clearTimeout(this._drillHideTimer);
       this._drillHideTimer = setTimeout(() => {
-        if (!this.drillState.active) popover.classList.add('hidden');
-      }, 650);
+        if (!this.drillState.active && !this.drillState.modalOpen) {
+          popover.classList.add('hidden');
+          backdrop?.classList.add('hidden');
+        }
+      }, 240);
       return;
     }
 
@@ -173,26 +207,35 @@ export class PencilTools {
           el.tagName !== 'CANVAS'
         )
         .reverse(); // Outer Artboard -> Deepest Child
-      // Only pop Force-to-Drill over a genuinely nested stack (2+ layers)
       if (raw.length < 2) return;
-      const initialLevel = Math.min(raw.length - 1, Math.floor(normForce * raw.length));
+
+      const curIdx = raw.indexOf(this.app.scene.selectedEl);
+      const initialLevel = isManualHold
+        ? (curIdx >= 0 ? curIdx : raw.length - 1)
+        : Math.min(raw.length - 1, Math.floor(normForce * raw.length));
+
       this.drillState = {
         active: true,
+        modalOpen: isManualHold,
         stack: raw,
         level: initialLevel,
         force: normForce,
         anchorX: clientX,
         anchorY: clientY,
-        isManualHold,
-        justEndedTs: 0
+        isManualHold
       };
+      // Immediately clear canvas hover X-Ray while popup is open
+      if (this.hoverState.active) {
+        this.hoverState.active = false;
+        this.hoverState.target = null;
+        this._lastHoverRenderKey = '';
+      }
       this.emitAudio('drillStep', initialLevel);
-      if (raw[initialLevel]) this.app.scene.select(raw[initialLevel]);
+      if (!isManualHold && raw[initialLevel]) this.app.scene.select(raw[initialLevel]);
     } else {
       const { stack } = this.drillState;
       const clamped = Math.max(0, Math.min(0.999, normForce));
       const exactPos = clamped * stack.length;
-      // Gentle hysteresis band (0.14) around each layer boundary prevents flicker when holding steady pressure
       let targetLevel = this.drillState.level;
       if (exactPos > targetLevel + 1.07 || exactPos < targetLevel - 0.07) {
         targetLevel = Math.min(stack.length - 1, Math.max(0, Math.floor(exactPos)));
@@ -210,41 +253,29 @@ export class PencilTools {
     const ay = this.drillState.anchorY ?? clientY;
     const sr = this.app.stageEl.getBoundingClientRect();
     const pct = Math.round(Math.max(0, Math.min(1, normForce)) * 100);
-    const placeLeft = (ax - sr.left + 250) > sr.width;
+    const placeLeft = (ax - sr.left + 260) > sr.width;
     const leftPos = placeLeft
-      ? Math.max(12, ax - sr.left - 242)
-      : Math.min(sr.width - 230, Math.max(16, ax - sr.left + 26));
+      ? Math.max(12, ax - sr.left - 252)
+      : Math.min(sr.width - 244, Math.max(16, ax - sr.left + 24));
 
+    backdrop?.classList.remove('hidden');
     popover.classList.remove('hidden');
     popover.style.left = `${Math.round(leftPos)}px`;
-    popover.style.top = `${Math.round(Math.min(sr.height - 210, Math.max(16, ay - sr.top - 54)))}px`;
+    popover.style.top = `${Math.round(Math.min(sr.height - 220, Math.max(16, ay - sr.top - 54)))}px`;
     popover.innerHTML = `
       <div class="drill-head">
         <span>${isManualHold ? 'LAYER STACK' : 'FORCE-TO-DRILL'}</span>
         <span>${isManualHold ? `${stack.length} layers` : `${pct}% · L${level}`}</span>
       </div>
       ${stack.map((el, idx) => `
-        <div class="drill-row ${idx === level ? 'active' : ''}" data-didx="${idx}" style="padding-left:${7 + idx * 8}px;">
+        <button type="button" class="drill-row ${idx === level ? 'active' : ''}" data-didx="${idx}" style="padding-left:${8 + idx * 8}px;">
           <span>${idx === 0 ? '▭' : '↳'} ${el.dataset.label || el.tagName.toLowerCase()}</span>
           <span>L${idx}</span>
-        </div>
+        </button>
       `).join('')}
       <div class="drill-bar"><div style="width:${isManualHold ? Math.round(((level + 1) / stack.length) * 100) : pct}%"></div></div>
-      <div class="drill-hint">${isManualHold ? 'Tap any layer to select' : 'Press firmer to drill deeper · Lift to lock'}</div>
+      <div class="drill-hint">${isManualHold ? 'Tap a layer · Tap outside to close' : 'Press firmer to drill · Lift to lock'}</div>
     `;
-
-    popover.querySelectorAll('.drill-row').forEach((row) => {
-      row.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        const i = Number(row.dataset.didx);
-        if (stack[i]) {
-          this.app.scene.select(stack[i]);
-          this.emitAudio('commit');
-        }
-        popover.classList.add('hidden');
-        this.drillState.active = false;
-      });
-    });
   }
 
   /** 3. Azimuth + Tilt Live Shader & CSS Scrubbing */

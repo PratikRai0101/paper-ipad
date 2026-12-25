@@ -291,36 +291,25 @@
         </button>
       </div>
 
-      <!-- Tactile Feedback, Sound Profile & Live M2 Pencil Sensor Popover -->
+      <!-- Tactile Feedback, Native Haptics & Live M2 Pencil Sensor Popover -->
       <div class="feedback-popover hidden" id="feedbackPopover">
         <div class="fb-head">
-          <span>Tactile Feedback &amp; Pencil 2</span>
+          <span>Feedback &amp; Pencil 2</span>
           <button class="p-mini-btn" id="btnCloseFeedback">×</button>
         </div>
         <div class="fb-row">
-          <span>Profile</span>
+          <span>Mode</span>
           <div class="fb-seg" id="soundProfileSeg">
-            <button class="active" data-sprof="tactile">Tactile</button>
-            <button data-sprof="paper">Paper</button>
+            <button class="active" data-sprof="haptics">Haptics</button>
+            <button data-sprof="system">iOS Tick</button>
             <button data-sprof="off">Off</button>
           </div>
-        </div>
-        <div class="fb-row">
-          <span>Strength</span>
-          <input type="range" id="inpAudioVol" min="0" max="100" value="65" />
-          <span class="fb-val" id="lblAudioVol">65%</span>
-        </div>
-        <div class="fb-audition" id="soundAuditionRow">
-          <button data-audition="snap">Snap</button>
-          <button data-audition="angleLock">Notch</button>
-          <button data-audition="drillStep">Drill</button>
-          <button data-audition="commit">Commit</button>
         </div>
         <div class="fb-sensor">
           <span class="fb-kicker">M2 PENCIL 2 LIVE</span>
           <span id="pencilSensorLive">Hover or press Pencil on canvas…</span>
         </div>
-        <div class="fb-note"><strong>Force-to-Drill:</strong> Hold Pencil tip still on any nested button (like <em>Start free trial</em>) and press firmer to peel through layers. Lift to lock.</div>
+        <div class="fb-note"><strong>Haptics</strong> stays completely silent on M2 speakers (automatic Taptic feedback on Pencil Pro). Switch to <strong>iOS Tick</strong> for Apple's native picker-wheel click.</div>
       </div>
 
       <!-- Bimanual Left-Edge Thumb Modifier Rail (Freely Draggable + Vertical/Horizontal Flip) -->
@@ -427,7 +416,8 @@
         </button>
       </div>
 
-      <!-- Force-to-Drill Breadcrumb Popover -->
+      <!-- Force-to-Drill / Layer Stack Modal Backdrop & Popover -->
+      <div class="drill-backdrop hidden" id="drillBackdrop"></div>
       <div class="drill-popover hidden" id="drillPopover"></div>
 
       <!-- Double-Tap Spring Radial Palette -->

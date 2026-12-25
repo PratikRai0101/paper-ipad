@@ -1097,21 +1097,16 @@ class PaperApp {
     document.getElementById('btnRedo').addEventListener('click', () => this.scene.redo());
     document.getElementById('btnRailRadial').addEventListener('click', () => this.tools.toggleRadial());
 
-    // Tactile Feedback, Sound Profile & Pencil Sensor Popover (opened from top-right telemetry pill)
+    // Tactile Feedback & Pencil Sensor Popover (default: Haptics-only — silent on M2 speakers!)
     const fbPop = document.getElementById('feedbackPopover');
-    const audioVol = document.getElementById('inpAudioVol');
-    const lblAudioVol = document.getElementById('lblAudioVol');
-    let soundProfile = 'tactile';
-    let auditionDrillStep = 0;
+    let soundProfile = 'haptics';
 
-    const pushAudioSettings = (previewKind = null, step = 0) => {
+    const pushAudioSettings = (previewKind = null) => {
       window.webkit?.messageHandlers?.paperNative?.postMessage({
         type: 'audioSettings',
         enabled: soundProfile !== 'off',
         profile: soundProfile,
-        volume: Number(audioVol.value) / 100,
-        previewKind,
-        step
+        previewKind
       });
     };
     document.getElementById('btnTelemetry').addEventListener('click', (e) => {
@@ -1128,28 +1123,37 @@ class PaperApp {
       if (!b) return;
       soundProfile = b.dataset.sprof;
       document.querySelectorAll('#soundProfileSeg button').forEach((x) => x.classList.toggle('active', x === b));
-      pushAudioSettings(soundProfile === 'off' ? null : 'snap');
+      pushAudioSettings(soundProfile === 'system' ? 'snap' : null);
     });
-    document.getElementById('soundAuditionRow')?.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-audition]');
-      if (!b) return;
-      const kind = b.dataset.audition;
-      if (soundProfile === 'off') {
-        soundProfile = 'tactile';
-        document.querySelectorAll('#soundProfileSeg button').forEach((x) => x.classList.toggle('active', x.dataset.sprof === 'tactile'));
+
+    // Delegated Layer Stack / Force-to-Drill Modal Interactions (instant on first Pencil OR finger tap!)
+    const drillPopEl = document.getElementById('drillPopover');
+    const drillBackdropEl = document.getElementById('drillBackdrop');
+    const selectDrillRow = (row) => {
+      const idx = Number(row.dataset.didx);
+      const target = this.tools.drillState.stack?.[idx];
+      if (target && target.isConnected) {
+        this.scene.select(target);
+        this.tools.emitAudio('commit');
+        this.showToast(`Selected ${target.dataset.label || target.tagName.toLowerCase()}`);
       }
-      if (kind === 'drillStep') {
-        pushAudioSettings('drillStep', auditionDrillStep);
-        auditionDrillStep = (auditionDrillStep + 1) % 5;
-      } else {
-        pushAudioSettings(kind);
+      this.tools.closeDrillModal();
+      this.#syncFloatingExcludedRects();
+    };
+    drillPopEl?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      const row = e.target.closest('.drill-row[data-didx]');
+      if (row) {
+        e.preventDefault();
+        selectDrillRow(row);
       }
     });
-    audioVol.addEventListener('input', () => {
-      lblAudioVol.textContent = `${audioVol.value}%`;
-      pushAudioSettings(null);
+    drillBackdropEl?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.tools.closeDrillModal();
+      this.#syncFloatingExcludedRects();
     });
-    audioVol.addEventListener('change', () => pushAudioSettings('snap'));
 
     // Desktop mouse-only hover tooltips (on iPadOS native UIHoverGestureRecognizer handles tooltips)
     document.addEventListener('pointerover', (e) => {
@@ -1578,14 +1582,13 @@ class PaperApp {
         resetPointerModes();
         return;
       }
-      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
+      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .drill-backdrop, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
       if (e.target.closest('[data-inline-editing="true"]')) return;
       resetPointerModes();
       this.tools.hideRadial();
       document.getElementById('feedbackPopover')?.classList.add('hidden');
       document.getElementById('exportPopover')?.classList.add('hidden');
-      document.getElementById('drillPopover')?.classList.add('hidden');
-      this.tools.drillState.active = false;
+      this.tools.closeDrillModal();
       this.tools.hoverState.active = false;
       document.getElementById('pencilTooltip')?.classList.remove('visible');
 
