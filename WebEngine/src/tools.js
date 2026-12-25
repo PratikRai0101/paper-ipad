@@ -11,10 +11,27 @@
 import { nextId } from './scene.js';
 import { rgbToOklchLabel } from './codegen.js';
 
+export const RADIAL_ACTIONS = [
+  { id: 'select', label: 'Select' },
+  { id: 'sketch', label: 'Sketch' },
+  { id: 'shader', label: 'Shader' },
+  { id: 'undo', label: 'Undo' },
+  { id: 'redo', label: 'Redo' },
+  { id: 'agent', label: 'MCP' },
+  { id: 'text', label: 'Text' },
+  { id: 'frame', label: 'Frame' },
+  { id: 'artboard', label: 'Board' },
+  { id: 'comment', label: 'Note' },
+  { id: 'hand', label: 'Hand' }
+];
+const DEFAULT_RADIAL_SLOTS = ['select', 'sketch', 'shader', 'undo', 'redo', 'agent'];
+
 export class PencilTools {
   constructor(app) {
     this.app = app;
     this.activeTool = 'select';
+    this.radialSlots = this.#loadRadialSlots();
+    this.hoveredRadialIdx = -1;
     this.modifiers = { shift: false, alt: false, agent: false };
     this.strokePoints = [];
     this.isDrawing = false;
@@ -81,6 +98,24 @@ export class PencilTools {
     const sensorEl = document.getElementById('pencilSensorLive');
     if (sensorEl) {
       sensorEl.textContent = `z ${this.displayMm}mm · tilt ${Math.round(altitudeDeg)}° · az ${Math.round(((azimuthDeg % 360) + 360) % 360)}°`;
+    }
+
+    // Check if the Radial Tool Wheel (or its customizer) is open!
+    // When open: NEVER hover canvas or shaders behind it; ONLY sweep the wheel's blue wedge!
+    const radialPal = document.getElementById('radialPalette');
+    const radialEd = document.getElementById('radialEditor');
+    if ((radialPal && !radialPal.classList.contains('hidden')) || (radialEd && !radialEd.classList.contains('hidden'))) {
+      tipEl?.classList.remove('visible');
+      if (this.hoverState.active) {
+        this.hoverState.active = false;
+        this.hoverState.target = null;
+        this._lastHoverRenderKey = '';
+        this.renderOverlay();
+      }
+      if (radialPal && !radialPal.classList.contains('hidden')) {
+        this.#updateRadialHover(clientX, clientY);
+      }
+      return;
     }
 
     // Check if the Layer Stack / Force-to-Drill modal is currently open!
@@ -341,25 +376,177 @@ export class PencilTools {
     }
   }
 
-  /** 4. Double-Tap Spring Radial Palette */
+  /** 4. Double-Tap Spring Radial Palette (True Modal + Customizable 6-Slot Ring) */
+  #loadRadialSlots() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('paperpad.radialSlots') || 'null');
+      const validIds = new Set(RADIAL_ACTIONS.map((a) => a.id));
+      if (Array.isArray(saved) && saved.length === 6 && saved.every((id) => validIds.has(id))) {
+        return saved;
+      }
+    } catch {}
+    return [...DEFAULT_RADIAL_SLOTS];
+  }
+
+  saveRadialSlots(slots) {
+    this.radialSlots = [...slots];
+    try { localStorage.setItem('paperpad.radialSlots', JSON.stringify(this.radialSlots)); } catch {}
+    this.renderRadialItems();
+  }
+
+  resetRadialSlots() {
+    this.saveRadialSlots(DEFAULT_RADIAL_SLOTS);
+    this.renderRadialEditor();
+  }
+
+  renderRadialItems() {
+    const layer = document.getElementById('radialItemsLayer');
+    if (!layer) return;
+    const n = this.radialSlots.length;
+    const radiusPct = 33.5;
+    layer.innerHTML = this.radialSlots.map((actionId, idx) => {
+      const meta = RADIAL_ACTIONS.find((a) => a.id === actionId) || { id: actionId, label: actionId };
+      const deg = -90 + (idx * 360) / n;
+      const rad = (deg * Math.PI) / 180;
+      const left = 50 + Math.cos(rad) * radiusPct;
+      const top = 50 + Math.sin(rad) * radiusPct;
+      const isAct = actionId === this.activeTool;
+      return `<button type="button" class="radial-item ${isAct ? 'active' : ''}" data-ridx="${idx}" data-rtool="${meta.id}" style="left:${left.toFixed(1)}%;top:${top.toFixed(1)}%;">${meta.label}</button>`;
+    }).join('');
+  }
+
+  #setRadialWedge(idx) {
+    const wedge = document.getElementById('radialWedge');
+    const lbl = document.getElementById('radialLbl');
+    const kicker = document.getElementById('radialKicker');
+    if (!wedge) return;
+    document.querySelectorAll('#radialItemsLayer .radial-item').forEach((btn, i) => {
+      btn.classList.toggle('hovered', i === idx);
+    });
+    if (idx < 0 || idx >= this.radialSlots.length) {
+      wedge.setAttribute('d', '');
+      if (kicker) kicker.textContent = '2× TAP';
+      if (lbl) lbl.textContent = 'Edit';
+      return;
+    }
+    const n = this.radialSlots.length;
+    const span = 360 / n;
+    const mid = -90 + idx * span;
+    const a1 = ((mid - span / 2) * Math.PI) / 180;
+    const a2 = ((mid + span / 2) * Math.PI) / 180;
+    const cx = 106, cy = 106, rIn = 34, rOut = 96;
+    const x1o = cx + Math.cos(a1) * rOut, y1o = cy + Math.sin(a1) * rOut;
+    const x2o = cx + Math.cos(a2) * rOut, y2o = cy + Math.sin(a2) * rOut;
+    const x2i = cx + Math.cos(a2) * rIn,  y2i = cy + Math.sin(a2) * rIn;
+    const x1i = cx + Math.cos(a1) * rIn,  y1i = cy + Math.sin(a1) * rIn;
+    wedge.setAttribute('d', `M ${x1o.toFixed(1)} ${y1o.toFixed(1)} A ${rOut} ${rOut} 0 0 1 ${x2o.toFixed(1)} ${y2o.toFixed(1)} L ${x2i.toFixed(1)} ${y2i.toFixed(1)} A ${rIn} ${rIn} 0 0 0 ${x1i.toFixed(1)} ${y1i.toFixed(1)} Z`);
+    const meta = RADIAL_ACTIONS.find((a) => a.id === this.radialSlots[idx]);
+    if (kicker) kicker.textContent = 'TAP';
+    if (lbl) lbl.textContent = meta?.label || '';
+  }
+
+  #updateRadialHover(clientX, clientY) {
+    const pal = document.getElementById('radialPalette');
+    if (!pal) return;
+    const r = pal.getBoundingClientRect();
+    const dx = clientX - (r.left + r.width / 2);
+    const dy = clientY - (r.top + r.height / 2);
+    const dist = Math.hypot(dx, dy);
+    if (dist < 32 || dist > 112) {
+      if (this.hoveredRadialIdx !== -1) {
+        this.hoveredRadialIdx = -1;
+        this.#setRadialWedge(-1);
+      }
+      return;
+    }
+    const n = this.radialSlots.length;
+    const deg = ((Math.atan2(dy, dx) * 180 / Math.PI) + 90 + 360) % 360;
+    const idx = Math.floor(((deg + 180 / n) % 360) / (360 / n)) % n;
+    if (idx !== this.hoveredRadialIdx) {
+      this.hoveredRadialIdx = idx;
+      this.#setRadialWedge(idx);
+    }
+  }
+
+  executeRadialAction(actionId) {
+    this.hideRadial();
+    if (actionId === 'undo') {
+      if (this.app.scene.undo()) {
+        this.emitAudio('snap');
+        this.app.showToast('Undo');
+      }
+      return;
+    }
+    if (actionId === 'redo') {
+      if (this.app.scene.redo()) {
+        this.emitAudio('snap');
+        this.app.showToast('Redo');
+      }
+      return;
+    }
+    this.setTool(actionId);
+    this.emitAudio('snap');
+  }
+
+  renderRadialEditor() {
+    const list = document.getElementById('radialSlotList');
+    if (!list) return;
+    const posNames = ['Top', 'Top Right', 'Bottom Right', 'Bottom', 'Bottom Left', 'Top Left'];
+    list.innerHTML = this.radialSlots.map((curId, idx) => `
+      <label class="radial-slot-row">
+        <span>${posNames[idx] || `Slot ${idx + 1}`}</span>
+        <select data-slot-idx="${idx}">
+          ${RADIAL_ACTIONS.map((a) => `<option value="${a.id}" ${a.id === curId ? 'selected' : ''}>${a.label}</option>`).join('')}
+        </select>
+      </label>
+    `).join('');
+  }
+
+  openRadialEditor() {
+    document.getElementById('radialPalette')?.classList.add('hidden');
+    document.getElementById('radialBackdrop')?.classList.remove('hidden');
+    this.renderRadialEditor();
+    document.getElementById('radialEditor')?.classList.remove('hidden');
+  }
+
   toggleRadial(clientX, clientY) {
     const pal = document.getElementById('radialPalette');
-    if (!pal.classList.contains('hidden')) {
+    const backdrop = document.getElementById('radialBackdrop');
+    const editor = document.getElementById('radialEditor');
+    if (!pal.classList.contains('hidden') || (editor && !editor.classList.contains('hidden'))) {
       this.hideRadial();
       return;
     }
+    this.closeDrillModal();
+    this.renderRadialItems();
+    this.hoveredRadialIdx = -1;
+    this.#setRadialWedge(-1);
+
+    // Clear any active canvas hover X-Ray immediately
+    if (this.hoverState.active) {
+      this.hoverState.active = false;
+      this.hoverState.target = null;
+      this._lastHoverRenderKey = '';
+      this.renderOverlay();
+    }
+
     const sr = this.app.stageEl.getBoundingClientRect();
-    const x = Math.min(sr.width - 96, Math.max(96, (clientX || sr.left + sr.width / 2) - sr.left));
-    const y = Math.min(sr.height - 96, Math.max(96, (clientY || sr.top + sr.height / 2) - sr.top));
+    const x = Math.min(sr.width - 114, Math.max(114, (clientX || sr.left + sr.width / 2) - sr.left));
+    const y = Math.min(sr.height - 114, Math.max(114, (clientY || sr.top + sr.height / 2) - sr.top));
     pal.style.left = `${x}px`;
     pal.style.top = `${y}px`;
+    backdrop?.classList.remove('hidden');
     pal.classList.remove('hidden');
-    document.getElementById('radialLbl').textContent = this.activeTool[0].toUpperCase() + this.activeTool.slice(1);
     this.emitAudio('radialTick');
+    this.app.syncNativeExclusions?.();
   }
 
   hideRadial() {
     document.getElementById('radialPalette')?.classList.add('hidden');
+    document.getElementById('radialEditor')?.classList.add('hidden');
+    document.getElementById('radialBackdrop')?.classList.add('hidden');
+    this.hoveredRadialIdx = -1;
+    this.app.syncNativeExclusions?.();
   }
 
   /** 5. Sketch-to-Real-DOM & 6. Circle-to-Prompt Stroke Pipeline */

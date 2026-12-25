@@ -561,14 +561,18 @@ class PaperApp {
     });
   }
 
+  syncNativeExclusions() {
+    this.#syncFloatingExcludedRects();
+  }
+
   #syncFloatingExcludedRects() {
     if (!this.isNativeHost) return;
     const selectors = [
       '#thumbRail', '.canvas-top-pills', '#feedbackPopover:not(.hidden)',
       '#exportPopover:not(.hidden)', '#onboardingOverlay:not(.hidden)',
-      '#multiSelectBar:not(.hidden)', '#drillPopover:not(.hidden)',
-      '#radialPalette:not(.hidden)', '#codeDrawer:not(.hidden)',
-      '#agentPromptBar:not(.hidden)', '#mcpCalloutCard:not(.hidden)',
+      '#multiSelectBar:not(.hidden)', '#drillPopover:not(.hidden)', '#drillBackdrop:not(.hidden)',
+      '#radialPalette:not(.hidden)', '#radialBackdrop:not(.hidden)', '#radialEditor:not(.hidden)',
+      '#codeDrawer:not(.hidden)', '#agentPromptBar:not(.hidden)', '#mcpCalloutCard:not(.hidden)',
       '.sel-action-bar', '.comment-pin'
     ];
     const rects = [];
@@ -1190,10 +1194,60 @@ class PaperApp {
       }
     });
 
-    // Radial Palette Items
-    document.getElementById('radialPalette').addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-rtool]');
-      if (btn) this.tools.setTool(btn.dataset.rtool);
+    // Radial Palette Modal Interactions (instant Pencil/finger tap + customizable 6 slots!)
+    const radialPalEl = document.getElementById('radialPalette');
+    const radialBackdropEl = document.getElementById('radialBackdrop');
+    radialPalEl?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      const item = e.target.closest('.radial-item[data-rtool]');
+      if (item) {
+        e.preventDefault();
+        this.tools.executeRadialAction(item.dataset.rtool);
+        return;
+      }
+      if (e.target.closest('#btnEditRadial')) {
+        e.preventDefault();
+        this.tools.openRadialEditor();
+        this.#syncFloatingExcludedRects();
+        return;
+      }
+      // Tapping anywhere inside a wedge slice (even outside the label text!) activates that slice cleanly
+      const r = radialPalEl.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2);
+      const dy = e.clientY - (r.top + r.height / 2);
+      const dist = Math.hypot(dx, dy);
+      if (dist >= 32 && dist <= 106) {
+        e.preventDefault();
+        const n = this.tools.radialSlots.length;
+        const deg = ((Math.atan2(dy, dx) * 180 / Math.PI) + 90 + 360) % 360;
+        const idx = Math.floor(((deg + 180 / n) % 360) / (360 / n)) % n;
+        const actionId = this.tools.radialSlots[idx];
+        if (actionId) this.tools.executeRadialAction(actionId);
+      }
+    });
+    radialBackdropEl?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.tools.hideRadial();
+    });
+    document.getElementById('radialSlotList')?.addEventListener('change', (e) => {
+      const sel = e.target.closest('select[data-slot-idx]');
+      if (!sel) return;
+      const idx = Number(sel.dataset.slotIdx);
+      const next = [...this.tools.radialSlots];
+      next[idx] = sel.value;
+      this.tools.saveRadialSlots(next);
+    });
+    document.getElementById('btnResetRadialSlots')?.addEventListener('click', () => {
+      this.tools.resetRadialSlots();
+      this.showToast('Radial wheel reset to defaults');
+    });
+    document.getElementById('btnDoneRadialEditor')?.addEventListener('click', () => {
+      this.tools.hideRadial();
+      this.showToast('Saved Radial Wheel slots');
+    });
+    document.getElementById('btnCloseRadialEditor')?.addEventListener('click', () => {
+      this.tools.hideRadial();
     });
 
     // Circle-to-Prompt Send
@@ -1597,7 +1651,7 @@ class PaperApp {
         resetPointerModes();
         return;
       }
-      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .drill-backdrop, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
+      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .radial-backdrop, .radial-editor, .drill-popover, .drill-backdrop, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
       if (e.target.closest('[data-inline-editing="true"]')) return;
       resetPointerModes();
       this.tools.hideRadial();

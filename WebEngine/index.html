@@ -420,20 +420,30 @@
       <div class="drill-backdrop hidden" id="drillBackdrop"></div>
       <div class="drill-popover hidden" id="drillPopover"></div>
 
-      <!-- Double-Tap Spring Radial Palette -->
+      <!-- Double-Tap Spring Radial Palette (True Modal + Customizable 6-Slot Ring) -->
+      <div class="radial-backdrop hidden" id="radialBackdrop"></div>
       <div class="radial-palette hidden" id="radialPalette">
-        <svg class="radial-svg" width="176" height="176" viewBox="0 0 176 176" fill="none">
-          <circle cx="88" cy="88" r="80" class="radial-bg" />
+        <svg class="radial-svg" width="212" height="212" viewBox="0 0 212 212" fill="none">
+          <circle cx="106" cy="106" r="98" class="radial-bg" />
           <path id="radialWedge" class="radial-wedge" d="" />
-          <circle cx="88" cy="88" r="27" class="radial-hub" />
-          <text x="88" y="85" text-anchor="middle" class="radial-kicker">2× TAP</text>
-          <text x="88" y="97" text-anchor="middle" class="radial-lbl" id="radialLbl">Select</text>
+          <circle cx="106" cy="106" r="32" class="radial-hub" />
         </svg>
-        <button class="radial-item" data-rtool="select" style="left:50%;top:19%;">Select</button>
-        <button class="radial-item" data-rtool="sketch" style="left:79%;top:40%;">Sketch</button>
-        <button class="radial-item" data-rtool="shader" style="left:68%;top:74%;">Shader</button>
-        <button class="radial-item" data-rtool="agent" style="left:32%;top:74%;">MCP</button>
-        <button class="radial-item" data-rtool="text" style="left:21%;top:40%;">Text</button>
+        <div class="radial-items-layer" id="radialItemsLayer"></div>
+        <button type="button" class="radial-hub-btn" id="btnEditRadial" title="Customize Wheel Slots">
+          <span class="radial-hub-kicker" id="radialKicker">2× TAP</span>
+          <span class="radial-hub-lbl" id="radialLbl">Edit</span>
+        </button>
+      </div>
+      <div class="radial-editor hidden" id="radialEditor">
+        <div class="fb-head">
+          <span>Customize Radial Wheel</span>
+          <button class="p-mini-btn" id="btnCloseRadialEditor">×</button>
+        </div>
+        <div class="radial-slot-list" id="radialSlotList"></div>
+        <div class="radial-editor-foot">
+          <button class="p-btn-ghost" id="btnResetRadialSlots">Reset</button>
+          <button class="p-btn-primary" id="btnDoneRadialEditor">Done</button>
+        </div>
       </div>
 
       <!-- Circle-to-Prompt Agent Bar & Live MCP Stream -->
