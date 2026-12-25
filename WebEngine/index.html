@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Paper</title>
+  <link rel="stylesheet" href="./styles/paper.css" />
+</head>
+<body class="paper-root" data-theme="light">
+  <!-- =====================================================================
+       VIEW A: PROJECTS HOME DASHBOARD (1:1 Paper Files View, toggleable)
+       ===================================================================== -->
+  <div class="projects-home hidden" id="projectsHome">
+    <aside class="home-sidebar">
+      <div class="home-brand">
+        <svg width="18" height="18" viewBox="0 0 21 21" fill="none" aria-label="Paper">
+          <path d="M3 0H21V13H13V3H3ZM0 3H3V13H13V21H0Z" fill="#81ACEC" shape-rendering="crispEdges" />
+        </svg>
+        <span class="home-brand-name">Paper</span>
+      </div>
+      <nav class="home-nav">
+        <button class="home-nav-item active" data-hnav="recents">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.3" /><path d="M8 5V8.2L10.2 9.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+          <span>Recents</span>
+        </button>
+        <button class="home-nav-item" data-hnav="projects">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2.2" y="2.8" width="11.6" height="10.4" rx="2" stroke="currentColor" stroke-width="1.3" /><path d="M2.2 6.2H13.8" stroke="currentColor" stroke-width="1.2" /></svg>
+          <span>All Projects</span>
+        </button>
+        <button class="home-nav-item" data-hnav="shaders">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L13 5V11L8 13.8L3 11V5L8 2.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /><path d="M8 8V13.8M8 8L13 5M8 8L3 5" stroke="currentColor" stroke-width="1.15" /></svg>
+          <span>Shader Kit</span>
+        </button>
+      </nav>
+      <div class="home-foot">
+        <div class="avatar-badge">P</div>
+        <div class="home-user-meta">
+          <strong>Pratik Rai</strong>
+          <span>iPad Pro M2 · 120Hz</span>
+        </div>
+        <button class="p-icon-btn" id="btnHomeTheme" title="Toggle Theme" aria-label="Toggle Theme">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.3" /><path d="M8 1.8V3M8 13V14.2M1.8 8H3M13 8H14.2M3.6 3.6L4.5 4.5M11.5 11.5L12.4 12.4M12.4 3.6L11.5 4.5M4.5 11.5L3.6 12.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
+        </button>
+      </div>
+    </aside>
+
+    <main class="home-main">
+      <div class="home-header">
+        <div>
+          <h1>Recents</h1>
+          <p class="home-sub">Plain HTML, CSS &amp; WebGL2 canvases — synced live over local Paper MCP.</p>
+        </div>
+        <div class="home-actions">
+          <button class="p-btn-secondary" id="btnHomeMcp">Connect MCP</button>
+          <button class="p-btn-primary" id="btnNewFile">+ New file</button>
+        </div>
+      </div>
+
+      <div class="projects-grid" id="projectsGrid">
+        <button class="project-card" data-open-project="barley">
+          <div class="project-preview barley-prev">
+            <div class="prev-editorial">
+              <span class="prev-serif">Writing that feels like thinking.</span>
+              <span class="prev-pill">Start free trial</span>
+            </div>
+          </div>
+          <div class="project-meta">
+            <strong>Barley</strong>
+            <span>Edited just now · Responsive + Flex</span>
+          </div>
+        </button>
+
+        <button class="project-card" data-open-project="sunlight">
+          <div class="project-preview sunlight-prev">
+            <div class="prev-plant">
+              <div class="prev-plant-img"></div>
+              <strong>Tomato</strong>
+              <span>Solanum lycopersicum</span>
+            </div>
+          </div>
+          <div class="project-meta">
+            <strong>Sunlight App</strong>
+            <span>Components · Props · Slots</span>
+          </div>
+        </button>
+
+        <button class="project-card" data-open-project="shaders">
+          <div class="project-preview shader-prev">
+            <div class="prev-fluted"></div>
+            <span class="prev-tag">WebGL2 · 0 deps</span>
+          </div>
+          <div class="project-meta">
+            <strong>Shader Kit</strong>
+            <span>Fluted Glass · Liquid Metal · Mesh</span>
+          </div>
+        </button>
+      </div>
+    </main>
+  </div>
+
+  <!-- =====================================================================
+       VIEW B: EXACT 4-COLUMN PAPER DESKTOP EDITOR ARCHITECTURE
+       [Left Sidebar] | [Vertical Tool Rail] | [Infinite Canvas] | [Right Inspector]
+       ===================================================================== -->
+  <div class="paper-editor" id="paperEditor">
+    <!-- COL 1: LEFT SIDEBAR -->
+    <aside class="left-sidebar" id="leftSidebar">
+      <div class="left-header">
+        <button class="doc-brand-btn" id="btnGoHome" title="Back to Projects">
+          <svg width="15" height="15" viewBox="0 0 21 21" fill="none" aria-label="Paper">
+            <path d="M3 0H21V13H13V3H3ZM0 3H3V13H13V21H0Z" fill="currentColor" opacity="0.6" shape-rendering="crispEdges" />
+          </svg>
+        </button>
+        <span class="doc-name" id="docName" contenteditable="true" spellcheck="false">Barley</span>
+        <div class="left-header-actions">
+          <button class="p-icon-btn" id="btnTheme" title="Toggle Light / Dark Mode" aria-label="Toggle Theme">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.3" /><path d="M8 1.8V3M8 13V14.2M1.8 8H3M13 8H14.2M3.6 3.6L4.5 4.5M11.5 11.5L12.4 12.4M12.4 3.6L11.5 4.5M4.5 11.5L3.6 12.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
+          </button>
+          <button class="p-icon-btn" id="btnCollapsePanels" title="Toggle Focus Mode (⌘.)" aria-label="Collapse Sidebars">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.3" /><line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.3" /></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Paper Segmented Tabs: Design | Components | Theme -->
+      <div class="left-tabs-wrap">
+        <div class="p-seg-3" id="leftTabs">
+          <button class="active" data-ltab="design">Design</button>
+          <button data-ltab="components">Components</button>
+          <button data-ltab="theme">Theme</button>
+        </div>
+      </div>
+
+      <!-- TAB 1: DESIGN (Pages + Layers Tree) -->
+      <div class="left-pane active" id="paneDesign">
+        <div class="side-section pages-sec">
+          <div class="side-sec-head">
+            <span class="chev-lbl">
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2.5 3.8L5 6.3L7.5 3.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              Pages
+            </span>
+            <button class="p-mini-btn" id="btnAddPage" title="New Page">+</button>
+          </div>
+          <div class="pages-list" id="pagesList">
+            <button class="page-row active" data-page="page1">
+              <span class="row-left">
+                <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="2" y="2.2" width="10" height="9.6" rx="1.6" stroke="currentColor" stroke-width="1.2" /></svg>
+                <span>Page 1</span>
+              </span>
+              <svg class="page-check" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L5 8.6L9.6 3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+            <button class="page-row" data-page="page2">
+              <span class="row-left">
+                <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="2" y="2.2" width="10" height="9.6" rx="1.6" stroke="currentColor" stroke-width="1.2" /></svg>
+                <span>Shader Kit</span>
+              </span>
+              <svg class="page-check" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L5 8.6L9.6 3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="side-section layers-sec">
+          <div class="layers-tree" id="layersTree"></div>
+        </div>
+      </div>
+
+      <!-- TAB 2: COMPONENTS (Exact 1:1 Paper Components List) -->
+      <div class="left-pane" id="paneComponents">
+        <div class="pane-subhead">
+          <span id="compCountLbl">4 components</span>
+          <button class="p-mini-btn" id="btnSearchComp" title="Filter">
+            <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="6.2" cy="6.2" r="4" stroke="currentColor" stroke-width="1.25" /><path d="M9.4 9.4L12 12" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
+          </button>
+        </div>
+        <div class="comp-list" id="compList">
+          <button class="comp-item" data-insert-comp="plant-card">
+            <span class="comp-thumb thumb-plant"></span>
+            <span class="comp-item-meta"><strong>PlantCard</strong><small>200 × Fit 256</small></span>
+          </button>
+          <button class="comp-item" data-insert-comp="button-pill">
+            <span class="comp-thumb comp-thumb-btn"><span>Button</span></span>
+            <span class="comp-item-meta"><strong>Button</strong><small>Fit × 36</small></span>
+          </button>
+          <button class="comp-item" data-insert-comp="shader-tile">
+            <span class="comp-thumb thumb-shader"></span>
+            <span class="comp-item-meta"><strong>FlutedShader</strong><small>WebGL2 · 0 deps</small></span>
+          </button>
+          <button class="comp-item" data-insert-comp="bento-row">
+            <span class="comp-thumb thumb-flex"><i></i><i></i></span>
+            <span class="comp-item-meta"><strong>FlexRow</strong><small>display: flex</small></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 3: THEME / TOKENS (Exact 1:1 Paper Theme Tab + Add Token Popover) -->
+      <div class="left-pane" id="paneTheme">
+        <div class="pane-subhead">
+          <span id="tokenCountLbl">12 tokens</span>
+          <div class="subhead-btns">
+            <button class="p-mini-btn" id="btnAddTokenMenu" title="Add Token">+</button>
+          </div>
+        </div>
+        <div class="token-groups" id="tokenGroups"></div>
+      </div>
+
+      <footer class="left-footer">
+        <span>Paper · iPadOS</span>
+        <button class="mcp-foot-btn" id="btnOpenMcpModal">
+          <span class="status-dot"></span>
+          <span id="mcpFootLabel">MCP ready</span>
+        </button>
+      </footer>
+    </aside>
+
+    <!-- COL 2: EXACT VERTICAL TOOL RAIL (Docked between Left Sidebar & Canvas) -->
+    <nav class="tool-rail" id="toolRail" aria-label="Paper Tools">
+      <button class="rail-tool active" data-tool="select" title="Select &amp; X-Ray (V)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M4 2.4L12.6 8.4L8.3 9.1L6.3 13.5L4 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" /></svg>
+      </button>
+      <button class="rail-tool" data-tool="hand" title="Hand / Pan (H)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M6 8.2V3.6M8 7.8V2.8M10 8.2V3.8M12 9.2V5.6M4.4 9.8L6 8.2V11.5C6 13.1 7.4 14 9 14C10.9 14 12 12.6 12 10.6V9.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+      <div class="rail-divider"></div>
+      <button class="rail-tool" data-tool="artboard" title="Artboard (A)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 5.5V3H5.5M10.5 3H13V5.5M13 10.5V13H10.5M5.5 13H3V10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+      </button>
+      <button class="rail-tool" data-tool="frame" title="Frame (F)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="3" y="3" width="10" height="10" rx="1.4" stroke="currentColor" stroke-width="1.3" /></svg>
+      </button>
+      <button class="rail-tool" data-tool="sketch" title="Pen / Sketch-to-DOM (P)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.4L12.2 8.4L9.7 13.2H6.3L3.8 8.4L8 2.4Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /><circle cx="8" cy="8.4" r="1.2" fill="currentColor" /></svg>
+      </button>
+      <button class="rail-tool" data-tool="text" title="Text (T)">
+        <span class="rail-aa">Aa</span>
+      </button>
+      <button class="rail-tool" data-tool="comment" title="Comment">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.8C11 2.8 13.2 4.9 13.2 7.8C13.2 10.7 11 12.8 8 12.8H3.4V7.8C3.4 4.9 5.3 2.8 8 2.8Z" stroke="currentColor" stroke-width="1.25" /><path d="M8 6.1V9.7M6.2 7.9H9.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
+      </button>
+      <div class="rail-divider"></div>
+      <button class="rail-tool" data-tool="components" title="Insert Component">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="2.8" y="2.8" width="10.4" height="10.4" rx="1.8" stroke="currentColor" stroke-width="1.25" /><path d="M8 5.2L10.8 8L8 10.8L5.2 8L8 5.2Z" stroke="currentColor" stroke-width="1.2" /></svg>
+      </button>
+      <button class="rail-tool" data-tool="shader" title="Paper Shaders &amp; Tilt Sculpt (S)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L13 5V11L8 13.8L3 11V5L8 2.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /><path d="M8 8V13.8M8 8L13 5M8 8L3 5" stroke="currentColor" stroke-width="1.15" /></svg>
+      </button>
+      <div class="rail-spacer"></div>
+      <button class="rail-tool" data-tool="agent" title="Circle-to-Prompt MCP (M)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 13L11.2 4.8M10 2.6L10.6 4.4L12.4 5L10.6 5.6L10 7.4L9.4 5.6L7.6 5L9.4 4.4L10 2.6Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+      <button class="rail-tool" id="btnRailCode" title="Code &amp; Source .html Drawer (⌘E)">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M5.4 4.5L2 8L5.4 11.5M10.6 4.5L14 8L10.6 11.5M9 3.2L7 12.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+    </nav>
+
+    <!-- COL 3: CENTER INFINITE DOM + WEBGL2 CANVAS (#EEEEEE light / #282828 dark) -->
+    <main class="canvas-stage" id="canvasStage">
+      <div class="canvas-world" id="canvasWorld"></div>
+
+      <!-- Canvas Overlay Plane (Selection bounds, X-Ray guides, Sketch ink, Agent Lasso) -->
+      <svg class="overlay-svg" id="overlaySvg" aria-hidden="true"></svg>
+      <div class="overlay-hud" id="overlayHud"></div>
+
+      <!-- Floating Focus-Mode Uncollapse & Dual-Metric 120Hz Telemetry Chip -->
+      <div class="canvas-top-pills">
+        <button class="canvas-pill hidden" id="btnRestorePanels" title="Show Sidebars (⌘.)">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.3" /><line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.3" /></svg>
+          <span>Panels</span>
+        </button>
+        <button class="canvas-pill telemetry-chip" id="btnTelemetry" title="Dual-Plane Frame Telemetry">
+          <span class="status-dot"></span>
+          <span id="hudHz">120Hz</span>
+          <span class="chip-muted" id="hudMs">3.9ms</span>
+        </button>
+      </div>
+
+      <!-- Bimanual Left-Edge Thumb Modifier Rail (iPad Pro Ergonomics) -->
+      <div class="thumb-rail" id="thumbRail">
+        <button class="thumb-btn" data-mod="shift" title="Axis / 45° Angle Lock">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.6L13 8H10V13.4H6V8H3L8 2.6Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" /></svg>
+          <span>Lock</span>
+        </button>
+        <button class="thumb-btn" data-mod="alt" title="Duplicate">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.35" /><path d="M6.5 13H12C12.6 13 13 12.6 13 12V6.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" /></svg>
+          <span>Dup</span>
+        </button>
+        <button class="thumb-btn" data-mod="agent" title="Circle-to-Prompt MCP">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="4.8" stroke="currentColor" stroke-width="1.35" stroke-dasharray="2.5 2" /><circle cx="8" cy="8" r="1.4" fill="currentColor" /></svg>
+          <span>MCP</span>
+        </button>
+        <div class="thumb-sep"></div>
+        <button class="thumb-btn" id="btnUndo" title="Undo (⌘Z / 2-Finger Tap)">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M5.5 5L2.5 8L5.5 11M3 8H10C11.9 8 13.5 9.5 13.5 11.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          <span>Undo</span>
+        </button>
+        <button class="thumb-btn" id="btnRedo" title="Redo (⇧⌘Z / 3-Finger Tap)">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M10.5 5L13.5 8L10.5 11M13 8H6C4.1 8 2.5 9.5 2.5 11.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          <span>Redo</span>
+        </button>
+      </div>
+
+      <!-- Add Token Popover (1:1 Paper add-tokens.png) -->
+      <div class="add-token-popover hidden" id="addTokenPopover">
+        <button data-newtok="color">Color</button>
+        <button data-newtok="radius">Radius</button>
+        <button data-newtok="spacing">Spacing</button>
+        <div class="pop-div"></div>
+        <button data-newtok="fontSize">Font size</button>
+        <button data-newtok="letterSpacing">Letter spacing</button>
+      </div>
+
+      <!-- Connect Agents with Paper MCP Callout Card (1:1 mcp-callout-light.png) -->
+      <div class="mcp-callout-card hidden" id="mcpCalloutCard">
+        <div class="mcp-callout-banner">
+          <span class="agent-badge light">✳</span>
+          <span class="agent-badge dark">◈</span>
+          <span class="agent-badge coral">✺</span>
+        </div>
+        <div class="mcp-callout-body">
+          <h3>Connect agents with Paper MCP</h3>
+          <p>Agents can draft and iterate on designs, pull components and tokens from your codebase, and sync back to code.</p>
+          <div class="mcp-endpoint-pill" id="mcpEndpointPill">http://127.0.0.1:4318/mcp</div>
+          <div class="mcp-callout-actions">
+            <button class="p-btn-secondary" id="btnCopyMcpUrl">Copy MCP config</button>
+            <button class="p-btn-ghost" id="btnDismissMcp">Done</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Force-to-Drill Breadcrumb Popover -->
+      <div class="drill-popover hidden" id="drillPopover"></div>
+
+      <!-- Double-Tap Spring Radial Palette -->
+      <div class="radial-palette hidden" id="radialPalette">
+        <svg class="radial-svg" width="176" height="176" viewBox="0 0 176 176" fill="none">
+          <circle cx="88" cy="88" r="80" class="radial-bg" />
+          <path id="radialWedge" class="radial-wedge" d="" />
+          <circle cx="88" cy="88" r="27" class="radial-hub" />
+          <text x="88" y="85" text-anchor="middle" class="radial-kicker">2× TAP</text>
+          <text x="88" y="97" text-anchor="middle" class="radial-lbl" id="radialLbl">Select</text>
+        </svg>
+        <button class="radial-item" data-rtool="select" style="left:50%;top:19%;">Select</button>
+        <button class="radial-item" data-rtool="sketch" style="left:79%;top:40%;">Sketch</button>
+        <button class="radial-item" data-rtool="shader" style="left:68%;top:74%;">Shader</button>
+        <button class="radial-item" data-rtool="agent" style="left:32%;top:74%;">MCP</button>
+        <button class="radial-item" data-rtool="text" style="left:21%;top:40%;">Text</button>
+      </div>
+
+      <!-- Circle-to-Prompt Agent Bar & Live MCP Stream -->
+      <div class="agent-prompt-bar hidden" id="agentPromptBar">
+        <input type="text" id="agentPromptInput" placeholder="Describe change (e.g. fluted glass, 3-col bento, tighter gap, dark card)..." />
+        <button class="agent-send-btn" id="btnAgentSend" aria-label="Apply MCP Mutation">↑</button>
+      </div>
+      <div class="mcp-trace-card hidden" id="mcpTraceCard">
+        <div class="mcp-trace-head">
+          <span>PAPER MCP · LIVE STREAM</span>
+          <button class="p-mini-btn" id="btnCloseTrace">×</button>
+        </div>
+        <div class="mcp-trace-lines" id="mcpTraceLines"></div>
+      </div>
+
+      <!-- Zero-Loss Code & Source .html Drawer -->
+      <section class="code-drawer hidden" id="codeDrawer">
+        <div class="code-drawer-head">
+          <div class="code-tabs" id="codeTabs">
+            <button class="code-tab active" data-ctab="tailwind">JSX + Tailwind</button>
+            <button class="code-tab" data-ctab="html">Source .html</button>
+            <button class="code-tab" data-ctab="css">Raw CSS</button>
+            <button class="code-tab" data-ctab="mcp">Paper MCP</button>
+          </div>
+          <div class="code-actions">
+            <span class="code-meta">0 runtime deps</span>
+            <button class="copy-code-btn" id="btnCopyCode">Copy</button>
+            <button class="p-mini-btn dark-close" id="btnCloseCode">×</button>
+          </div>
+        </div>
+        <pre class="code-pre" id="codeOutput"></pre>
+      </section>
+
+      <!-- Desktop Pencil 2 Simulator (Auto-hidden inside native iPadOS host) -->
+      <div class="desktop-sim-bar" id="desktopSimBar">
+        <span class="sim-title">M2 Pencil 2</span>
+        <label class="sim-ctrl">z <input type="range" id="simZ" min="0" max="100" value="28" /><span id="simZVal">3.4mm</span></label>
+        <label class="sim-ctrl">Az <input type="range" id="simAz" min="0" max="360" value="132" /><span id="simAzVal">132°</span></label>
+        <label class="sim-ctrl">Tilt <input type="range" id="simTilt" min="15" max="90" value="46" /><span id="simTiltVal">46°</span></label>
+        <button class="sim-btn" id="btnSimRadial">2× Tap</button>
+        <button class="sim-btn" id="btnSimDrill">Force-Drill</button>
+      </div>
+    </main>
+
+    <!-- COL 4: EXACT 1:1 PAPER DESKTOP RIGHT INSPECTOR -->
+    <aside class="right-inspector" id="rightInspector">
+      <!-- Top Document / Avatar + Zoom + Copy link ⌘L -->
+      <div class="insp-top">
+        <div class="insp-top-row">
+          <div class="insp-top-left" id="inspHeaderLeft">
+            <span class="insp-doc-label">Document</span>
+          </div>
+          <button class="zoom-readout" id="btnZoomReset" title="Reset Zoom (⌘0)">100%</button>
+        </div>
+        <button class="copy-link-btn" id="btnCopyLink">
+          <span>Copy link</span>
+          <span class="kbd">⌘L</span>
+        </button>
+      </div>
+
+      <div class="insp-scroll">
+        <!-- STATE A: UNSELECTED (1:1 mcp-callout-light.png -> Page + MCP) -->
+        <div class="insp-unselected hidden" id="inspUnselected">
+          <section class="insp-sec">
+            <div class="insp-sec-head"><span>Page</span></div>
+            <div class="p-field full">
+              <input type="color" class="swatch-in" id="inpPageBgColor" value="#EEEEEE" />
+              <input type="text" id="inpPageBgHex" value="EEEEEE" />
+              <span class="unit">100 %</span>
+            </div>
+          </section>
+          <section class="insp-sec last">
+            <div class="insp-sec-head"><span>MCP</span></div>
+            <button class="copy-link-btn strong" id="btnInspConnectAgent">Connect your agent</button>
+          </section>
+        </div>
+
+        <!-- STATE B: SELECTED ELEMENT (1:1 barley-layout.png + paper-ui-props.png) -->
+        <div class="insp-selected" id="inspSelected">
+          <!-- Layout Section -->
+          <section class="insp-sec">
+            <div class="insp-sec-head">
+              <span>Layout</span>
+              <span class="sec-sym">⤢</span>
+            </div>
+            <div class="grid-3">
+              <label class="p-field"><span class="lbl">X</span><input type="number" id="inpX" /></label>
+              <label class="p-field"><span class="lbl">Y</span><input type="number" id="inpY" /></label>
+              <label class="p-field"><span class="lbl">∠</span><input type="number" id="inpRot" value="0" /></label>
+            </div>
+            <div class="grid-2">
+              <label class="p-field"><span class="lbl">W</span><input type="text" id="inpW" /></label>
+              <label class="p-field"><span class="lbl">H</span><input type="text" id="inpH" /></label>
+            </div>
+
+            <!-- Flex Subsection with Exact 3x3 Alignment Matrix -->
+            <div class="sub-head"><span>Flex</span><span class="sec-sym">−</span></div>
+            <div class="flex-matrix-row">
+              <div class="flex-dir-stack">
+                <div class="p-seg-2" id="flexDirSeg">
+                  <button data-dir="row" title="Flex Row">→</button>
+                  <button data-dir="column" class="active" title="Flex Column">↓</button>
+                </div>
+                <label class="p-field"><span class="lbl">Gap</span><input type="number" id="inpGap" min="0" max="96" /></label>
+              </div>
+              <div class="align-matrix" id="alignMatrix" title="Flex Alignment (3×3)">
+                <button data-align="flex-start,flex-start"><i></i></button>
+                <button data-align="center,flex-start" class="active"><i></i></button>
+                <button data-align="flex-end,flex-start"><i></i></button>
+                <button data-align="flex-start,center"><i></i></button>
+                <button data-align="center,center"><i></i></button>
+                <button data-align="flex-end,center"><i></i></button>
+                <button data-align="flex-start,flex-end"><i></i></button>
+                <button data-align="center,flex-end"><i></i></button>
+                <button data-align="flex-end,flex-end"><i></i></button>
+              </div>
+            </div>
+            <div class="grid-2">
+              <label class="p-field"><span class="lbl">PX</span><input type="number" id="inpPadX" min="0" max="96" /></label>
+              <label class="p-field"><span class="lbl">PY</span><input type="number" id="inpPadY" min="0" max="96" /></label>
+            </div>
+            <label class="clip-row">
+              <input type="checkbox" id="inpClip" />
+              <span>Clip content</span>
+              <span class="kbd">⌥C</span>
+            </label>
+          </section>
+
+          <!-- Component Props Section (1:1 paper-ui-props.png) -->
+          <section class="insp-sec hidden" id="propsSection">
+            <div class="insp-sec-head"><span>Props</span><span class="comp-badge">Component</span></div>
+            <div class="prop-field-stack">
+              <label class="prop-lbl">Name</label>
+              <input class="p-text-in" type="text" id="propName" value="Tomato" />
+              <label class="prop-lbl">Latin name</label>
+              <input class="p-text-in" type="text" id="propLatin" value="Solanum lycopersicum" />
+              <label class="prop-lbl">Compact</label>
+              <div class="p-seg-2" id="propCompact">
+                <button data-val="off" class="active">Off</button>
+                <button data-val="on">On</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Radius Section with Exact Paper Horizontal Slider -->
+          <section class="insp-sec">
+            <div class="insp-sec-head"><span>Radius</span><span class="sec-sym">⤢</span></div>
+            <div class="slider-row">
+              <input type="range" class="p-slider" id="inpRadiusSlider" min="0" max="48" value="0" />
+              <label class="p-field narrow"><input type="number" id="inpRadius" min="0" max="96" value="0" /></label>
+            </div>
+          </section>
+
+          <!-- Blending Section -->
+          <section class="insp-sec">
+            <div class="insp-sec-head"><span>Blending</span><span class="sec-sym">◉</span></div>
+            <div class="grid-2">
+              <label class="p-field"><input type="number" id="inpOpacity" min="0" max="100" value="100" /><span class="unit">%</span></label>
+              <select class="p-select" id="inpBlend">
+                <option value="normal">Normal</option>
+                <option value="multiply">Multiply</option>
+                <option value="screen">Screen</option>
+                <option value="overlay">Overlay</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- Fill Section (Exact Solid | Gradient | Image + Shader + Color Token Dropdown) -->
+          <section class="insp-sec" id="fillSection">
+            <div class="insp-sec-head">
+              <span>Fill</span>
+              <button class="p-mini-btn" id="btnToggleTokenDrop" title="Apply Color Token">⊞</button>
+            </div>
+            <div class="p-seg-3" id="fillModeSeg">
+              <button class="active" data-fmode="solid">Solid</button>
+              <button data-fmode="gradient">Gradient</button>
+              <button data-fmode="shader">Shader</button>
+            </div>
+            <div class="p-field full" id="fillColorField">
+              <input type="color" class="swatch-in" id="inpFillColor" value="#EAE8E1" />
+              <input type="text" id="inpFillHex" value="EAE8E1" />
+              <span class="unit">100%</span>
+            </div>
+            <!-- Color Token Picker Dropdown (1:1 tokens-main.png) -->
+            <div class="token-dropdown hidden" id="colorTokenDropdown"></div>
+            <!-- Paper WebGL2 Shader Uniform Controls -->
+            <div class="shader-box-ui hidden" id="shaderUniformBox">
+              <div class="shader-chip-grid" id="shaderTypeGrid">
+                <button data-stype="fluted-glass" class="active">Fluted</button>
+                <button data-stype="liquid-metal">Metal</button>
+                <button data-stype="mesh-gradient">Mesh</button>
+                <button data-stype="halftone-dither">Dither</button>
+              </div>
+              <div class="grid-2">
+                <label class="p-field"><span class="lbl">Az°</span><input type="number" id="inpShaderAngle" min="0" max="360" value="132" /></label>
+                <label class="p-field"><span class="lbl">Tilt</span><input type="number" id="inpShaderTilt" min="0" max="100" value="58" /></label>
+              </div>
+            </div>
+          </section>
+
+          <!-- Outline / Border / Shadow Sections -->
+          <section class="insp-sec compact-row">
+            <div class="insp-sec-head"><span>Outline</span><span class="sec-sym">+</span></div>
+            <div class="grid-2">
+              <label class="p-field"><span class="lbl">W</span><input type="number" id="inpOutlineW" min="0" max="8" value="0" /></label>
+              <label class="p-field"><input type="text" id="inpOutlineHex" value="000000" /><span class="unit">8%</span></label>
+            </div>
+          </section>
+
+          <!-- Selection Colors (Live OKLCH / Hex Breakdown — Signature Paper Detail!) -->
+          <section class="insp-sec last">
+            <div class="insp-sec-head"><span>Selection colors</span></div>
+            <div class="sel-colors-list" id="selectionColorsList"></div>
+          </section>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
