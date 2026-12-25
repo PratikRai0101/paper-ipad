@@ -96,7 +96,7 @@ Auth:  Authorization: Bearer <SESSION_TOKEN>
 }
 ```
 
-*(For clients with a different config schema such as OpenCode, place the same `type`, `url`, and `headers` block under the client's top-level `"mcp"` key.)*
+*(For OpenCode, use `"type": "remote"` with the same `url` and `headers` block under a top-level `"mcp"` key.)*
 
 Exposed MCP JSON-RPC 2.0 tools:
 - `paper_get_tree` — returns the live DOM hierarchy, tags, dimensions, component flags, and active shaders.
