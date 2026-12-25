@@ -1,6 +1,6 @@
 # Paper for iPad (`PaperPad`)
 
-A native iPadOS prototype of **Paper** (`paper.design`) built for **iPad Pro 12.9" (M2) + Apple Pencil 2** (with conditional iOS 17.5+ Apple Pencil Pro Squeeze support).
+An independent, unofficial iPadOS prototype exploring what **Paper** ([paper.design](https://paper.design)) could feel like natively on **iPad Pro 12.9" (M2) + Apple Pencil 2** (with conditional iOS 17.5+ Apple Pencil Pro Squeeze support).
 
 **Live Browser Preview (zero-dependency `WebEngine/` + Desktop Pencil 2 Simulator):**
 👉 **[https://pratikrai0101.github.io/paper-ipad/](https://pratikrai0101.github.io/paper-ipad/)**
@@ -119,3 +119,11 @@ Or run the standalone zero-dependency web engine directly in any browser:
 python3 -m http.server 8080 --directory WebEngine
 # open http://localhost:8080
 ```
+
+---
+
+## Credits & Disclaimer
+
+- **Design & Product Inspiration:** [Paper](https://paper.design) by Stephen Haney, Vlad Magdalin, and the Paper team — the 4-column layout, HTML/CSS-native canvas philosophy, Paper Shaders aesthetic, and Paper MCP workflow are directly inspired by their work.
+- **Unofficial Prototype:** This repository is an independent engineering exploration built by [Pratik Rai](https://github.com/PratikRai0101) to study 120Hz ProMotion Metal overlays, Apple Pencil 2 hover/tilt ergonomics, and on-device MCP on iPadOS. It is not affiliated with, endorsed by, or an official product of Paper.
+
