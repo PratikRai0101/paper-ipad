@@ -120,24 +120,6 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         threeFingerTap.cancelsTouchesInView = false
         threeFingerTap.delegate = self
         view.addGestureRecognizer(threeFingerTap)
-
-        // 5. Force-to-Drill directly in Pointer mode (Apple Pencil 2 pressure peels nested DOM tree)
-        let forceDrill = ForceDrillGestureRecognizer(target: nil, action: nil)
-        forceDrill.delegate = self
-        forceDrill.isAllowedAtPoint = { [weak self] pt in
-            guard let self, !self.pencilOverlay.capturesInkStrokes else { return false }
-            let leftEx: CGFloat = self.pencilOverlay.panelsHidden ? 48 : 278
-            let rightEx: CGFloat = self.pencilOverlay.panelsHidden ? 0 : 258
-            if pt.x < leftEx || pt.x > self.view.bounds.width - rightEx { return false }
-            return !self.pencilOverlay.excludedRects.contains(where: { $0.insetBy(dx: -6, dy: -6).contains(pt) })
-        }
-        forceDrill.onForceChange = { [weak self] pt, normForce, phase in
-            guard let self else { return }
-            self.metalRenderer?.activeForce = normForce
-            self.metalRenderer?.hoverPoint = pt
-            self.pencilDidForceDrill(point: pt, normForce: normForce, phase: phase)
-        }
-        view.addGestureRecognizer(forceDrill)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {

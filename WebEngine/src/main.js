@@ -1395,6 +1395,7 @@ class PaperApp {
     let resizing = null;
     let creatingBox = null;
     let marqueeStart = null;
+    let forceDrilling = false;
     let startX = 0, startY = 0, origTx = 0, origTy = 0;
     let lastTapEl = null, lastTapTs = 0, lastTapX = 0, lastTapY = 0;
     let pendingEditText = null;
@@ -1452,6 +1453,7 @@ class PaperApp {
       resizing = null;
       creatingBox = null;
       marqueeStart = null;
+      forceDrilling = false;
       if (this.tools.marqueeRect || this.tools.draftRect || this.tools.snapGuides.length) {
         this.tools.marqueeRect = null;
         this.tools.draftRect = null;
@@ -1670,13 +1672,8 @@ class PaperApp {
         return;
       }
       if (marqueeStart) {
-        // Safety guard: never stay stuck if pen/mouse lifted/hovered (buttons === 0) or changed pointerId
-        if (!e.isPrimary || e.pointerId !== marqueeStart.pointerId || (e.pointerType !== 'touch' && e.buttons === 0)) {
-          marqueeStart = null;
-          this.tools.marqueeRect = null;
-          this.tools.renderOverlay();
-          return;
-        }
+        // Match active primary pointer only (do not check e.buttons === 0 since iPadOS pen can report 0!)
+        if (!e.isPrimary || e.pointerId !== marqueeStart.pointerId) return;
         const sr = this.stageEl.getBoundingClientRect();
         const cx = e.clientX - sr.left;
         const cy = e.clientY - sr.top;
@@ -1684,7 +1681,7 @@ class PaperApp {
         const ry = Math.min(marqueeStart.sy, cy);
         const rw = Math.abs(cx - marqueeStart.sx);
         const rh = Math.abs(cy - marqueeStart.sy);
-        if (rw > 12 || rh > 12) {
+        if (rw > 10 || rh > 10) {
           this.tools.marqueeRect = { x: rx, y: ry, w: rw, h: rh };
           const hitAbs = [...this.worldEl.querySelectorAll('.paper-artboard')].filter((ab) => {
             const r = ab.getBoundingClientRect();
@@ -1695,6 +1692,18 @@ class PaperApp {
           this.tools.renderOverlay();
         }
         return;
+      }
+      // Pure WebKit Apple Pencil 2 Force-to-Drill (zero UIKit gesture blocking!)
+      if (e.pointerType === 'pen' && this.tools.activeTool === 'select' && !dragArtboard && !dragChild && (pendingDragAb || pendingDragChild || forceDrilling)) {
+        const movedDist = Math.hypot(e.clientX - startX, e.clientY - startY);
+        if ((forceDrilling || movedDist < 12) && e.pressure >= 0.52) {
+          pendingDragAb = null;
+          pendingDragChild = null;
+          const phase = forceDrilling ? 'moved' : 'began';
+          forceDrilling = true;
+          this.tools.handleForceDrill(e.clientX, e.clientY, Math.min(1, e.pressure), phase);
+          return;
+        }
       }
       if (creatingBox) {
         const sr = this.stageEl.getBoundingClientRect();
@@ -1842,6 +1851,10 @@ class PaperApp {
       pendingDragAb = null;
       pendingDragChild = null;
       dragChild = null;
+      if (forceDrilling) {
+        forceDrilling = false;
+        this.tools.handleForceDrill(startX, startY, 0, 'ended');
+      }
       if (resizing) {
         resizing = null;
         this.tools.emitAudio('snap');
