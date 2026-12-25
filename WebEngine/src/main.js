@@ -18,6 +18,8 @@ class PaperApp {
     this.activePage = 'page1';
     this.pageSnapshots = {};
     this.nativeHz = 0;
+    this.mcpEndpointUrl = 'http://127.0.0.1:4318/mcp';
+    this.activeMcpAgent = 'claude';
     this._allowAutoSave = false;
     this.isNativeHost = Boolean(window.webkit?.messageHandlers?.paperNative);
 
@@ -30,6 +32,7 @@ class PaperApp {
     this.tools = new PencilTools(this);
 
     this.#bindUI();
+    this.#bindOnboarding();
     this.#bindPencilButtonGuarantee();
     this.#bindCommentDelegation();
     this.#bindCanvasPointer();
@@ -353,10 +356,173 @@ class PaperApp {
     this._toastTimer = setTimeout(() => el.classList.remove('visible'), 2100);
   }
 
+  #saveCurrentProjectNow() {
+    if (!this._allowAutoSave) return;
+    clearTimeout(this._saveTimer);
+    const name = document.getElementById('docName')?.textContent?.trim() || 'Barley';
+    this.pageSnapshots[this.activePage] = this.worldEl.innerHTML;
+    const payload = {
+      version: 1,
+      name,
+      theme: document.body.dataset.theme || 'light',
+      activePage: this.activePage,
+      pages: this.pageSnapshots,
+      tokens: this.scene.tokens
+    };
+    const stateJSON = JSON.stringify(payload);
+    try { localStorage.setItem('paperpad.lastProject', stateJSON); } catch {}
+    window.webkit?.messageHandlers?.paperNative?.postMessage({
+      type: 'saveProject',
+      name,
+      stateJSON,
+      plainHTML: this.worldEl.innerHTML
+    });
+    return { name, stateJSON, plainHTML: this.worldEl.innerHTML };
+  }
+
+  #bindOnboarding() {
+    const overlay = document.getElementById('onboardingOverlay');
+    const stage = document.getElementById('obStage');
+    const dots = [...document.querySelectorAll('#obDots i')];
+    const btnBack = document.getElementById('btnObBack');
+    const btnNext = document.getElementById('btnObNext');
+    if (!overlay || !stage) return;
+
+    const steps = [
+      {
+        chips: ['120Hz ProMotion', 'M2 3D Hover', '2-Finger Pan'],
+        title: 'Real HTML & CSS at 120Hz',
+        body: 'Hover Apple Pencil 2 above any layer for a live CSS X-Ray (padding, flex gaps, OKLCH). Use two fingers to pan and pinch-zoom, 2-finger tap to Undo, and 3-finger tap to Redo.'
+      },
+      {
+        chips: ['WebGL2 · 0 Deps', 'Tilt + Azimuth', '8 Shaders'],
+        title: 'Steer Live Shaders with Pencil Tilt',
+        body: 'Tap the 3D Cube (Shader) tool, hover above any shader card, and tilt your Apple Pencil upright or flatter while twisting its angle to reshape glass ribs and light live.'
+      },
+      {
+        chips: ['Sketch → Flexbox', 'Force-to-Drill', '2× Tap Wheel'],
+        title: 'Sketch Real Flex Layouts & Drill Layers',
+        body: 'Draw boxes, divider slashes, pills, or squiggles with Sketch to create real Flexbox DOM. In Pointer mode, press firmer with Pencil 2 to peel down through nested layers.'
+      },
+      {
+        chips: ['MCP JSON-RPC 2.0', 'Claude · Cursor · Codex', 'Port 4318'],
+        title: 'Connect Any Coding Agent via Paper MCP',
+        body: 'Tap MCP live (bottom left) to connect Claude Code, Cursor, Windsurf, Codex, or any MCP agent over Wi-Fi — and stream live HTML, styles, and shaders straight to your iPad.'
+      }
+    ];
+    let idx = 0;
+
+    const renderStep = () => {
+      const s = steps[idx];
+      stage.innerHTML = `
+        <div class="ob-visual">${s.chips.map((c) => `<span class="ob-chip">${c}</span>`).join('')}</div>
+        <h2>${s.title}</h2>
+        <p>${s.body}</p>
+      `;
+      dots.forEach((d, i) => d.classList.toggle('active', i === idx));
+      btnBack.classList.toggle('hidden', idx === 0);
+      btnNext.textContent = idx === steps.length - 1 ? 'Start Designing' : 'Next';
+    };
+
+    const closeOb = () => {
+      overlay.classList.add('hidden');
+      try { localStorage.setItem('paperpad.onboarded', '1'); } catch {}
+      this.#syncFloatingExcludedRects();
+    };
+
+    const openOb = () => {
+      idx = 0;
+      renderStep();
+      overlay.classList.remove('hidden');
+      this.#syncFloatingExcludedRects();
+    };
+
+    btnNext.addEventListener('click', () => {
+      if (idx < steps.length - 1) { idx += 1; renderStep(); this.tools.emitAudio('snap'); }
+      else { this.tools.emitAudio('commit'); closeOb(); }
+    });
+    btnBack.addEventListener('click', () => {
+      if (idx > 0) { idx -= 1; renderStep(); this.tools.emitAudio('snap'); }
+    });
+    document.getElementById('btnSkipOnboarding')?.addEventListener('click', closeOb);
+    document.getElementById('btnShowOnboarding')?.addEventListener('click', openOb);
+
+    // Auto-show once on first launch
+    let seen = false;
+    try { seen = localStorage.getItem('paperpad.onboarded') === '1'; } catch {}
+    if (!seen) openOb();
+  }
+
+  #renderMcpSnippet() {
+    const url = this.mcpEndpointUrl || 'http://127.0.0.1:4318/mcp';
+    const pill = document.getElementById('mcpEndpointPill');
+    if (!pill) return;
+    if (this.activeMcpAgent === 'claude') {
+      pill.textContent = `claude mcp add --transport http paper-ipad ${url}`;
+    } else if (this.activeMcpAgent === 'cursor') {
+      pill.textContent = JSON.stringify({ mcpServers: { 'paper-ipad': { url } } }, null, 2);
+    } else if (this.activeMcpAgent === 'generic') {
+      pill.textContent = `URL: ${url}\nProtocol: MCP JSON-RPC 2.0 (Streamable HTTP)\nTools: paper_get_tree, paper_write_html, paper_update_styles, paper_apply_shader`;
+    } else {
+      pill.textContent = `./scripts/test-mcp-push.sh ${url}`;
+    }
+  }
+
+  renderSavedProjectsList(listJSON) {
+    const head = document.getElementById('savedProjectsHead');
+    const grid = document.getElementById('savedProjectsGrid');
+    if (!head || !grid) return;
+    let items = [];
+    try { items = JSON.parse(listJSON) || []; } catch {}
+    if (!items.length) {
+      head.classList.add('hidden');
+      grid.classList.add('hidden');
+      return;
+    }
+    head.classList.remove('hidden');
+    grid.classList.remove('hidden');
+    grid.innerHTML = items.map((p) => {
+      const dt = new Date(p.updatedAt || Date.now());
+      const stamp = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return `
+        <div class="project-card" data-saved-project="${p.name}">
+          <button class="project-del-btn" data-del-project="${p.name}" title="Delete Project">×</button>
+          <div class="project-preview saved-prev">
+            <strong>${p.name}</strong>
+            <span>index.html · saved</span>
+          </div>
+          <div class="project-meta">
+            <strong>${p.name}</strong>
+            <span>On My iPad · ${stamp}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    grid.querySelectorAll('[data-saved-project]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        const del = e.target.closest('[data-del-project]');
+        if (del) {
+          e.stopPropagation();
+          const name = del.dataset.delProject;
+          window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'deleteProject', name });
+          this.showToast(`Deleted "${name}"`);
+          return;
+        }
+        const name = card.dataset.savedProject;
+        document.getElementById('projectsHome').classList.add('hidden');
+        document.getElementById('paperEditor').classList.remove('hidden');
+        window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'openProject', name });
+        this.showToast(`Opened "${name}"`);
+      });
+    });
+  }
+
   #syncFloatingExcludedRects() {
     if (!this.isNativeHost) return;
     const selectors = [
       '#thumbRail', '.canvas-top-pills', '#feedbackPopover:not(.hidden)',
+      '#exportPopover:not(.hidden)', '#onboardingOverlay:not(.hidden)',
       '#radialPalette:not(.hidden)', '#codeDrawer:not(.hidden)',
       '#agentPromptBar:not(.hidden)', '#mcpCalloutCard:not(.hidden)',
       '.sel-action-bar', '.comment-pin'
@@ -578,25 +744,95 @@ class PaperApp {
   }
 
   #bindUI() {
-    // Home / Editor navigation
+    // Home / Editor navigation + Multi-Project Disk Switcher
     document.getElementById('btnGoHome').addEventListener('click', () => {
+      this.#saveCurrentProjectNow();
       document.getElementById('paperEditor').classList.add('hidden');
       document.getElementById('projectsHome').classList.remove('hidden');
+      window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'listProjects' });
     });
     document.querySelectorAll('[data-open-project]').forEach((card) => {
       card.addEventListener('click', () => {
         const key = card.dataset.openProject;
-        document.getElementById('docName').textContent = key === 'sunlight' ? 'Sunlight App' : (key === 'shaders' ? 'Shader Kit' : 'Barley');
-        this.scene.seedWorkspace(key);
+        const name = key === 'sunlight' ? 'Sunlight App' : (key === 'shaders' ? 'Shader Kit' : 'Barley');
         document.getElementById('projectsHome').classList.add('hidden');
         document.getElementById('paperEditor').classList.remove('hidden');
+        if (this.isNativeHost) {
+          this._pendingTemplateKey = key;
+          window.webkit.messageHandlers.paperNative.postMessage({ type: 'openProject', name });
+        } else {
+          document.getElementById('docName').textContent = name;
+          this.scene.seedWorkspace(key);
+          this.fitWorkspace();
+        }
       });
     });
     document.getElementById('btnNewFile').addEventListener('click', () => {
-      document.getElementById('docName').textContent = 'Untitled';
-      this.scene.seedWorkspace('barley');
+      const name = `Untitled ${Math.floor(10 + Math.random() * 89)}`;
+      document.getElementById('docName').textContent = name;
+      this.pageSnapshots = {};
+      this.activePage = 'page1';
+      this.worldEl.innerHTML = '';
+      this.scene.createArtboardAt(120, 80, 420, 320, name);
+      this.fitWorkspace();
       document.getElementById('projectsHome').classList.add('hidden');
       document.getElementById('paperEditor').classList.remove('hidden');
+      this.#saveCurrentProjectNow();
+      this.showToast(`Created "${name}"`);
+    });
+
+    // Export & Native iPadOS Share Sheet Popover
+    const exportPop = document.getElementById('exportPopover');
+    document.getElementById('btnOpenExport')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      exportPop.classList.toggle('hidden');
+      this.#syncFloatingExcludedRects();
+    });
+    document.getElementById('btnCloseExport')?.addEventListener('click', () => {
+      exportPop.classList.add('hidden');
+      this.#syncFloatingExcludedRects();
+    });
+    document.getElementById('btnSharePng')?.addEventListener('click', () => {
+      exportPop.classList.add('hidden');
+      const sr = this.stageEl.getBoundingClientRect();
+      if (this.isNativeHost) {
+        window.webkit.messageHandlers.paperNative.postMessage({
+          type: 'shareSnapshot',
+          rect: { x: sr.left, y: sr.top, w: sr.width, h: sr.height }
+        });
+      } else {
+        this.showToast('PNG Share Sheet runs natively on iPadOS');
+      }
+    });
+    document.getElementById('btnShareHtml')?.addEventListener('click', () => {
+      exportPop.classList.add('hidden');
+      const snap = this.#saveCurrentProjectNow() || {
+        name: document.getElementById('docName')?.textContent?.trim() || 'Barley',
+        stateJSON: '{}',
+        plainHTML: this.worldEl.innerHTML
+      };
+      if (this.isNativeHost) {
+        window.webkit.messageHandlers.paperNative.postMessage({
+          type: 'shareHTML',
+          name: snap.name,
+          stateJSON: snap.stateJSON,
+          plainHTML: snap.plainHTML
+        });
+      } else {
+        const blob = new Blob([snap.plainHTML], { type: 'text/html' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${snap.name}.html`;
+        a.click();
+        this.showToast(`Downloaded ${snap.name}.html`);
+      }
+    });
+    document.getElementById('btnExportCopyJsx')?.addEventListener('click', () => {
+      exportPop.classList.add('hidden');
+      const code = serializeCode(this.scene.selectedEl, 'tailwind');
+      navigator.clipboard?.writeText(code);
+      this.tools.emitAudio('commit');
+      this.showToast('Copied JSX + Tailwind to clipboard');
     });
 
     // Theme Light / Dark toggle
@@ -735,20 +971,36 @@ class PaperApp {
       }
     });
 
-    // MCP Connect Card
-    const toggleMcpCard = () => document.getElementById('mcpCalloutCard').classList.toggle('hidden');
+    // MCP Connect Card (Multi-Agent Tabs: Claude Code, Cursor, Codex/Any, cURL)
+    const toggleMcpCard = () => {
+      document.getElementById('mcpCalloutCard').classList.toggle('hidden');
+      this.#renderMcpSnippet();
+      this.#syncFloatingExcludedRects();
+    };
+    document.getElementById('mcpAgentTabs')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-magent]');
+      if (!b) return;
+      this.activeMcpAgent = b.dataset.magent;
+      document.querySelectorAll('#mcpAgentTabs button').forEach((btn) => btn.classList.toggle('active', btn === b));
+      this.#renderMcpSnippet();
+    });
     document.getElementById('btnOpenMcpModal').addEventListener('click', toggleMcpCard);
     document.getElementById('btnInspConnectAgent').addEventListener('click', toggleMcpCard);
     document.getElementById('btnHomeMcp').addEventListener('click', () => {
       document.getElementById('projectsHome').classList.add('hidden');
       document.getElementById('paperEditor').classList.remove('hidden');
       document.getElementById('mcpCalloutCard').classList.remove('hidden');
+      this.#renderMcpSnippet();
     });
-    document.getElementById('btnDismissMcp').addEventListener('click', () => document.getElementById('mcpCalloutCard').classList.add('hidden'));
+    document.getElementById('btnDismissMcp').addEventListener('click', () => {
+      document.getElementById('mcpCalloutCard').classList.add('hidden');
+      this.#syncFloatingExcludedRects();
+    });
     document.getElementById('btnCopyMcpUrl').addEventListener('click', () => {
       navigator.clipboard?.writeText(document.getElementById('mcpEndpointPill').textContent);
       document.getElementById('btnCopyMcpUrl').textContent = 'Copied!';
-      setTimeout(() => { document.getElementById('btnCopyMcpUrl').textContent = 'Copy MCP config'; }, 1200);
+      this.showToast('Copied MCP agent config');
+      setTimeout(() => { document.getElementById('btnCopyMcpUrl').textContent = 'Copy config'; }, 1200);
     });
 
     // Left Thumb Modifier Rail
@@ -1503,9 +1755,21 @@ class PaperApp {
         this.nativeHz = hz;
         document.getElementById('hudHz').textContent = `${Math.round(hz)}Hz`;
         if (mcpUrl) {
-          document.getElementById('mcpEndpointPill').textContent = mcpUrl;
+          this.mcpEndpointUrl = mcpUrl;
+          this.#renderMcpSnippet();
           document.getElementById('mcpFootLabel').textContent = 'MCP live';
         }
+      },
+      receiveProjectsList: (listJSON) => this.renderSavedProjectsList(listJSON),
+      openNewProject: (name) => {
+        document.getElementById('docName').textContent = name;
+        const key = this._pendingTemplateKey || (name === 'Sunlight App' ? 'sunlight' : (name === 'Shader Kit' ? 'shaders' : 'barley'));
+        this._pendingTemplateKey = null;
+        this.pageSnapshots = {};
+        this.activePage = 'page1';
+        this.scene.seedWorkspace(key);
+        this.fitWorkspace();
+        this.#saveCurrentProjectNow();
       },
       camera: (tx, ty, scale) => {
         this.camera.tx = tx; this.camera.ty = ty; this.camera.scale = scale;
