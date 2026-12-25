@@ -117,3 +117,76 @@ final class PencilOverlayView: UIView {
         metalRenderer?.forceClear()
     }
 }
+
+/// Simultaneous root-mounted Apple Pencil 2 pressure recognizer that powers Force-to-Drill
+/// directly in Pointer mode without ever blocking normal Pencil taps, hover, or dragging.
+final class ForceDrillGestureRecognizer: UIGestureRecognizer {
+    var onForceChange: ((_ point: CGPoint, _ normForce: CGFloat, _ phase: String) -> Void)?
+    var isAllowedAtPoint: ((_ point: CGPoint) -> Bool)?
+
+    private var activeDrill = false
+    private var startPoint: CGPoint = .zero
+    private let activationThreshold: CGFloat = 0.42
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard let touch = touches.first, touch.type == .pencil, let v = view else { return }
+        let pt = touch.preciseLocation(in: v)
+        startPoint = pt
+        activeDrill = false
+        guard isAllowedAtPoint?(pt) ?? true else { return }
+        let norm = touch.maximumPossibleForce > 0 ? (touch.force / touch.maximumPossibleForce) : 0
+        if norm >= activationThreshold {
+            activeDrill = true
+            state = .began
+            onForceChange?(pt, min(1.0, norm), "began")
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let touch = touches.first, touch.type == .pencil, let v = view else { return }
+        let pt = touch.preciseLocation(in: v)
+        // If the user started dragging across the canvas, don't trigger Force-to-Drill
+        if !activeDrill && hypot(pt.x - startPoint.x, pt.y - startPoint.y) > 16 {
+            return
+        }
+        guard isAllowedAtPoint?(pt) ?? true else { return }
+        let norm = touch.maximumPossibleForce > 0 ? (touch.force / touch.maximumPossibleForce) : 0
+        if !activeDrill && norm >= activationThreshold {
+            activeDrill = true
+            state = .began
+            onForceChange?(pt, min(1.0, norm), "began")
+        } else if activeDrill {
+            state = .changed
+            onForceChange?(pt, min(1.0, norm), "moved")
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        if activeDrill, let touch = touches.first, let v = view {
+            let pt = touch.preciseLocation(in: v)
+            activeDrill = false
+            state = .ended
+            onForceChange?(pt, 0, "ended")
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        if activeDrill {
+            activeDrill = false
+            state = .cancelled
+            onForceChange?(startPoint, 0, "ended")
+        }
+    }
+}

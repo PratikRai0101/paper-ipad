@@ -22,6 +22,10 @@ final class ProjectStore {
         return dir
     }
 
+    func htmlFileURL(named rawName: String) -> URL {
+        return projectDir(named: rawName).appendingPathComponent("index.html")
+    }
+
     /// Saves a project snapshot (plain .html for Apple Files inspection + JSON state for lossless restore)
     func save(projectName: String, stateJSON: String, plainHTML: String) {
         let dir = projectDir(named: projectName)
@@ -33,8 +37,13 @@ final class ProjectStore {
         <html lang="en">
         <head>
           <meta charset="UTF-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>\(projectName) — Exported from Paper for iPad</title>
-          <style>body{margin:0;background:#EEEEEE;font-family:-apple-system,BlinkMacSystemFont,sans-serif;}</style>
+          <style>
+            *{box-sizing:border-box;margin:0;padding:0;}
+            body{margin:0;padding:32px;background:#EEEEEE;font-family:-apple-system,BlinkMacSystemFont,sans-serif;position:relative;min-height:100vh;}
+            .paper-artboard{position:absolute;box-shadow:0 12px 32px rgba(0,0,0,0.08);}
+          </style>
         </head>
         <body>
         \(plainHTML)
@@ -45,23 +54,51 @@ final class ProjectStore {
         UserDefaults.standard.set(projectName, forKey: "paper.lastProject")
     }
 
-    func loadLastProjectState() -> String? {
-        guard let last = UserDefaults.standard.string(forKey: "paper.lastProject") else { return nil }
-        let url = projectDir(named: last).appendingPathComponent("project.paper.json")
+    func loadProjectState(named projectName: String) -> String? {
+        let url = projectDir(named: projectName).appendingPathComponent("project.paper.json")
         guard let data = try? Data(contentsOf: url),
               let str = String(data: data, encoding: .utf8) else {
             return nil
         }
+        UserDefaults.standard.set(projectName, forKey: "paper.lastProject")
         return str
     }
 
-    func listSavedProjects() -> [String] {
-        guard let items = try? fm.contentsOfDirectory(at: rootDir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else {
-            return []
+    func loadLastProjectState() -> String? {
+        guard let last = UserDefaults.standard.string(forKey: "paper.lastProject") else { return nil }
+        return loadProjectState(named: last)
+    }
+
+    func deleteProject(named projectName: String) {
+        let dir = projectDir(named: projectName)
+        try? fm.removeItem(at: dir)
+    }
+
+    func listProjectSummariesJSON() -> String {
+        guard let items = try? fm.contentsOfDirectory(
+            at: rootDir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return "[]"
         }
-        return items
-            .filter { $0.hasDirectoryPath }
-            .map { $0.lastPathComponent }
-            .sorted()
+        var rows: [[String: Any]] = []
+        for url in items {
+            let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey])
+            guard vals?.isDirectory == true else { continue }
+            let stateURL = url.appendingPathComponent("project.paper.json")
+            guard fm.fileExists(atPath: stateURL.path) else { continue }
+            let modDate = (try? stateURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? vals?.contentModificationDate ?? Date()
+            rows.append([
+                "name": url.lastPathComponent,
+                "updatedAt": Int(modDate.timeIntervalSince1970 * 1000)
+            ])
+        }
+        rows.sort { (($0["updatedAt"] as? Int) ?? 0) > (($1["updatedAt"] as? Int) ?? 0) }
+        guard let data = try? JSONSerialization.data(withJSONObject: rows),
+              let json = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return json
     }
 }

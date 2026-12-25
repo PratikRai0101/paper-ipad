@@ -1,9 +1,13 @@
 import Foundation
 import Network
 
-/// Embedded local HTTP / Paper MCP bridge running directly on the iPad Pro (port 4318).
-/// Exposes:
+/// Embedded local HTTP + universal MCP JSON-RPC 2.0 server running directly on the iPad Pro (port 4318).
+/// Works with ANY MCP-compatible agent (Claude Code, Cursor, Windsurf, Codex, VS Code, Zed, Antigravity)
+/// either directly over Streamable HTTP (`POST /mcp`) or via the stdio bridge (`scripts/paper-ipad-mcp.mjs`).
+///
+/// Endpoints:
 /// - GET  /health
+/// - POST /mcp                 (Universal MCP JSON-RPC 2.0: initialize, tools/list, tools/call)
 /// - GET  /mcp/tree
 /// - POST /mcp/write_html      { id, name, html }
 /// - POST /mcp/update_styles   { nodeId, styles }
@@ -50,7 +54,7 @@ final class LocalMCPServer {
         Content-Type: application/json\r
         Access-Control-Allow-Origin: *\r
         Access-Control-Allow-Methods: GET, POST, OPTIONS\r
-        Access-Control-Allow-Headers: Content-Type\r
+        Access-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id\r
         Content-Length: \(body.utf8.count)\r
         Connection: close\r
         \r
@@ -59,6 +63,14 @@ final class LocalMCPServer {
         connection.send(content: http.data(using: .utf8), completion: .contentProcessed { _ in
             connection.cancel()
         })
+    }
+
+    private func encodeJSON(_ obj: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: obj),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
     }
 
     private func handle(connection: NWConnection) {
@@ -75,7 +87,7 @@ final class LocalMCPServer {
             }
 
             if raw.hasPrefix("GET /health") {
-                self.sendJSON(connection, body: #"{"status":"ok","app":"Paper for iPad","mcp":"ready","port":4318,"tools":["write_html","update_styles","apply_shader","tree"]}"#)
+                self.sendJSON(connection, body: #"{"status":"ok","app":"Paper for iPad","mcp":"ready","protocol":"jsonrpc-2.0","port":4318,"tools":["paper_get_tree","paper_write_html","paper_update_styles","paper_apply_shader"]}"#)
                 return
             }
 
@@ -100,6 +112,12 @@ final class LocalMCPServer {
             guard let bodyData = bodyStr.data(using: .utf8),
                   let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] else {
                 self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Invalid JSON body"}"#)
+                return
+            }
+
+            // Universal MCP JSON-RPC 2.0 endpoint: POST /mcp (or POST /mcp )
+            if raw.hasPrefix("POST /mcp ") || raw.hasPrefix("POST /mcp?") {
+                self.handleMCPJsonRPC(json: json, connection: connection)
                 return
             }
 
@@ -141,7 +159,121 @@ final class LocalMCPServer {
                 return
             }
 
-            self.sendJSON(connection, status: "404 Not Found", body: #"{"ok":false,"endpoints":["GET /health","GET /mcp/tree","POST /mcp/write_html","POST /mcp/update_styles","POST /mcp/apply_shader"]}"#)
+            self.sendJSON(connection, status: "404 Not Found", body: #"{"ok":false,"endpoints":["GET /health","POST /mcp","GET /mcp/tree","POST /mcp/write_html","POST /mcp/update_styles","POST /mcp/apply_shader"]}"#)
+        }
+    }
+
+    // MARK: - Universal MCP JSON-RPC 2.0 (Streamable HTTP)
+    private func handleMCPJsonRPC(json: [String: Any], connection: NWConnection) {
+        let method = (json["method"] as? String) ?? ""
+        let id = json["id"] ?? NSNull()
+        let params = (json["params"] as? [String: Any]) ?? [:]
+
+        switch method {
+        case "initialize":
+            let res: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": ["tools": [:]],
+                    "serverInfo": ["name": "paper-for-ipad", "version": "1.0.0"]
+                ]
+            ]
+            sendJSON(connection, body: encodeJSON(res))
+
+        case "notifications/initialized":
+            sendJSON(connection, status: "202 Accepted", body: "{}")
+
+        case "tools/list":
+            let tools: [[String: Any]] = [
+                [
+                    "name": "paper_get_tree",
+                    "description": "Inspect the live DOM layers, artboards, components, and shaders on Paper for iPad.",
+                    "inputSchema": ["type": "object", "properties": [:]]
+                ],
+                [
+                    "name": "paper_write_html",
+                    "description": "Create or update a real HTML/CSS Flexbox artboard live on the iPad Pro canvas.",
+                    "inputSchema": [
+                        "type": "object",
+                        "required": ["name", "html"],
+                        "properties": [
+                            "id": ["type": "string"],
+                            "name": ["type": "string"],
+                            "html": ["type": "string"]
+                        ]
+                    ]
+                ],
+                [
+                    "name": "paper_update_styles",
+                    "description": "Mutate inline CSS styles (padding, gap, backgroundColor, borderRadius, etc.) on a layer.",
+                    "inputSchema": [
+                        "type": "object",
+                        "required": ["nodeId", "styles"],
+                        "properties": [
+                            "nodeId": ["type": "string"],
+                            "styles": ["type": "object"]
+                        ]
+                    ]
+                ],
+                [
+                    "name": "paper_apply_shader",
+                    "description": "Attach a live zero-dependency WebGL2 Paper shader (fluted-glass, liquid-metal, mesh-gradient, halftone-dither, grain-gradient, halftone-cmyk, god-rays, paper-texture) to any layer.",
+                    "inputSchema": [
+                        "type": "object",
+                        "required": ["nodeId", "shader"],
+                        "properties": [
+                            "nodeId": ["type": "string"],
+                            "shader": ["type": "string"],
+                            "angle": ["type": "number"],
+                            "tilt": ["type": "number"]
+                        ]
+                    ]
+                ]
+            ]
+            sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["tools": tools]]))
+
+        case "tools/call":
+            let toolName = (params["name"] as? String) ?? ""
+            let args = (params["arguments"] as? [String: Any]) ?? [:]
+
+            switch toolName {
+            case "paper_get_tree":
+                guard let onGetTree = self.onGetTree else {
+                    sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": #"{"ok":true,"nodes":[]}"#]]]]))
+                    return
+                }
+                DispatchQueue.main.async {
+                    onGetTree { treeJSON in
+                        self.sendJSON(connection, body: self.encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": treeJSON]]]]))
+                    }
+                }
+            case "paper_write_html":
+                let artId = (args["id"] as? String) ?? "mcp-\(Int(Date().timeIntervalSince1970))"
+                let name = (args["name"] as? String) ?? "MCP Artboard"
+                let html = (args["html"] as? String) ?? "<div>Empty</div>"
+                DispatchQueue.main.async { self.onWriteHTML?(artId, name, html) }
+                sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": "Rendered artboard '\(name)' (\(artId)) live on Paper for iPad."]]]]))
+            case "paper_update_styles":
+                let nodeId = (args["nodeId"] as? String) ?? ""
+                let styles = (args["styles"] as? [String: Any]) ?? [:]
+                let stylesJSON = encodeJSON(styles)
+                DispatchQueue.main.async { self.onUpdateStyles?(nodeId, stylesJSON) }
+                sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": "Updated styles on \(nodeId) live on Paper for iPad."]]]]))
+            case "paper_apply_shader":
+                let nodeId = (args["nodeId"] as? String) ?? ""
+                let shader = (args["shader"] as? String) ?? "fluted-glass"
+                let angle = (args["angle"] as? Double) ?? 132.0
+                let tilt = (args["tilt"] as? Double) ?? 58.0
+                DispatchQueue.main.async { self.onApplyShader?(nodeId, shader, angle, tilt) }
+                sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": "Applied live WebGL2 shader '\(shader)' to \(nodeId) on Paper for iPad."]]]]))
+            default:
+                sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Unknown tool: \(toolName)"]]))
+            }
+
+        default:
+            sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found: \(method)"]]))
         }
     }
 

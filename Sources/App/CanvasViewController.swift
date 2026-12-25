@@ -120,6 +120,24 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         threeFingerTap.cancelsTouchesInView = false
         threeFingerTap.delegate = self
         view.addGestureRecognizer(threeFingerTap)
+
+        // 5. Force-to-Drill directly in Pointer mode (Apple Pencil 2 pressure peels nested DOM tree)
+        let forceDrill = ForceDrillGestureRecognizer(target: nil, action: nil)
+        forceDrill.delegate = self
+        forceDrill.isAllowedAtPoint = { [weak self] pt in
+            guard let self, !self.pencilOverlay.capturesInkStrokes else { return false }
+            let leftEx: CGFloat = self.pencilOverlay.panelsHidden ? 48 : 278
+            let rightEx: CGFloat = self.pencilOverlay.panelsHidden ? 0 : 258
+            if pt.x < leftEx || pt.x > self.view.bounds.width - rightEx { return false }
+            return !self.pencilOverlay.excludedRects.contains(where: { $0.insetBy(dx: -6, dy: -6).contains(pt) })
+        }
+        forceDrill.onForceChange = { [weak self] pt, normForce, phase in
+            guard let self else { return }
+            self.metalRenderer?.activeForce = normForce
+            self.metalRenderer?.hoverPoint = pt
+            self.pencilDidForceDrill(point: pt, normForce: normForce, phase: phase)
+        }
+        view.addGestureRecognizer(forceDrill)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -302,6 +320,46 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                let plainHTML = body["plainHTML"] as? String {
                 projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML)
             }
+        case "listProjects":
+            let listJSON = projectStore.listProjectSummariesJSON()
+            let js = "window.__paperBridge && window.__paperBridge.receiveProjectsList(\(jsString(listJSON)));"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        case "openProject":
+            if let name = body["name"] as? String {
+                if let saved = projectStore.loadProjectState(named: name) {
+                    let js = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(saved)));"
+                    webView.evaluateJavaScript(js, completionHandler: nil)
+                } else {
+                    let js = "window.__paperBridge && window.__paperBridge.openNewProject(\(jsString(name)));"
+                    webView.evaluateJavaScript(js, completionHandler: nil)
+                }
+            }
+        case "deleteProject":
+            if let name = body["name"] as? String {
+                projectStore.deleteProject(named: name)
+                let listJSON = projectStore.listProjectSummariesJSON()
+                let js = "window.__paperBridge && window.__paperBridge.receiveProjectsList(\(jsString(listJSON)));"
+                webView.evaluateJavaScript(js, completionHandler: nil)
+            }
+        case "shareHTML":
+            if let name = body["name"] as? String,
+               let stateJSON = body["stateJSON"] as? String,
+               let plainHTML = body["plainHTML"] as? String {
+                projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML)
+                let fileURL = projectStore.htmlFileURL(named: name)
+                presentShareSheet(items: [fileURL])
+            }
+        case "shareSnapshot":
+            let rectDict = body["rect"] as? [String: Double]
+            let snapConfig = WKSnapshotConfiguration()
+            if let r = rectDict,
+               let x = r["x"], let y = r["y"], let w = r["w"], let h = r["h"], w > 20, h > 20 {
+                snapConfig.rect = CGRect(x: x, y: y, width: w, height: h)
+            }
+            webView.takeSnapshot(with: snapConfig) { [weak self] image, _ in
+                guard let self, let image else { return }
+                self.presentShareSheet(items: [image])
+            }
         case "pickPhoto":
             presentPhotoPicker()
         case "pasteClipboard":
@@ -367,6 +425,17 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     func canvasDidThreeFingerRedo() {
         audioEngine.play(.snap)
         webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.redo();", completionHandler: nil)
+    }
+
+    private func presentShareSheet(items: [Any]) {
+        audioEngine.play(.commit)
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.width - 140, y: 54, width: 1, height: 1)
+            pop.permittedArrowDirections = [.up, .right]
+        }
+        present(vc, animated: true)
     }
 
     private func presentPhotoPicker() {
