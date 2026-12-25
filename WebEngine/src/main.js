@@ -30,6 +30,7 @@ class PaperApp {
     this.tools = new PencilTools(this);
 
     this.#bindUI();
+    this.#bindPencilButtonGuarantee();
     this.#bindCanvasPointer();
     this.#bindKeyboard();
     this.#exposeNativeBridge();
@@ -39,7 +40,11 @@ class PaperApp {
     this.renderThemeTokens();
     this.#bindDraggableThumbRail();
     this.#startRenderLoop();
-    window.addEventListener('resize', () => this.tools.renderOverlay());
+    window.addEventListener('resize', () => {
+      this.tools.renderOverlay();
+      this.#syncFloatingExcludedRects();
+    });
+    setTimeout(() => this.#syncFloatingExcludedRects(), 120);
 
     if (this.isNativeHost) {
       window.webkit.messageHandlers.paperNative.postMessage({ type: 'engineReady' });
@@ -146,8 +151,37 @@ class PaperApp {
     if (!rail || !grip) return;
     let dragging = false, offX = 0, offY = 0;
 
+    // Flip Vertical <-> Horizontal Thumb Modifier Rail
+    const flipThumbRail = () => {
+      rail.classList.toggle('horizontal');
+      const sr = this.stageEl.getBoundingClientRect();
+      const rr = rail.getBoundingClientRect();
+      const maxX = Math.max(8, sr.width - rail.offsetWidth - 8);
+      const maxY = Math.max(8, sr.height - rail.offsetHeight - 8);
+      const curL = Math.min(maxX, Math.max(8, rr.left - sr.left));
+      const curT = Math.min(maxY, Math.max(8, rr.top - sr.top));
+      rail.style.transform = 'none';
+      rail.style.left = `${Math.round(curL)}px`;
+      rail.style.top = `${Math.round(curT)}px`;
+      this.tools.emitAudio('snap');
+      this.showToast(rail.classList.contains('horizontal') ? 'Modifier bar: Horizontal' : 'Modifier bar: Vertical');
+      this.#syncFloatingExcludedRects();
+    };
+    document.getElementById('btnFlipThumbRail')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      flipThumbRail();
+    });
+    let lastGripTap = 0;
+
     grip.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      const now = performance.now();
+      if (now - lastGripTap < 320) {
+        lastGripTap = 0;
+        flipThumbRail();
+        return;
+      }
+      lastGripTap = now;
       dragging = true;
       rail.classList.add('dragging');
       const rr = rail.getBoundingClientRect();
@@ -176,7 +210,72 @@ class PaperApp {
       if (!dragging) return;
       dragging = false;
       rail.classList.remove('dragging');
+      this.#syncFloatingExcludedRects();
     });
+  }
+
+  /** Guarantees Apple Pencil taps fire click on every UI button (prevents iPadOS WebKit hover-swallow). */
+  #bindPencilButtonGuarantee() {
+    let penDownBtn = null;
+    let penDownX = 0, penDownY = 0;
+    let lastNativeClickTs = 0;
+
+    document.addEventListener('click', () => { lastNativeClickTs = performance.now(); }, true);
+
+    document.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'pen') { penDownBtn = null; return; }
+      const btn = e.target.closest?.('button');
+      if (btn && !btn.disabled && !btn.closest('.paper-artboard')) {
+        penDownBtn = btn;
+        penDownX = e.clientX;
+        penDownY = e.clientY;
+        document.getElementById('pencilTooltip')?.classList.remove('visible');
+      } else {
+        penDownBtn = null;
+      }
+    }, true);
+
+    document.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'pen' || !penDownBtn) return;
+      const btn = penDownBtn;
+      penDownBtn = null;
+      if (Math.hypot(e.clientX - penDownX, e.clientY - penDownY) > 16) return;
+      const upTs = performance.now();
+      setTimeout(() => {
+        if (lastNativeClickTs < upTs - 5 && btn.isConnected) {
+          btn.click();
+        }
+      }, 35);
+    }, true);
+  }
+
+  showToast(msg) {
+    const el = document.getElementById('paperToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('visible');
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => el.classList.remove('visible'), 2100);
+  }
+
+  #syncFloatingExcludedRects() {
+    if (!this.isNativeHost) return;
+    const selectors = [
+      '#thumbRail', '.canvas-top-pills', '#feedbackPopover:not(.hidden)',
+      '#radialPalette:not(.hidden)', '#codeDrawer:not(.hidden)',
+      '#agentPromptBar:not(.hidden)', '#mcpCalloutCard:not(.hidden)',
+      '.sel-action-bar', '.comment-pin'
+    ];
+    const rects = [];
+    for (const s of selectors) {
+      document.querySelectorAll(s).forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width > 4 && r.height > 4) {
+          rects.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+        }
+      });
+    }
+    window.webkit.messageHandlers.paperNative.postMessage({ type: 'floatingRects', rects });
   }
 
   applyCamera() {
@@ -576,21 +675,59 @@ class PaperApp {
     document.getElementById('btnRedo').addEventListener('click', () => this.scene.redo());
     document.getElementById('btnRailRadial').addEventListener('click', () => this.tools.toggleRadial());
 
-    // Desktop mouse hover tooltips on all [data-tip] controls
+    // Tactile Feedback & Pencil Sensor Popover (opened from top-right telemetry pill)
+    const fbPop = document.getElementById('feedbackPopover');
+    const audioToggle = document.getElementById('btnAudioToggle');
+    const audioVol = document.getElementById('inpAudioVol');
+    const lblAudioVol = document.getElementById('lblAudioVol');
+    let audioEnabled = true;
+
+    const pushAudioSettings = (preview = false) => {
+      window.webkit?.messageHandlers?.paperNative?.postMessage({
+        type: 'audioSettings',
+        enabled: audioEnabled,
+        volume: Number(audioVol.value) / 100,
+        preview
+      });
+    };
+    document.getElementById('btnTelemetry').addEventListener('click', (e) => {
+      e.stopPropagation();
+      fbPop.classList.toggle('hidden');
+      this.#syncFloatingExcludedRects();
+    });
+    document.getElementById('btnCloseFeedback').addEventListener('click', () => {
+      fbPop.classList.add('hidden');
+      this.#syncFloatingExcludedRects();
+    });
+    audioToggle.addEventListener('click', () => {
+      audioEnabled = !audioEnabled;
+      audioToggle.classList.toggle('active', audioEnabled);
+      audioToggle.textContent = audioEnabled ? 'On' : 'Off';
+      pushAudioSettings(audioEnabled);
+    });
+    audioVol.addEventListener('input', () => {
+      lblAudioVol.textContent = `${audioVol.value}%`;
+      pushAudioSettings(false);
+    });
+    audioVol.addEventListener('change', () => pushAudioSettings(true));
+
+    // Desktop mouse-only hover tooltips (on iPadOS native UIHoverGestureRecognizer handles tooltips)
     document.addEventListener('pointerover', (e) => {
+      if (this.isNativeHost || e.pointerType !== 'mouse') return;
       const target = e.target.closest?.('[data-tip]');
       if (!target) return;
       const tip = document.getElementById('pencilTooltip');
       const r = target.getBoundingClientRect();
       tip.textContent = target.dataset.tip;
-      tip.classList.remove('hidden');
       const placeRight = r.left < window.innerWidth - 240;
-      tip.style.left = placeRight ? `${Math.round(r.right + 10)}px` : `${Math.round(Math.max(12, r.left - tip.offsetWidth - 10))}px`;
+      tip.style.left = placeRight ? `${Math.round(r.right + 10)}px` : `${Math.round(Math.max(12, r.left - (tip.offsetWidth || 120) - 10))}px`;
       tip.style.top = `${Math.round(r.top + r.height / 2)}px`;
+      tip.classList.add('visible');
     });
     document.addEventListener('pointerout', (e) => {
+      if (this.isNativeHost || e.pointerType !== 'mouse') return;
       if (e.target.closest?.('[data-tip]')) {
-        document.getElementById('pencilTooltip')?.classList.add('hidden');
+        document.getElementById('pencilTooltip')?.classList.remove('visible');
       }
     });
 
@@ -800,16 +937,28 @@ class PaperApp {
   #bindCanvasPointer() {
     let draggingPan = false;
     let dragArtboard = null;
+    let pendingDragAb = null;
+    let dragMoved = false;
+    let lastDragTickPos = 0;
     let scrubShader = null;
     let resizing = null;
     let creatingBox = null;
     let startX = 0, startY = 0, origTx = 0, origTy = 0;
+    let lastTapEl = null, lastTapTs = 0, lastTapX = 0, lastTapY = 0;
+    let pendingEditText = null;
 
     const startInlineTextEdit = (el) => {
-      if (!el) return;
+      if (!el || el.dataset.inlineEditing === 'true') return;
       el.setAttribute('contenteditable', 'true');
       el.dataset.inlineEditing = 'true';
       el.focus();
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } catch {}
       const finish = () => {
         el.removeAttribute('contenteditable');
         delete el.dataset.inlineEditing;
@@ -822,7 +971,16 @@ class PaperApp {
       }, { once: true });
     };
 
-    // Double-tap / double-click any text node on canvas for direct inline text editing
+    // Synchronous click handler for Edit button (guarantees iPadOS WebKit keyboard activation)
+    this.stageEl.addEventListener('click', (e) => {
+      const editBtn = e.target.closest('.sel-act-btn[data-sel-act="edit"]');
+      if (editBtn && this.scene.selectedEl) {
+        e.stopPropagation();
+        startInlineTextEdit(this.scene.selectedEl);
+      }
+    });
+
+    // Desktop dblclick fallback (iPad touch/Pencil double-tap is handled directly in pointerdown/pointerup)
     this.stageEl.addEventListener('dblclick', (e) => {
       const txt = e.target.closest('h1, h2, h3, p, span, strong, button');
       if (txt && this.worldEl.contains(txt) && !txt.closest('.ab-label, .comment-pin')) {
@@ -833,18 +991,21 @@ class PaperApp {
     });
 
     this.stageEl.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills, .comment-pin')) return;
+      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills, .comment-pin, .feedback-popover')) return;
       if (e.target.closest('[data-inline-editing="true"]')) return;
       this.tools.hideRadial();
+      document.getElementById('feedbackPopover')?.classList.add('hidden');
       this.tools.hoverState.active = false;
-      document.getElementById('pencilTooltip')?.classList.add('hidden');
+      document.getElementById('pencilTooltip')?.classList.remove('visible');
 
-      // 0. Floating Selection Action Bar (Up / Down / Dup / Delete)
+      // 0. Floating Selection Action Bar (Edit / Up / Down / Dup / Delete)
       const selAct = e.target.closest('.sel-act-btn[data-sel-act]');
       if (selAct) {
         e.stopPropagation();
         const act = selAct.dataset.selAct;
-        if (act === 'up' || act === 'down') {
+        if (act === 'edit' && this.scene.selectedEl) {
+          pendingEditText = this.scene.selectedEl;
+        } else if (act === 'up' || act === 'down') {
           if (this.scene.reorderSelected(act)) this.tools.emitAudio('snap');
         } else if (act === 'dup') {
           if (this.scene.duplicateSelected()) this.tools.emitAudio('commit');
@@ -939,14 +1100,40 @@ class PaperApp {
 
       const hit = e.target.closest('[data-node-id]');
       if (hit && this.worldEl.contains(hit)) {
+        // Detect double-tap on text layers (works reliably with finger AND Apple Pencil on iPadOS WKWebView!)
+        const txt = e.target.closest('h1, h2, h3, p, span, strong, button');
+        const now = performance.now();
+        if (txt && this.worldEl.contains(txt) && !txt.closest('.ab-label, .comment-pin')) {
+          if (lastTapEl === txt && (now - lastTapTs) < 360 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 28) {
+            lastTapEl = null;
+            this.scene.select(txt);
+            pendingEditText = txt;
+            return;
+          }
+          lastTapEl = txt;
+          lastTapTs = now;
+          lastTapX = e.clientX;
+          lastTapY = e.clientY;
+        } else {
+          lastTapEl = null;
+        }
+
         this.scene.select(hit);
-        if (e.target.classList.contains('ab-label') || hit.classList.contains('paper-artboard')) {
-          dragArtboard = hit.closest('.paper-artboard');
+        const parentAb = hit.closest('.paper-artboard');
+        if (parentAb) {
           startX = e.clientX; startY = e.clientY;
-          origTx = parseFloat(dragArtboard.style.left) || 0;
-          origTy = parseFloat(dragArtboard.style.top) || 0;
+          origTx = parseFloat(parentAb.style.left) || 0;
+          origTy = parseFloat(parentAb.style.top) || 0;
+          dragMoved = false;
+          // Dragging the artboard title starts immediately; dragging anywhere else on the card activates after 6px
+          if (e.target.classList.contains('ab-label') || hit.classList.contains('paper-artboard')) {
+            dragArtboard = parentAb;
+          } else {
+            pendingDragAb = parentAb;
+          }
         }
       } else {
+        lastTapEl = null;
         this.scene.select(null);
       }
     });
@@ -1013,11 +1200,22 @@ class PaperApp {
         this.applyCamera();
         return;
       }
+      if (pendingDragAb && Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
+        dragArtboard = pendingDragAb;
+        pendingDragAb = null;
+        this.scene.select(dragArtboard);
+      }
       if (dragArtboard) {
+        dragMoved = true;
         let nx = Math.round(origTx + (e.clientX - startX) / this.camera.scale);
         let ny = Math.round(origTy + (e.clientY - startY) / this.camera.scale);
         const w = dragArtboard.offsetWidth || parseFloat(dragArtboard.style.width) || 240;
         const h = dragArtboard.offsetHeight || 240;
+        const gridStep = Math.floor((nx + ny) / 48);
+        if (gridStep !== lastDragTickPos) {
+          lastDragTickPos = gridStep;
+          this.tools.emitAudio('dragTick');
+        }
 
         // Smart Magnetic Alignment Snapping (6px world threshold against sibling artboards)
         const snapThreshold = 6;
@@ -1070,13 +1268,22 @@ class PaperApp {
         this.onSceneMutated();
         return;
       }
-      const simZ = Number(document.getElementById('simZ').value) / 100;
-      const simAz = Number(document.getElementById('simAz').value);
-      const simTilt = Number(document.getElementById('simTilt').value);
-      this.tools.handleHover(e.clientX, e.clientY, simZ, simTilt, simAz, 'moved');
+      // On iPadOS native host, UIHoverGestureRecognizer owns hover (never overwrite real M2 sensors with desktop sliders!)
+      if (!this.isNativeHost && e.pointerType === 'mouse') {
+        const simZ = Number(document.getElementById('simZ').value) / 100;
+        const simAz = Number(document.getElementById('simAz').value);
+        const simTilt = Number(document.getElementById('simTilt').value);
+        this.tools.handleHover(e.clientX, e.clientY, simZ, simTilt, simAz, 'moved');
+      }
     });
 
     window.addEventListener('pointerup', () => {
+      if (pendingEditText) {
+        const el = pendingEditText;
+        pendingEditText = null;
+        startInlineTextEdit(el);
+      }
+      pendingDragAb = null;
       if (resizing) {
         resizing = null;
         this.tools.emitAudio('snap');
@@ -1188,8 +1395,15 @@ class PaperApp {
         this._allowAutoSave = true;
       },
       enableAutoSave: () => { this._allowAutoSave = true; },
-      insertImage: (dataURL) => this.scene.insertImageDataURL(dataURL),
-      pasteContent: (rawText) => this.scene.pasteClipboardText(rawText),
+      insertImage: (dataURL) => {
+        this.scene.insertImageDataURL(dataURL);
+        this.showToast('Photo imported onto canvas');
+      },
+      pasteContent: (rawText) => {
+        this.scene.pasteClipboardText(rawText);
+        this.showToast('Pasted from clipboard onto canvas');
+      },
+      showToast: (msg) => this.showToast(msg),
       mcpUpsertHtml: (id, name, html) => {
         this.scene.upsertHtmlArtboard(id, name, html);
         const traceCard = document.getElementById('mcpTraceCard');
@@ -1247,6 +1461,7 @@ class PaperApp {
   }
 
   #notifyNativeLayoutRects() {
+    this.#syncFloatingExcludedRects();
     const sel = this.scene.selectedEl;
     if (!sel || !window.webkit?.messageHandlers?.paperNative) return;
     const r = sel.getBoundingClientRect();

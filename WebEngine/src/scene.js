@@ -547,7 +547,12 @@ export class PaperScene {
           <span>Comment #${num}</span>
           <button class="p-mini-btn" data-close-comment>×</button>
         </div>
-        <textarea placeholder="Leave a note or agent instruction (e.g. fluted glass, dark card)..."></textarea>
+        <textarea placeholder="Type an edit (e.g. fluted glass, dark card, tighter, rounded)..."></textarea>
+        <div class="comment-chips">
+          <button type="button" data-chip="fluted glass">Fluted Glass</button>
+          <button type="button" data-chip="dark card + rounded">Dark Card</button>
+          <button type="button" data-chip="tighter">Tighter</button>
+        </div>
         <div class="comment-card-actions">
           <button class="p-mini-btn" data-del-comment title="Delete pin" style="font-size:11px;width:auto;padding:0 6px;">Delete</button>
           <button class="comment-apply-btn" data-apply-comment>Apply with MCP</button>
@@ -560,11 +565,15 @@ export class PaperScene {
     pin.querySelector(':scope > span').addEventListener('click', () => card.classList.toggle('hidden'));
     pin.querySelector('[data-close-comment]').addEventListener('click', () => card.classList.add('hidden'));
     pin.querySelector('[data-del-comment]').addEventListener('click', () => pin.remove());
+    pin.querySelectorAll('[data-chip]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        ta.value = chip.dataset.chip;
+      });
+    });
     pin.querySelector('[data-apply-comment]').addEventListener('click', () => {
-      if (ta.value.trim()) {
-        onApplyMcp(targetNode, ta.value.trim());
-        card.classList.add('hidden');
-      }
+      const prompt = ta.value.trim() || 'fluted glass + tighter spacing';
+      onApplyMcp(targetNode, prompt);
+      card.classList.add('hidden');
     });
     this.worldEl.appendChild(pin);
     ta.focus();

@@ -87,6 +87,17 @@ html, body {
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+/* Inline text editing must re-enable text selection & touch-action so iPadOS keyboard opens reliably */
+[contenteditable="true"] {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  touch-action: auto !important;
+  cursor: text;
+  outline: 1.5px solid var(--paper-blue-fill);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 .hidden { display: none !important; }
 
 button, input, select { font-family: inherit; }
@@ -934,6 +945,38 @@ button, input, select { font-family: inherit; }
   z-index: 24;
   touch-action: none;
 }
+.thumb-rail.horizontal {
+  width: auto;
+  height: 44px;
+  padding: 4px 7px;
+  flex-direction: row;
+}
+.thumb-rail.horizontal .thumb-sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 2px;
+}
+.thumb-rail.horizontal .thumb-grip {
+  width: 14px;
+  height: 24px;
+  grid-template-columns: repeat(2, 3px);
+  grid-template-rows: repeat(3, 3px);
+  margin-bottom: 0;
+  margin-right: 1px;
+}
+.thumb-flip-btn {
+  width: 24px;
+  height: 18px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--c-ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.thumb-flip-btn:hover { background: var(--c-hover); color: var(--c-ink); }
 .thumb-rail.dragging {
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22), 0 0 0 1.5px var(--paper-blue-fill);
 }
@@ -959,7 +1002,7 @@ button, input, select { font-family: inherit; }
   display: block;
 }
 
-/* M2 Apple Pencil 2 Hover Tooltip */
+/* M2 Apple Pencil 2 Hover Tooltip (opacity-only so WebKit never swallows Apple Pencil taps) */
 .pencil-tooltip {
   position: fixed;
   padding: 5px 9px;
@@ -974,7 +1017,111 @@ button, input, select { font-family: inherit; }
   pointer-events: none;
   z-index: 90;
   transform: translateY(-50%);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 90ms ease;
 }
+.pencil-tooltip.visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Tactile Feedback & Live Pencil Sensor Popover */
+.feedback-popover {
+  position: absolute;
+  top: 46px;
+  right: 12px;
+  width: 248px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--c-float);
+  box-shadow: var(--c-shadow);
+  backdrop-filter: blur(18px);
+  z-index: 38;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.fb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--c-ink);
+}
+.fb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--c-ink-2);
+}
+.fb-row input[type="range"] { flex: 1; accent-color: var(--paper-blue-fill); }
+.fb-val { font-family: var(--font-mono); font-size: 10.5px; width: 32px; text-align: right; color: var(--c-ink); }
+.fb-toggle {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--c-border);
+  background: var(--c-seg);
+  color: var(--c-ink-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fb-toggle.active { background: var(--paper-blue-fill); border-color: var(--paper-blue-fill); color: #FFFFFF; }
+.fb-sensor {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--c-input);
+  border: 1px solid var(--c-input-b);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--c-ink);
+}
+.fb-kicker { font-size: 9px; color: var(--paper-blue-text); font-weight: 600; letter-spacing: 0.04em; }
+.fb-note { font-size: 10px; line-height: 1.4; color: var(--c-ink-3); }
+
+/* Brief Bottom Action Toast */
+.paper-toast {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%) translateY(10px);
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(24, 24, 27, 0.92);
+  color: #F4F4F2;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.24);
+  font-size: 11.5px;
+  font-weight: 500;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease, transform 150ms ease;
+  z-index: 45;
+  white-space: nowrap;
+}
+.paper-toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Comment Quick-Apply MCP Chips */
+.comment-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.comment-chips button {
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--c-border);
+  background: var(--c-input);
+  color: var(--c-ink-2);
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.comment-chips button:hover { border-color: var(--paper-blue-fill); color: var(--paper-blue-text); }
+.sel-act-btn.primary { color: var(--paper-blue-text); font-weight: 700; }
 .thumb-btn {
   width: 32px;
   height: 34px;

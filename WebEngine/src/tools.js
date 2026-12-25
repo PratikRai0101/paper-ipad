@@ -19,11 +19,14 @@ export class PencilTools {
     this.strokePoints = [];
     this.isDrawing = false;
     this.hoverState = { x: 0, y: 0, z: 0.28, alt: 46, az: 132, active: false, target: null };
+    this.smoothZ = 0.28;
+    this.displayMm = 3;
     this.drillState = { active: false, stack: [], level: 0, force: 0 };
     this.draftRect = null;
     this.snapGuides = [];
     this.lassoTarget = null;
     this.lastSnapAngle = null;
+    this.lastAngleAudioTs = 0;
   }
 
   emitAudio(kind) {
@@ -51,45 +54,68 @@ export class PencilTools {
   handleHover(clientX, clientY, zOffset, altitudeDeg, azimuthDeg, phase = 'moved') {
     const tipEl = document.getElementById('pencilTooltip');
     if (phase === 'ended') {
+      const wasActive = this.hoverState.active;
       this.hoverState.active = false;
-      tipEl?.classList.add('hidden');
-      this.renderOverlay();
+      tipEl?.classList.remove('visible');
+      if (wasActive) this.renderOverlay();
       return;
     }
 
-    // Check for any UI button/control with [data-tip] under the hovered Apple Pencil 2 nib
+    // Smooth zOffset with EMA + hysteresis so the mm readout never jitters
+    this.smoothZ = phase === 'began' ? zOffset : (this.smoothZ * 0.78 + zOffset * 0.22);
+    const rawMm = this.smoothZ * 12;
+    if (Math.abs(rawMm - this.displayMm) >= 0.65) {
+      this.displayMm = Math.max(0, Math.min(12, Math.round(rawMm)));
+    }
+
+    // Update live M2 Pencil sensor readout inside Feedback popover if open
+    const sensorEl = document.getElementById('pencilSensorLive');
+    if (sensorEl) {
+      sensorEl.textContent = `z ${this.displayMm}mm · tilt ${Math.round(altitudeDeg)}° · az ${Math.round(((azimuthDeg % 360) + 360) % 360)}°`;
+    }
+
+    // Check for any UI icon button with [data-tip] under the hovered Apple Pencil 2 nib
+    // Uses compositor-only opacity (.visible) — never display:none — so iPadOS WebKit never swallows taps!
     const topEl = document.elementFromPoint(clientX, clientY);
     const tipTarget = topEl?.closest?.('[data-tip]');
     if (tipTarget && tipEl) {
       const r = tipTarget.getBoundingClientRect();
       tipEl.textContent = tipTarget.dataset.tip;
-      tipEl.classList.remove('hidden');
       const placeRight = r.left < window.innerWidth - 240;
-      tipEl.style.left = placeRight ? `${Math.round(r.right + 10)}px` : `${Math.round(Math.max(12, r.left - tipEl.offsetWidth - 10))}px`;
+      tipEl.style.left = placeRight ? `${Math.round(r.right + 10)}px` : `${Math.round(Math.max(12, r.left - (tipEl.offsetWidth || 120) - 10))}px`;
       tipEl.style.top = `${Math.round(r.top + r.height / 2)}px`;
-      this.hoverState.active = false;
-      this.renderOverlay();
+      tipEl.classList.add('visible');
+      if (this.hoverState.active) {
+        this.hoverState.active = false;
+        this.renderOverlay();
+      }
       return;
     } else if (tipEl) {
-      tipEl.classList.add('hidden');
+      tipEl.classList.remove('visible');
     }
 
     const hit = this.#hitNode(clientX, clientY);
     this.hoverState = {
       x: clientX,
       y: clientY,
-      z: zOffset,
+      z: this.smoothZ,
       alt: altitudeDeg,
       az: azimuthDeg,
       active: true,
       target: hit
     };
 
-    // If Shader tool is active and hovering a shader node, preview live azimuth & tilt at 120Hz!
-    if (this.activeTool === 'shader' && hit) {
-      const shaderWrap = hit.closest('[data-shader]');
-      if (shaderWrap) {
-        this.applyTiltAzimuthScrub(shaderWrap, azimuthDeg, altitudeDeg);
+    // If Shader tool is active, steer whichever shader is hovered OR currently selected at 60–120Hz!
+    if (this.activeTool === 'shader') {
+      const sr = this.app.stageEl.getBoundingClientRect();
+      const insideCanvas = clientX >= sr.left && clientX <= sr.right && clientY >= sr.top && clientY <= sr.bottom;
+      if (insideCanvas) {
+        const shaderWrap = hit?.closest('[data-shader]')
+          || this.app.scene.selectedEl?.closest('[data-shader]')
+          || this.app.worldEl.querySelector('[data-shader]');
+        if (shaderWrap) {
+          this.applyTiltAzimuthScrub(shaderWrap, azimuthDeg, altitudeDeg, true);
+        }
       }
     }
 
@@ -150,22 +176,25 @@ export class PencilTools {
   }
 
   /** 3. Azimuth + Tilt Live Shader & CSS Scrubbing */
-  applyTiltAzimuthScrub(targetEl, azimuthDeg, altitudeDeg) {
+  applyTiltAzimuthScrub(targetEl, azimuthDeg, altitudeDeg, lightweight = false) {
     if (!targetEl) return;
     let deg = ((azimuthDeg % 360) + 360) % 360;
-    // Magnetic 45° snap when Shift Lock is active or within 3°
+    // Magnetic 45° snap when Shift Lock is active or within 2.5° (with cooldown so sound never chatters)
     const nearest45 = Math.round(deg / 45) * 45;
-    if (this.modifiers.shift || Math.abs(deg - nearest45) < 3.0) {
+    if (this.modifiers.shift || Math.abs(deg - nearest45) < 2.5) {
       deg = nearest45 % 360;
-      if (this.lastSnapAngle !== deg) {
+      const now = performance.now();
+      if (this.lastSnapAngle !== deg && (now - this.lastAngleAudioTs) > 260) {
         this.lastSnapAngle = deg;
+        this.lastAngleAudioTs = now;
         this.emitAudio('angleLock');
       }
     } else {
       this.lastSnapAngle = null;
     }
 
-    const tiltNorm = Math.max(0.1, Math.min(1.0, (90 - altitudeDeg) / 75));
+    // Map Apple Pencil altitude (90° upright -> 0.05, 18° flat -> 1.0) so tilting flatter visibly drives the shader
+    const tiltNorm = Math.max(0.05, Math.min(1.0, (90 - altitudeDeg) / 70));
     const tiltPct = Math.round(tiltNorm * 100);
 
     const canvas = targetEl.querySelector(':scope > canvas.paper-gl-canvas');
@@ -174,8 +203,15 @@ export class PencilTools {
       targetEl.dataset.shaderTilt = String(tiltPct);
       this.app.shaderEngine.update(canvas, { angle: deg, tilt: tiltNorm });
       const chip = targetEl.querySelector('span');
-      if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}° · tilt ${Math.round(altitudeDeg)}°`;
-      this.app.syncInspectorValues();
+      if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}° · tilt ${tiltPct}%`;
+      if (lightweight) {
+        const aInp = document.getElementById('inpShaderAngle');
+        const tInp = document.getElementById('inpShaderTilt');
+        if (aInp) aInp.value = Math.round(deg);
+        if (tInp) tInp.value = tiltPct;
+      } else {
+        this.app.syncInspectorValues();
+      }
     }
   }
 
@@ -246,14 +282,24 @@ export class PencilTools {
 
   #finishSketchToDom(pts) {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const p of pts) {
+    let pathLen = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
       minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
       maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+      if (i > 0) pathLen += Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y);
     }
     const w = maxX - minX, h = maxY - minY;
     const sr = this.app.stageEl.getBoundingClientRect();
     const midClientX = sr.left + (minX + maxX) / 2;
     const midClientY = sr.top + (minY + maxY) / 2;
+
+    // Ignore accidental taps / tiny jitters (<34px stroke or <24px span) — select the tapped node instead!
+    if (pathLen < 34 || Math.max(w, h) < 24) {
+      const tapped = this.#hitNode(midClientX, midClientY);
+      if (tapped) this.app.scene.select(tapped);
+      return;
+    }
 
     const existing = this.#hitNode(midClientX, midClientY)?.closest('.paper-artboard');
 
@@ -466,10 +512,13 @@ export class PencilTools {
       const r = sel.getBoundingClientRect();
       const x = r.left - sr.left, y = r.top - sr.top, w = r.width, h = r.height;
       const isComp = sel.dataset.component === 'true';
+      const isTextNode = /^(H1|H2|H3|P|SPAN|STRONG|BUTTON)$/.test(sel.tagName) && !sel.classList.contains('paper-artboard');
+      const editBtn = isTextNode ? `<button class="sel-act-btn primary" data-sel-act="edit" title="Edit Text">Edit</button>` : '';
       const dimTxt = `${Math.round(w / this.app.camera.scale)} × ${sel.style.height ? Math.round(h / this.app.camera.scale) : `Fit ${Math.round(h / this.app.camera.scale)}`}`;
       hudMarkup += `
         <div class="sel-outline ${isComp ? 'component' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;">
           <div class="sel-action-bar">
+            ${editBtn}
             <button class="sel-act-btn" data-sel-act="up" title="Move Up / Earlier">↑</button>
             <button class="sel-act-btn" data-sel-act="down" title="Move Down / Later">↓</button>
             <button class="sel-act-btn" data-sel-act="dup" title="Duplicate">Dup</button>
@@ -511,12 +560,12 @@ export class PencilTools {
       hudMarkup += `<div class="xray-pill blue" style="left:${x}px;top:${Math.max(8, y - 26)}px;">Hover &amp; tilt Pencil 2 · ${deg}° · tilt ${tilt}%</div>`;
     }
 
-    // 3. Progressive 3D Z-Depth Hover ("CSS X-Ray") — crisp hairline + tokens, no floating circle!
+    // 3. Progressive 3D Z-Depth Hover ("CSS X-Ray") — rock-steady rounded mm readout, no jitter!
     const hv = this.hoverState;
     if (hv.active && hv.target && hv.target.isConnected && this.activeTool === 'select') {
       const r = hv.target.getBoundingClientRect();
       const x = r.left - sr.left, y = r.top - sr.top, w = r.width, h = r.height;
-      const zMm = (hv.z * 12).toFixed(1);
+      const zMm = `${this.displayMm}`;
       const cs = getComputedStyle(hv.target);
 
       // L1 (always on hover): hairline outline

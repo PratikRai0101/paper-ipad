@@ -32,28 +32,31 @@ void main() {
   vec2 uv = v_uv;
   float rad = radians(u_angle);
   vec2 dir = vec2(cos(rad), sin(rad));
-  float ribs = mix(12.0, 34.0, u_intensity);
+  // Tilt dramatically shifts glass rib density, optical refraction, and prism sheen
+  float ribs = mix(7.0, 38.0, u_tilt);
   float phase = dot(uv - 0.5, dir) * ribs * 6.2831853 + u_time * 0.45;
-  float refractAmt = mix(0.015, 0.068, u_tilt);
-  vec2 sampleUv = clamp(uv + dir * sin(phase) * refractAmt + vec2(-dir.y, dir.x) * cos(phase) * 0.012, 0.0, 1.0);
+  float refractAmt = mix(0.014, 0.145, u_tilt);
+  vec2 sampleUv = clamp(uv + dir * sin(phase) * refractAmt + vec2(-dir.y, dir.x) * cos(phase) * (0.01 + 0.03 * u_tilt), 0.0, 1.0);
+  vec2 sampleUvR = clamp(sampleUv + dir * 0.022 * u_tilt, 0.0, 1.0);
+  vec2 sampleUvB = clamp(sampleUv - dir * 0.022 * u_tilt, 0.0, 1.0);
 
   // Rich Display-P3-inspired underlying color fields
   float t = u_time * 0.28;
-  vec2 p1 = vec2(0.32 + 0.07 * sin(t), 0.46 + 0.06 * cos(t * 1.2));
-  vec2 p2 = vec2(0.72 + 0.06 * cos(t * 0.9), 0.54 + 0.07 * sin(t * 1.1));
-  vec2 p3 = vec2(0.50 + 0.05 * sin(t * 1.4), 0.22);
+  vec2 p1 = vec2(0.30 + 0.10 * sin(t + rad * 0.5), 0.44 + 0.08 * cos(t * 1.2));
+  vec2 p2 = vec2(0.72 + 0.08 * cos(t * 0.9 - rad * 0.5), 0.56 + 0.08 * sin(t * 1.1));
+  vec2 p3 = vec2(0.50 + 0.08 * sin(t * 1.4), 0.22 + 0.18 * u_tilt);
 
-  float g1 = exp(-dot((sampleUv - p1) * vec2(2.8, 2.2), (sampleUv - p1) * vec2(2.8, 2.2)));
-  float g2 = exp(-dot((sampleUv - p2) * vec2(2.6, 2.1), (sampleUv - p2) * vec2(2.6, 2.1)));
-  float g3 = exp(-dot((sampleUv - p3) * vec2(3.6, 2.8), (sampleUv - p3) * vec2(3.6, 2.8)));
+  float g1 = exp(-dot((sampleUvR - p1) * vec2(2.6, 2.1), (sampleUvR - p1) * vec2(2.6, 2.1)));
+  float g2 = exp(-dot((sampleUvB - p2) * vec2(2.5, 2.0), (sampleUvB - p2) * vec2(2.5, 2.0)));
+  float g3 = exp(-dot((sampleUv - p3) * vec2(3.4, 2.6), (sampleUv - p3) * vec2(3.4, 2.6)));
 
   vec3 col = vec3(0.08, 0.085, 0.115);
-  col += g1 * vec3(0.95, 0.37, 0.25);   // warm vermilion
-  col += g2 * vec3(0.29, 0.59, 0.96);   // Paper cornflower cobalt
+  col += g1 * vec3(0.96, 0.36, 0.24);   // warm vermilion
+  col += g2 * vec3(0.28, 0.60, 0.98);   // Paper cornflower cobalt
   col += g3 * vec3(0.96, 0.93, 0.84);   // Paper cream highlight
 
-  float ribShade = 0.86 + 0.14 * sin(phase + 0.65);
-  float specular = pow(max(0.0, cos(phase)), 6.0) * (0.20 + 0.18 * u_tilt);
+  float ribShade = mix(0.92, 0.72, u_tilt) + mix(0.08, 0.28, u_tilt) * sin(phase + 0.65);
+  float specular = pow(max(0.0, cos(phase)), mix(9.0, 3.2, u_tilt)) * (0.14 + 0.46 * u_tilt);
   col = col * ribShade + vec3(specular);
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`,
@@ -74,19 +77,19 @@ void main() {
   float rad = radians(u_angle);
   vec2 lightDir = vec2(cos(rad), sin(rad));
 
-  vec2 q = uv * mix(3.8, 6.2, u_intensity);
-  float w1 = sin(q.x * 1.35 + cos(q.y * 1.15 + t) * 1.45);
-  float w2 = cos(q.y * 1.25 - sin(q.x * 1.05 - t * 0.8) * 1.55);
-  float ridge = sin((w1 + w2) * 2.0 + dot(uv - 0.5, lightDir) * 5.2);
+  vec2 q = uv * mix(2.6, 7.2, u_tilt);
+  float w1 = sin(q.x * 1.35 + cos(q.y * 1.15 + t) * (1.1 + 0.8 * u_tilt));
+  float w2 = cos(q.y * 1.25 - sin(q.x * 1.05 - t * 0.8) * (1.1 + 0.8 * u_tilt));
+  float ridge = sin((w1 + w2) * 2.0 + dot(uv - 0.5, lightDir) * (4.2 + 4.0 * u_tilt));
 
-  float spec = pow(max(0.0, ridge * 0.5 + 0.5), mix(2.2, 4.4, u_tilt));
-  float sheen = pow(max(0.0, 1.0 - abs(ridge)), 4.5);
-  vec2 lightPos = vec2(0.5) + lightDir * 0.28;
-  float rim = pow(max(0.0, 1.0 - length(uv - lightPos) * 1.35), 2.0);
+  float spec = pow(max(0.0, ridge * 0.5 + 0.5), mix(1.4, 5.2, u_tilt));
+  float sheen = pow(max(0.0, 1.0 - abs(ridge)), 4.0);
+  vec2 lightPos = vec2(0.5) + lightDir * mix(0.12, 0.42, u_tilt);
+  float rim = pow(max(0.0, 1.0 - length(uv - lightPos) * 1.3), 1.8);
 
-  // Brushed liquid titanium-mercury chrome (monochrome + subtle warm tungsten & cool steel)
-  float base = 0.07 + spec * 0.84 + sheen * 0.14;
-  vec3 col = vec3(base) + rim * vec3(0.16, 0.11, 0.06) + (1.0 - spec) * vec3(0.01, 0.02, 0.045);
+  // Brushed liquid titanium-mercury chrome (monochrome + warm tungsten & cool steel)
+  float base = 0.06 + spec * 0.86 + sheen * (0.12 + 0.22 * u_tilt);
+  vec3 col = vec3(base) + rim * vec3(0.24 * u_tilt + 0.08, 0.14, 0.07) + (1.0 - spec) * vec3(0.02, 0.04, 0.09);
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`,
 
@@ -104,11 +107,11 @@ void main() {
   vec2 uv = v_uv;
   float t = u_time * 0.35;
   float rad = radians(u_angle);
-  float warp = mix(0.06, 0.20, u_tilt);
+  float warp = mix(0.04, 0.36, u_tilt);
 
   vec2 w = uv + vec2(
-    sin(uv.y * 4.2 + t + rad) * warp,
-    cos(uv.x * 4.0 - t * 0.9) * warp
+    sin(uv.y * mix(3.2, 6.5, u_tilt) + t + rad) * warp,
+    cos(uv.x * mix(3.2, 6.2, u_tilt) - t * 0.9 - rad * 0.6) * warp
   );
 
   float a = exp(-dot(w - vec2(0.24, 0.28), w - vec2(0.24, 0.28)) * 3.8);
