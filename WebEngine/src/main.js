@@ -117,11 +117,13 @@ class PaperApp {
     }
     const contentW = Math.max(100, maxX - minX);
     const contentH = Math.max(100, maxY - minY);
-    const padX = 72, padY = 64;
-    const scale = Math.min(1.0, Math.max(0.38, Math.min((sr.width - padX * 2) / contentW, (sr.height - padY * 2) / contentH)));
+    const padLeft = 74, padRight = 28, padY = 64;
+    const availW = Math.max(140, sr.width - padLeft - padRight);
+    const availH = Math.max(140, sr.height - padY * 2);
+    const scale = Math.min(1.0, Math.max(0.28, Math.min(availW / contentW, availH / contentH)));
     this.camera.scale = scale;
-    this.camera.tx = Math.round((sr.width - contentW * scale) / 2 - minX * scale);
-    this.camera.ty = Math.round(Math.max(44, (sr.height - contentH * scale) / 2 - minY * scale));
+    this.camera.tx = Math.round(padLeft + (availW - contentW * scale) / 2 - minX * scale);
+    this.camera.ty = Math.round(Math.max(44, padY + (availH - contentH * scale) / 2 - minY * scale));
     this.applyCamera();
   }
 

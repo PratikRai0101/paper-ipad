@@ -1380,6 +1380,7 @@ body.native-ipad .desktop-sim-bar { display: none; }
 .copy-link-btn.strong { font-weight: 600; }
 .copy-link-btn:hover { border-color: var(--paper-blue-fill); }
 .kbd { font-family: var(--font-mono); font-size: 10.5px; color: var(--c-ink-3); }
+body.native-ipad .kbd { display: none; }
 
 .insp-scroll { flex: 1; overflow-y: auto; }
 
