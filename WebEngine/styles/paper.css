@@ -308,7 +308,7 @@ button, input, select { font-family: inherit; }
   align-items: center;
   gap: 8px;
 }
-.prof-head > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.prof-head > div:not(.avatar-badge) { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .prof-head strong { font-size: 12.5px; font-weight: 600; color: var(--c-ink); }
 .prof-head span { font-size: 10px; color: var(--c-ink-2); }
 .prof-specs {
