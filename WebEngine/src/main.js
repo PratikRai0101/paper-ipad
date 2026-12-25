@@ -34,11 +34,68 @@ class PaperApp {
     this.#exposeNativeBridge();
 
     this.scene.seedWorkspace('barley');
+    this.#restoreLocalFallback();
     this.fitWorkspace();
     this.renderThemeTokens();
     this.#bindDraggableThumbRail();
     this.#startRenderLoop();
     window.addEventListener('resize', () => this.tools.renderOverlay());
+  }
+
+  #scheduleAutoSave() {
+    clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => {
+      const name = document.getElementById('docName')?.textContent?.trim() || 'Barley';
+      this.pageSnapshots[this.activePage] = this.worldEl.innerHTML;
+      const payload = {
+        version: 1,
+        name,
+        theme: document.body.dataset.theme || 'light',
+        activePage: this.activePage,
+        pages: this.pageSnapshots,
+        tokens: this.scene.tokens
+      };
+      const stateJSON = JSON.stringify(payload);
+      try { localStorage.setItem('paperpad.lastProject', stateJSON); } catch {}
+      window.webkit?.messageHandlers?.paperNative?.postMessage({
+        type: 'saveProject',
+        name,
+        stateJSON,
+        plainHTML: this.worldEl.innerHTML
+      });
+    }, 450);
+  }
+
+  #restoreLocalFallback() {
+    if (this.isNativeHost) return; // Native host pushes Documents/PaperProjects via restoreProject()
+    try {
+      const raw = localStorage.getItem('paperpad.lastProject');
+      if (raw) this.restoreProjectState(raw);
+    } catch {}
+  }
+
+  restoreProjectState(stateJSON) {
+    try {
+      const data = JSON.parse(stateJSON);
+      if (!data || !data.pages) return;
+      if (data.name) document.getElementById('docName').textContent = data.name;
+      if (data.theme) document.body.dataset.theme = data.theme;
+      if (Array.isArray(data.tokens) && data.tokens.length) {
+        this.scene.tokens = data.tokens;
+        this.scene.applyTokenVars();
+        this.renderThemeTokens();
+      }
+      this.pageSnapshots = data.pages;
+      this.activePage = data.activePage || 'page1';
+      document.querySelectorAll('#pagesList .page-row').forEach((r) => r.classList.toggle('active', r.dataset.page === this.activePage));
+      const html = this.pageSnapshots[this.activePage];
+      if (html) {
+        this.worldEl.innerHTML = html;
+        this.scene.rehydrateCanvases();
+        this.scene.select(this.worldEl.querySelector('.paper-artboard'));
+        this.fitWorkspace();
+      }
+    } catch {}
   }
 
   /** Fits all artboards cleanly into the visible canvas viewport on launch or ⌘0 */
@@ -120,6 +177,7 @@ class PaperApp {
     this.renderCodeDrawer();
     this.tools.renderOverlay();
     this.#notifyNativeLayoutRects();
+    this.#scheduleAutoSave();
   }
 
   setLeftTab(tab) {
@@ -997,6 +1055,7 @@ class PaperApp {
       commitStroke: (flatCoords, tool) => this.tools.commitNativeStroke(flatCoords, tool),
       undo: () => this.scene.undo(),
       redo: () => this.scene.redo(),
+      restoreProject: (stateJSON) => this.restoreProjectState(stateJSON),
       mcpUpsertHtml: (id, name, html) => {
         this.scene.upsertHtmlArtboard(id, name, html);
         const traceCard = document.getElementById('mcpTraceCard');

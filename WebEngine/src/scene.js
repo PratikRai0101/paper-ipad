@@ -575,6 +575,10 @@ export class PaperScene {
     return walk(this.worldEl, 0);
   }
 
+  rehydrateCanvases() {
+    this.#hydrateCanvases();
+  }
+
   #hydrateCanvases() {
     this.worldEl.querySelectorAll('[data-shader]').forEach((wrap) => {
       const canvas = wrap.querySelector(':scope > canvas.paper-gl-canvas');

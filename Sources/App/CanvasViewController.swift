@@ -14,7 +14,8 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private var pencilOverlay: PencilOverlayView!
     private let audioEngine = MicroAudioEngine()
     private let mcpServer = LocalMCPServer(port: 4318)
-    private var mcpEndpointURL: String = "http://127.0.0.1:4318/mcp/write_html"
+    private let projectStore = ProjectStore()
+    private var mcpEndpointURL: String = "http://127.0.0.1:4318/mcp"
     private var isWebReady = false
     private var lastHoverPoint: CGPoint = CGPoint(x: 540, y: 380)
     private var lastHoverDispatchTime: CFTimeInterval = 0
@@ -240,6 +241,11 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         isWebReady = true
         let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)));"
         webView.evaluateJavaScript(js, completionHandler: nil)
+
+        if let savedJSON = projectStore.loadLastProjectState() {
+            let restoreJS = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(savedJSON)));"
+            webView.evaluateJavaScript(restoreJS, completionHandler: nil)
+        }
     }
 
     // MARK: - WKScriptMessageHandler (WebEngine -> Native)
@@ -267,6 +273,12 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             pencilOverlay.capturesInkStrokes = (tool == "sketch" || tool == "agent")
         case "panelsChanged":
             pencilOverlay.panelsHidden = (body["hidden"] as? Bool) ?? false
+        case "saveProject":
+            if let name = body["name"] as? String,
+               let stateJSON = body["stateJSON"] as? String,
+               let plainHTML = body["plainHTML"] as? String {
+                projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML)
+            }
         default:
             break
         }
