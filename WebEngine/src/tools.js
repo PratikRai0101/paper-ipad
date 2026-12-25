@@ -490,26 +490,51 @@ export class PencilTools {
       return;
     }
 
-    // 4. Vertical/horizontal divider slash inside an existing artboard -> inserts a clean full-bleed 2-col/2-row Flex Split!
+    // 4. Vertical/horizontal divider slash inside an existing artboard -> clean full-bleed 2-col (or 3-col!) Flex Split!
     const isVerticalSlash = h > 55 && w < h * 0.35;
     const isHorizontalSlash = w > 55 && h < w * 0.35;
 
     if (existing && (isVerticalSlash || isHorizontalSlash)) {
       this.app.scene.snapshot();
-      const splitWrap = document.createElement('div');
-      splitWrap.dataset.nodeId = nextId('split');
-      splitWrap.dataset.label = isVerticalSlash ? 'Flex Split Row' : 'Flex Split Col';
-      splitWrap.style.cssText = `display:flex;flex:1;flex-direction:${isVerticalSlash ? 'row' : 'column'};gap:12px;width:100%;min-height:110px;`;
-      const c1 = document.createElement('div');
-      const c2 = document.createElement('div');
-      c1.dataset.nodeId = nextId('flex'); c1.dataset.label = isVerticalSlash ? 'Col 1' : 'Row 1';
-      c2.dataset.nodeId = nextId('flex'); c2.dataset.label = isVerticalSlash ? 'Col 2' : 'Row 2';
-      const boxCss = 'flex:1;min-height:84px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;padding:12px;font-size:11.5px;color:#444;';
-      c1.style.cssText = boxCss; c1.textContent = isVerticalSlash ? 'Flex Column 1' : 'Flex Row 1';
-      c2.style.cssText = boxCss; c2.textContent = isVerticalSlash ? 'Flex Column 2' : 'Flex Row 2';
-      splitWrap.append(c1, c2);
-      existing.appendChild(splitWrap);
-      this.app.scene.select(splitWrap);
+      // Keep the artboard itself a vertical flex column so title stays neatly on top
+      existing.style.display = 'flex';
+      existing.style.flexDirection = 'column';
+      existing.style.alignItems = 'stretch';
+      // Remove placeholder hint paragraph once user performs their first slash
+      existing.querySelectorAll('[data-label="Body"]').forEach((el) => {
+        if (el.textContent?.includes('Slash vertically')) el.remove();
+      });
+
+      const targetDir = isVerticalSlash ? 'row' : 'column';
+      const existingSplit = existing.querySelector(`:scope > [data-split-dir="${targetDir}"]`);
+      const boxCss = 'flex:1;min-height:140px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;padding:14px;font-size:12px;font-weight:500;color:#444;display:flex;align-items:flex-start;';
+
+      if (existingSplit && existingSplit.children.length < 4) {
+        // Slashing a second time in the same axis cleanly adds Column 3 / Column 4 (bento grid!)
+        const nextNum = existingSplit.children.length + 1;
+        const c = document.createElement('div');
+        c.dataset.nodeId = nextId('flex');
+        c.dataset.label = isVerticalSlash ? `Col ${nextNum}` : `Row ${nextNum}`;
+        c.style.cssText = boxCss;
+        c.textContent = isVerticalSlash ? `Flex Column ${nextNum}` : `Flex Row ${nextNum}`;
+        existingSplit.appendChild(c);
+        this.app.scene.select(existingSplit);
+      } else {
+        const splitWrap = document.createElement('div');
+        splitWrap.dataset.nodeId = nextId('split');
+        splitWrap.dataset.label = isVerticalSlash ? 'Flex Split Row' : 'Flex Split Col';
+        splitWrap.dataset.splitDir = targetDir;
+        splitWrap.style.cssText = `display:flex;flex:1 1 auto;flex-direction:${targetDir};align-items:stretch;gap:12px;width:100%;`;
+        const c1 = document.createElement('div');
+        const c2 = document.createElement('div');
+        c1.dataset.nodeId = nextId('flex'); c1.dataset.label = isVerticalSlash ? 'Col 1' : 'Row 1';
+        c2.dataset.nodeId = nextId('flex'); c2.dataset.label = isVerticalSlash ? 'Col 2' : 'Row 2';
+        c1.style.cssText = boxCss; c1.textContent = isVerticalSlash ? 'Flex Column 1' : 'Flex Row 1';
+        c2.style.cssText = boxCss; c2.textContent = isVerticalSlash ? 'Flex Column 2' : 'Flex Row 2';
+        splitWrap.append(c1, c2);
+        existing.appendChild(splitWrap);
+        this.app.scene.select(splitWrap);
+      }
       this.emitAudio('commit');
       return;
     }
