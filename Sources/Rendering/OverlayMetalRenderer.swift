@@ -9,12 +9,14 @@ struct OverlayVertex {
 }
 
 /// True 120Hz ProMotion Metal overlay sitting transparently above WKWebView.
-/// Renders 240Hz coalesced + predicted Pencil ink, M2 Z-Depth hover rings,
-/// azimuth compass ray, and Force-to-Drill pressure ring at a locked 8.3ms cadence.
+/// Uses a dynamically grown MTLBuffer (never the 4KB-capped setVertexBytes) so 240Hz
+/// Apple Pencil 2 strokes of any length render at locked 8.3ms without crashing.
 final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private var pipelineState: MTLRenderPipelineState?
+    private var vertexBuffer: MTLBuffer?
+    private var vertexBufferCapacity: Int = 0
     private weak var mtkView: MTKView?
     private var displayLink: CADisplayLink?
 
@@ -27,6 +29,9 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
 
     var strokePoints: [CGPoint] = []
     var predictedPoints: [CGPoint] = []
+
+    // Clear one extra frame after hover/stroke ends so no ghost ring remains
+    private var needsClearPass: Bool = false
 
     // Honest native display-link Hz measurement
     private var lastLinkTimestamp: CFTimeInterval = 0
@@ -54,12 +59,21 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
         mtkView.isUserInteractionEnabled = false
         mtkView.delegate = self
 
+        ensureVertexBuffer(byteCount: 256 * 1024)
         buildPipeline(mtkView: mtkView)
         startDisplayLink()
     }
 
     deinit {
         displayLink?.invalidate()
+    }
+
+    private func ensureVertexBuffer(byteCount: Int) {
+        let needed = max(byteCount, 64 * 1024)
+        guard needed > vertexBufferCapacity else { return }
+        let allocSize = max(needed * 2, 256 * 1024)
+        vertexBuffer = device.makeBuffer(length: allocSize, options: .storageModeShared)
+        vertexBufferCapacity = allocSize
     }
 
     private func buildPipeline(mtkView: MTKView) {
@@ -103,8 +117,12 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
             onMeasuredHz?(smoothedHz)
         }
 
-        // Only burn GPU pass when there is live ink, hover, or force reticle to draw
-        if hoverActive || !strokePoints.isEmpty || activeForce > 0.02 {
+        let hasContent = hoverActive || !strokePoints.isEmpty || activeForce > 0.02
+        if hasContent {
+            needsClearPass = true
+            mtkView?.draw()
+        } else if needsClearPass {
+            needsClearPass = false
             mtkView?.draw()
         }
     }
@@ -114,6 +132,7 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
         strokePoints.removeAll(keepingCapacity: true)
         predictedPoints.removeAll(keepingCapacity: true)
         activeForce = 0
+        needsClearPass = false
         mtkView?.draw()
     }
 
@@ -133,7 +152,6 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
         var verts: [OverlayVertex] = []
         verts.reserveCapacity(1024)
 
-        // Paper Blue (#4C8EEF)
         let paperBlue = SIMD4<Float>(0.298, 0.557, 0.937, 0.92)
         let predictedBlue = SIMD4<Float>(0.506, 0.675, 0.925, 0.50)
 
@@ -153,7 +171,6 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
             appendRing(cx: cx, cy: cy, radius: outerR, thickness: 1.5 * scale, color: ringCol, into: &verts)
             appendRing(cx: cx, cy: cy, radius: 4.0 * scale, thickness: 1.8 * scale, color: SIMD4<Float>(1, 1, 1, 0.95), into: &verts)
 
-            // Subtle Azimuth directional vector tick
             let ax = cx + cos(Float(hoverAzimuth)) * (outerR + 8 * scale)
             let ay = cy + sin(Float(hoverAzimuth)) * (outerR + 8 * scale)
             appendSegment(p0: SIMD2(cx, cy), p1: SIMD2(ax, ay), halfWidth: 1.0 * scale, color: SIMD4<Float>(0.506, 0.675, 0.925, 0.55), into: &verts)
@@ -168,10 +185,19 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
         }
 
         if !verts.isEmpty {
-            enc.setRenderPipelineState(pipelineState)
-            enc.setVertexBytes(verts, length: MemoryLayout<OverlayVertex>.stride * verts.count, index: 0)
-            enc.setVertexBytes(&vpSize, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: verts.count)
+            let byteCount = MemoryLayout<OverlayVertex>.stride * verts.count
+            ensureVertexBuffer(byteCount: byteCount)
+            if let vbuf = vertexBuffer {
+                verts.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        vbuf.contents().copyMemory(from: base, byteCount: byteCount)
+                    }
+                }
+                enc.setRenderPipelineState(pipelineState)
+                enc.setVertexBuffer(vbuf, offset: 0, index: 0)
+                enc.setVertexBytes(&vpSize, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: verts.count)
+            }
         }
 
         enc.endEncoding()
@@ -202,7 +228,7 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
     }
 
     private func appendRing(cx: Float, cy: Float, radius: Float, thickness: Float, color: SIMD4<Float>, into verts: inout [OverlayVertex]) {
-        let segs = 36
+        let segs = 32
         let rIn = max(0.5, radius - thickness * 0.5)
         let rOut = radius + thickness * 0.5
         for i in 0..<segs {

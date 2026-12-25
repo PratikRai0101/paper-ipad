@@ -5,9 +5,9 @@ import WebKit
 /// Hosts the Dual-Plane Paper for iPad architecture:
 /// - Plane 1: WKWebView running the zero-dependency 1:1 Paper DOM + WebGL2 engine offline via paper-app://
 /// - Plane 2: 120Hz ProMotion Metal overlay (OverlayMetalRenderer) for zero-lag Pencil 2 ink & hover reticles
-/// - Plane 3: Native PencilOverlayView (M2 zOffset Hover, Double-Tap, Force-to-Drill, 2/3-finger undo)
-///            + MicroAudioEngine + embedded LocalMCPServer (port 4318)
-final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, PencilOverlayDelegate {
+/// - Plane 3: Root-mounted M2 Hover, Pencil 2 Double-Tap (+ iOS 17.5+ Squeeze), simultaneous 2-finger
+///            pan & pinch-to-zoom, 2/3-finger Undo/Redo, MicroAudioEngine, and LocalMCPServer (port 4318).
+final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, PencilOverlayDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
     private var webView: WKWebView!
     private var metalView: MTKView!
     private var metalRenderer: OverlayMetalRenderer?
@@ -16,6 +16,8 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private let mcpServer = LocalMCPServer(port: 4318)
     private var mcpEndpointURL: String = "http://127.0.0.1:4318/mcp/write_html"
     private var isWebReady = false
+    private var lastHoverPoint: CGPoint = CGPoint(x: 540, y: 380)
+    private var lastPanTranslation: CGPoint = .zero
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -26,6 +28,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
 
         setupWebView()
         setupMetalAndPencilOverlay()
+        setupRootHardwareGestures()
         startMCPServer()
         loadWebEngine()
     }
@@ -69,6 +72,124 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         pencilOverlay.metalRenderer = metalRenderer
         pencilOverlay.delegate = self
         view.addSubview(pencilOverlay)
+    }
+
+    /// Mounts M2 Hover, Pencil 2 Double-Tap, 2-finger pan/pinch, and 2/3-finger Undo/Redo
+    /// directly on the root view so they work reliably in EVERY tool mode (not blocked by hitTest).
+    private func setupRootHardwareGestures() {
+        // 1. M2 iPad Pro 3D Electromagnetic Hover (zOffset 0..12mm + altitude + azimuth)
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleRootHover(_:)))
+        hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        hover.delegate = self
+        view.addGestureRecognizer(hover)
+
+        // 2. Apple Pencil 2 Double-Tap (+ iOS 17.5+ Pencil Pro Squeeze fallback) on root view
+        let pencilInteraction = UIPencilInteraction()
+        pencilInteraction.delegate = self
+        view.addInteraction(pencilInteraction)
+
+        // 3. Simultaneous Two-Finger Pan & Pinch-to-Zoom (palm-rejected: fingers only, never Pencil!)
+        let twoFingerPan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerPan(_:)))
+        twoFingerPan.minimumNumberOfTouches = 2
+        twoFingerPan.maximumNumberOfTouches = 2
+        twoFingerPan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        twoFingerPan.cancelsTouchesInView = false
+        twoFingerPan.delegate = self
+        view.addGestureRecognizer(twoFingerPan)
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        pinch.cancelsTouchesInView = false
+        pinch.delegate = self
+        view.addGestureRecognizer(pinch)
+
+        // 4. Two-Finger Tap = Undo, Three-Finger Tap = Redo
+        let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap))
+        twoFingerTap.numberOfTouchesRequired = 2
+        twoFingerTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        twoFingerTap.cancelsTouchesInView = false
+        twoFingerTap.delegate = self
+        view.addGestureRecognizer(twoFingerTap)
+
+        let threeFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerTap))
+        threeFingerTap.numberOfTouchesRequired = 3
+        threeFingerTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        threeFingerTap.cancelsTouchesInView = false
+        threeFingerTap.delegate = self
+        view.addGestureRecognizer(threeFingerTap)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return true
+    }
+
+    @objc private func handleRootHover(_ gr: UIHoverGestureRecognizer) {
+        let pt = gr.location(in: view)
+        lastHoverPoint = pt
+
+        let zOffset = gr.zOffset
+        let altitudeDeg = gr.altitudeAngle * 180.0 / .pi
+        let azimuthRad = gr.azimuthAngle(in: view)
+        let azimuthDeg = azimuthRad * 180.0 / .pi
+
+        let phase: String
+        switch gr.state {
+        case .began: phase = "began"
+        case .changed: phase = "moved"
+        default: phase = "ended"
+        }
+
+        let active = (phase != "ended")
+        metalRenderer?.hoverActive = active
+        metalRenderer?.hoverPoint = pt
+        metalRenderer?.hoverZOffset = zOffset
+        metalRenderer?.hoverAzimuth = azimuthRad
+
+        pencilDidHover(point: pt, zOffset: zOffset, altitudeDeg: altitudeDeg, azimuthDeg: azimuthDeg, phase: phase)
+    }
+
+    @objc private func handleTwoFingerPan(_ gr: UIPanGestureRecognizer) {
+        let center = gr.location(in: view)
+        switch gr.state {
+        case .began:
+            lastPanTranslation = .zero
+        case .changed:
+            let tr = gr.translation(in: view)
+            let dx = tr.x - lastPanTranslation.x
+            let dy = tr.y - lastPanTranslation.y
+            lastPanTranslation = tr
+            canvasDidTwoFingerPanZoom(dx: dx, dy: dy, scaleFactor: 1.0, center: center)
+        default:
+            lastPanTranslation = .zero
+        }
+    }
+
+    @objc private func handlePinch(_ gr: UIPinchGestureRecognizer) {
+        guard gr.state == .changed else { return }
+        let center = gr.location(in: view)
+        let factor = gr.scale
+        gr.scale = 1.0
+        canvasDidTwoFingerPanZoom(dx: 0, dy: 0, scaleFactor: factor, center: center)
+    }
+
+    @objc private func handleTwoFingerTap() {
+        canvasDidTwoFingerUndo()
+    }
+
+    @objc private func handleThreeFingerTap() {
+        canvasDidThreeFingerRedo()
+    }
+
+    // MARK: - UIPencilInteractionDelegate (Root-mounted Double-Tap + iOS 17.5+ Squeeze)
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        pencilDidDoubleTap(at: lastHoverPoint)
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        if squeeze.phase == .ended {
+            pencilDidDoubleTap(at: lastHoverPoint)
+        }
     }
 
     private func startMCPServer() {
@@ -116,6 +237,8 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         case "toolChanged":
             let tool = (body["tool"] as? String) ?? "select"
             pencilOverlay.capturesInkStrokes = (tool == "sketch" || tool == "agent")
+        case "panelsChanged":
+            pencilOverlay.panelsHidden = (body["hidden"] as? Bool) ?? false
         default:
             break
         }
@@ -151,6 +274,15 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         guard isWebReady, points.count >= 4 else { return }
         let flat = points.flatMap { [String(format: "%.1f", $0.x), String(format: "%.1f", $0.y)] }.joined(separator: ",")
         let js = "window.__paperBridge && window.__paperBridge.commitStroke([\(flat)]);"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func canvasDidTwoFingerPanZoom(dx: CGFloat, dy: CGFloat, scaleFactor: CGFloat, center: CGPoint) {
+        guard isWebReady else { return }
+        let js = String(
+            format: "window.__paperBridge && window.__paperBridge.panZoom(%.2f,%.2f,%.4f,%.1f,%.1f);",
+            dx, dy, scaleFactor, center.x, center.y
+        )
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
