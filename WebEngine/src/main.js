@@ -522,7 +522,7 @@ class PaperApp {
     const selectors = [
       '#thumbRail', '.canvas-top-pills', '#feedbackPopover:not(.hidden)',
       '#exportPopover:not(.hidden)', '#onboardingOverlay:not(.hidden)',
-      '#multiSelectBar:not(.hidden)',
+      '#multiSelectBar:not(.hidden)', '#drillPopover:not(.hidden)',
       '#radialPalette:not(.hidden)', '#codeDrawer:not(.hidden)',
       '#agentPromptBar:not(.hidden)', '#mcpCalloutCard:not(.hidden)',
       '.sel-action-bar', '.comment-pin'
@@ -1039,19 +1039,21 @@ class PaperApp {
     document.getElementById('btnRedo').addEventListener('click', () => this.scene.redo());
     document.getElementById('btnRailRadial').addEventListener('click', () => this.tools.toggleRadial());
 
-    // Tactile Feedback & Pencil Sensor Popover (opened from top-right telemetry pill)
+    // Tactile Feedback, Sound Profile & Pencil Sensor Popover (opened from top-right telemetry pill)
     const fbPop = document.getElementById('feedbackPopover');
-    const audioToggle = document.getElementById('btnAudioToggle');
     const audioVol = document.getElementById('inpAudioVol');
     const lblAudioVol = document.getElementById('lblAudioVol');
-    let audioEnabled = true;
+    let soundProfile = 'tactile';
+    let auditionDrillStep = 0;
 
-    const pushAudioSettings = (preview = false) => {
+    const pushAudioSettings = (previewKind = null, step = 0) => {
       window.webkit?.messageHandlers?.paperNative?.postMessage({
         type: 'audioSettings',
-        enabled: audioEnabled,
+        enabled: soundProfile !== 'off',
+        profile: soundProfile,
         volume: Number(audioVol.value) / 100,
-        preview
+        previewKind,
+        step
       });
     };
     document.getElementById('btnTelemetry').addEventListener('click', (e) => {
@@ -1063,17 +1065,33 @@ class PaperApp {
       fbPop.classList.add('hidden');
       this.#syncFloatingExcludedRects();
     });
-    audioToggle.addEventListener('click', () => {
-      audioEnabled = !audioEnabled;
-      audioToggle.classList.toggle('active', audioEnabled);
-      audioToggle.textContent = audioEnabled ? 'On' : 'Off';
-      pushAudioSettings(audioEnabled);
+    document.getElementById('soundProfileSeg')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-sprof]');
+      if (!b) return;
+      soundProfile = b.dataset.sprof;
+      document.querySelectorAll('#soundProfileSeg button').forEach((x) => x.classList.toggle('active', x === b));
+      pushAudioSettings(soundProfile === 'off' ? null : 'snap');
+    });
+    document.getElementById('soundAuditionRow')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-audition]');
+      if (!b) return;
+      const kind = b.dataset.audition;
+      if (soundProfile === 'off') {
+        soundProfile = 'tactile';
+        document.querySelectorAll('#soundProfileSeg button').forEach((x) => x.classList.toggle('active', x.dataset.sprof === 'tactile'));
+      }
+      if (kind === 'drillStep') {
+        pushAudioSettings('drillStep', auditionDrillStep);
+        auditionDrillStep = (auditionDrillStep + 1) % 5;
+      } else {
+        pushAudioSettings(kind);
+      }
     });
     audioVol.addEventListener('input', () => {
       lblAudioVol.textContent = `${audioVol.value}%`;
-      pushAudioSettings(false);
+      pushAudioSettings(null);
     });
-    audioVol.addEventListener('change', () => pushAudioSettings(true));
+    audioVol.addEventListener('change', () => pushAudioSettings('snap'));
 
     // Desktop mouse-only hover tooltips (on iPadOS native UIHoverGestureRecognizer handles tooltips)
     document.addEventListener('pointerover', (e) => {
@@ -1402,7 +1420,7 @@ class PaperApp {
     let dragChild = null;
     let pendingDragChild = null;
     let dragMoved = false;
-    let lastDragTickPos = 0;
+    let holdDrillTimer = null;
     let scrubShader = null;
     let resizing = null;
     let creatingBox = null;
@@ -1456,6 +1474,8 @@ class PaperApp {
     });
 
     const resetPointerModes = () => {
+      clearTimeout(holdDrillTimer);
+      holdDrillTimer = null;
       draggingPan = false;
       dragArtboard = null;
       pendingDragAb = null;
@@ -1473,6 +1493,15 @@ class PaperApp {
         this._lastSnapKey = '';
         this.tools.renderOverlay();
       }
+    };
+    this._cancelPendingDrags = () => {
+      clearTimeout(holdDrillTimer);
+      holdDrillTimer = null;
+      pendingDragAb = null;
+      pendingDragChild = null;
+      dragArtboard = null;
+      dragChild = null;
+      dragMoved = false;
     };
 
     // Globally clear any stuck hover X-Ray or tooltip whenever a tap/contact starts anywhere in the app
@@ -1497,6 +1526,8 @@ class PaperApp {
       this.tools.hideRadial();
       document.getElementById('feedbackPopover')?.classList.add('hidden');
       document.getElementById('exportPopover')?.classList.add('hidden');
+      document.getElementById('drillPopover')?.classList.add('hidden');
+      this.tools.drillState.active = false;
       this.tools.hoverState.active = false;
       document.getElementById('pencilTooltip')?.classList.remove('visible');
 
@@ -1626,8 +1657,8 @@ class PaperApp {
         const wasAlreadySelected = (this.scene.selectedEl === hit);
         this.scene.select(hit);
         const parentAb = hit.closest('.paper-artboard');
-        // Immediate Force-to-Drill if user presses firmly onto a nested element with Apple Pencil 2
-        if (e.pointerType === 'pen' && e.pressure >= 0.40 && parentAb) {
+        // Non-native browser fallback for stylus pressure Force-to-Drill (on iPadOS, native 240Hz PassivePencilForceObserver drives this!)
+        if (!this.isNativeHost && e.pointerType === 'pen' && e.pressure >= 0.40 && parentAb) {
           const mapped = Math.min(1, Math.max(0, (e.pressure - 0.34) / 0.50));
           forceDrilling = true;
           this.tools.handleForceDrill(e.clientX, e.clientY, mapped, 'began');
@@ -1636,6 +1667,14 @@ class PaperApp {
         if (parentAb) {
           startX = e.clientX; startY = e.clientY;
           dragMoved = false;
+          // Stationary press-and-hold (460ms) fallback opens the Layer Stack picker for fingers or light Pencil touches
+          const holdX = e.clientX, holdY = e.clientY;
+          holdDrillTimer = setTimeout(() => {
+            if (!this.tools.drillState.active && !dragArtboard && !dragChild && !resizing) {
+              this._cancelPendingDrags();
+              this.tools.handleForceDrill(holdX, holdY, 0.5, 'began', true);
+            }
+          }, 460);
           // 1. Artboard title or Artboard background -> drag the whole Artboard immediately (after 5px if pen so Force-to-Drill still works!)
           if (e.target.classList.contains('ab-label') || hit.classList.contains('paper-artboard')) {
             origTx = parseFloat(parentAb.style.left) || 0;
@@ -1726,11 +1765,18 @@ class PaperApp {
         }
         return;
       }
-      // Pure WebKit Apple Pencil 2 Force-to-Drill (natural 0.34+ pressure threshold, remapped 0..1 across DOM stack)
-      if (e.pointerType === 'pen' && this.tools.activeTool === 'select' && !dragArtboard && !dragChild && (pendingDragAb || pendingDragChild || forceDrilling)) {
+      // If native Force-to-Drill is active, never start dragging!
+      if (this.tools.drillState.active) return;
+
+      // Cancel stationary hold-to-drill timer once pointer moves >8px
+      if (holdDrillTimer && Math.hypot(e.clientX - startX, e.clientY - startY) > 8) {
+        clearTimeout(holdDrillTimer);
+        holdDrillTimer = null;
+      }
+
+      // Browser-only WebKit pressure fallback (native iPadOS uses 240Hz PassivePencilForceObserver!)
+      if (!this.isNativeHost && e.pointerType === 'pen' && this.tools.activeTool === 'select' && !dragArtboard && !dragChild && (pendingDragAb || pendingDragChild || forceDrilling)) {
         const movedDist = Math.hypot(e.clientX - startX, e.clientY - startY);
-        const sensorEl = document.getElementById('pencilSensorLive');
-        if (sensorEl) sensorEl.textContent = `pressure ${e.pressure.toFixed(2)} · move ${Math.round(movedDist)}px`;
         if ((forceDrilling || movedDist < 14) && e.pressure >= 0.34) {
           pendingDragAb = null;
           pendingDragChild = null;
@@ -1788,14 +1834,11 @@ class PaperApp {
           if (Math.abs(nx - origTx) >= Math.abs(ny - origTy)) ny = origTy;
           else nx = origTx;
         }
-        // Subtle magnetic snap back to 0px flow origin
+        // Subtle magnetic snap back to 0px flow origin (with crisp snap click on crossing into 0,0)
+        const wasZero = (dragChild.style.left === '0px' && dragChild.style.top === '0px');
         if (Math.abs(nx) <= 4) nx = 0;
         if (Math.abs(ny) <= 4) ny = 0;
-        const gridStep = Math.floor((nx + ny) / 32);
-        if (gridStep !== lastDragTickPos) {
-          lastDragTickPos = gridStep;
-          this.tools.emitAudio('dragTick');
-        }
+        if (nx === 0 && ny === 0 && !wasZero) this.tools.emitAudio('snap');
         dragChild.style.left = `${nx}px`;
         dragChild.style.top = `${ny}px`;
         this.onFastGeometryMove(dragChild);
@@ -1812,11 +1855,6 @@ class PaperApp {
         let ny = Math.round(origTy + (e.clientY - startY) / this.camera.scale);
         const w = dragArtboard.offsetWidth || parseFloat(dragArtboard.style.width) || 240;
         const h = dragArtboard.offsetHeight || 240;
-        const gridStep = Math.floor((nx + ny) / 48);
-        if (gridStep !== lastDragTickPos) {
-          lastDragTickPos = gridStep;
-          this.tools.emitAudio('dragTick');
-        }
 
         // Smart Magnetic Alignment Snapping (6px world threshold against sibling artboards)
         const snapThreshold = 6;
@@ -1879,6 +1917,8 @@ class PaperApp {
     });
 
     window.addEventListener('pointerup', () => {
+      clearTimeout(holdDrillTimer);
+      holdDrillTimer = null;
       if (pendingEditText) {
         const el = pendingEditText;
         pendingEditText = null;
@@ -2036,7 +2076,18 @@ class PaperApp {
         this.applyCamera();
       },
       hover: (x, y, z, altDeg, azDeg, phase) => this.tools.handleHover(x, y, z, altDeg, azDeg, phase),
-      forceDrill: (x, y, normForce, phase) => this.tools.handleForceDrill(x, y, normForce, phase),
+      forceDrill: (x, y, normForce, phase) => {
+        if (phase === 'began' || phase === 'moved') {
+          this._cancelPendingDrags?.();
+          const sensorEl = document.getElementById('pencilSensorLive');
+          if (sensorEl) sensorEl.textContent = `force ${Math.round(normForce * 100)}% · drilling layers`;
+        }
+        this.tools.handleForceDrill(x, y, normForce, phase, false);
+      },
+      forceTelemetry: (normForce, rawForce) => {
+        const sensorEl = document.getElementById('pencilSensorLive');
+        if (sensorEl) sensorEl.textContent = `force ${Math.round(normForce * 100)}% (${rawForce.toFixed(2)}) · press ≥28% to drill`;
+      },
       doubleTap: (x, y) => this.tools.toggleRadial(x, y),
       commitStroke: (flatCoords, tool) => this.tools.commitNativeStroke(flatCoords, tool),
       undo: () => this.scene.undo(),

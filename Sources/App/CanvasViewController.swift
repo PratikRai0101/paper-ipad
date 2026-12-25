@@ -1,7 +1,88 @@
 import MetalKit
 import PhotosUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import WebKit
+
+/// 100% passive Apple Pencil 240Hz force observer.
+/// CRITICAL UIKit invariant: NEVER transitions to `.began` or `.changed` — always remains `.possible`
+/// until ending in `.failed`, with `cancelsTouchesInView = false`. That guarantees it can NEVER
+/// block or intercept any finger tap, Apple Pencil button tap, drag, resize, or WKWebView event,
+/// while still receiving 240Hz `UITouch.force` updates even when the Pencil tip is held completely still!
+private final class PassivePencilForceObserver: UIGestureRecognizer {
+    var onForceSample: ((CGPoint, CGFloat, CGFloat, String) -> Void)?
+    private var startPoint: CGPoint = .zero
+    private var isTracking: Bool = false
+    private var movedTooFar: Bool = false
+    private var drillEngaged: Bool = false
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard let touch = touches.first, touch.type == .pencil, let v = view else { return }
+        startPoint = touch.preciseLocation(in: v)
+        isTracking = true
+        movedTooFar = false
+        drillEngaged = false
+        let maxF = max(0.01, touch.maximumPossibleForce)
+        let norm = max(0.0, min(1.0, touch.force / maxF))
+        onForceSample?(startPoint, norm, touch.force, "began")
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard isTracking, let touch = touches.first, touch.type == .pencil, let v = view else { return }
+        let pt = touch.preciseLocation(in: v)
+        let dist = hypot(pt.x - startPoint.x, pt.y - startPoint.y)
+        if !drillEngaged && dist > 18.0 {
+            movedTooFar = true
+        }
+        guard !movedTooFar else { return }
+        let maxF = max(0.01, touch.maximumPossibleForce)
+        let norm = max(0.0, min(1.0, touch.force / maxF))
+        if norm >= 0.26 {
+            drillEngaged = true
+        }
+        onForceSample?(pt, norm, touch.force, "moved")
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        if isTracking {
+            let pt = touches.first?.preciseLocation(in: view) ?? startPoint
+            onForceSample?(pt, 0.0, 0.0, "ended")
+        }
+        isTracking = false
+        movedTooFar = false
+        drillEngaged = false
+        state = .failed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        if isTracking {
+            onForceSample?(startPoint, 0.0, 0.0, "ended")
+        }
+        isTracking = false
+        movedTooFar = false
+        drillEngaged = false
+        state = .failed
+    }
+
+    override func reset() {
+        super.reset()
+        isTracking = false
+        movedTooFar = false
+        drillEngaged = false
+    }
+}
 
 /// Hosts the Dual-Plane Paper for iPad architecture:
 /// - Plane 1: WKWebView running the zero-dependency 1:1 Paper DOM + WebGL2 engine offline via paper-app://
@@ -20,6 +101,9 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private var isWebReady = false
     private var lastHoverPoint: CGPoint = CGPoint(x: 540, y: 380)
     private var lastHoverDispatchTime: CFTimeInterval = 0
+    private var lastForceDispatchTime: CFTimeInterval = 0
+    private var activeTool: String = "select"
+    private var isForceDrillActive: Bool = false
     private var lastPanTranslation: CGPoint = .zero
 
     override var prefersStatusBarHidden: Bool { true }
@@ -120,6 +204,74 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         threeFingerTap.cancelsTouchesInView = false
         threeFingerTap.delegate = self
         view.addGestureRecognizer(threeFingerTap)
+
+        // 5. 100% Passive 240Hz Apple Pencil 2 Force-to-Drill Observer (never claims/blocks touches!)
+        let forceObserver = PassivePencilForceObserver(target: nil, action: nil)
+        forceObserver.delegate = self
+        forceObserver.onForceSample = { [weak self] point, normForce, rawForce, phase in
+            self?.handlePassivePencilForce(point: point, normForce: normForce, rawForce: rawForce, phase: phase)
+        }
+        view.addGestureRecognizer(forceObserver)
+    }
+
+    private func isInsideInteractiveCanvas(_ point: CGPoint) -> Bool {
+        let leftExclusion: CGFloat = pencilOverlay.panelsHidden ? 48 : 278
+        let rightExclusion: CGFloat = pencilOverlay.panelsHidden ? 0 : 258
+        if point.x < leftExclusion || point.x > view.bounds.width - rightExclusion {
+            return false
+        }
+        for rect in pencilOverlay.excludedRects where rect.insetBy(dx: -8, dy: -8).contains(point) {
+            return false
+        }
+        return true
+    }
+
+    private func handlePassivePencilForce(point: CGPoint, normForce: CGFloat, rawForce: CGFloat, phase: String) {
+        if phase == "ended" {
+            let wasActive = isForceDrillActive
+            isForceDrillActive = false
+            metalRenderer?.activeForce = 0
+            if wasActive {
+                pencilDidForceDrill(point: point, normForce: 0, phase: "ended")
+            }
+            return
+        }
+
+        // Only engage Force-to-Drill in Pointer ("select") mode inside the live canvas
+        guard activeTool == "select", isInsideInteractiveCanvas(point) else {
+            return
+        }
+
+        let now = CACurrentMediaTime()
+        if !isForceDrillActive {
+            // Threshold 0.28 = firm deliberate press on Apple Pencil 2 (normal tap is 0.05..0.22)
+            guard normForce >= 0.28 else {
+                // Still throttle live force readout update (~20Hz) for the Feedback popover calibration gauge
+                if (now - lastForceDispatchTime) > 0.05 && isWebReady && normForce > 0.02 {
+                    lastForceDispatchTime = now
+                    let js = String(format: "window.__paperBridge && window.__paperBridge.forceTelemetry(%.2f,%.2f);", normForce, rawForce)
+                    webView.evaluateJavaScript(js, completionHandler: nil)
+                }
+                return
+            }
+            isForceDrillActive = true
+            lastForceDispatchTime = now
+            let mapped = max(0.0, min(1.0, (normForce - 0.28) / 0.54))
+            metalRenderer?.hoverPoint = point
+            metalRenderer?.activeForce = max(0.18, mapped)
+            pencilDidForceDrill(point: point, normForce: mapped, phase: "began")
+            return
+        }
+
+        // Active Force-to-Drill: smooth 120Hz Metal pressure ring + ~60Hz JS depth stepping
+        let mapped = max(0.0, min(1.0, (normForce - 0.24) / 0.58))
+        metalRenderer?.hoverPoint = point
+        metalRenderer?.activeForce = max(0.16, mapped)
+
+        if (now - lastForceDispatchTime) >= 0.016 {
+            lastForceDispatchTime = now
+            pencilDidForceDrill(point: point, normForce: mapped, phase: "moved")
+        }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -266,16 +418,26 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         case "microAudio":
             if let kindRaw = body["kind"] as? String,
                let kind = MicroAudioEngine.ClickKind(rawValue: kindRaw) {
-                audioEngine.play(kind)
+                let step = (body["step"] as? Int) ?? 0
+                audioEngine.play(kind, step: step)
             }
         case "audioSettings":
             if let enabled = body["enabled"] as? Bool {
                 audioEngine.isEnabled = enabled
             }
+            if let profileRaw = body["profile"] as? String,
+               let profile = MicroAudioEngine.SoundProfile(rawValue: profileRaw) {
+                audioEngine.profile = profile
+                audioEngine.isEnabled = (profile != .off)
+            }
             if let vol = body["volume"] as? Double {
                 audioEngine.volume = Float(vol)
             }
-            if (body["preview"] as? Bool) == true {
+            if let previewKindRaw = body["previewKind"] as? String,
+               let previewKind = MicroAudioEngine.ClickKind(rawValue: previewKindRaw) {
+                let step = (body["step"] as? Int) ?? 0
+                audioEngine.play(previewKind, step: step)
+            } else if (body["preview"] as? Bool) == true {
                 audioEngine.play(.snap)
             }
         case "floatingRects":
@@ -293,7 +455,12 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             webView.backgroundColor = view.backgroundColor
         case "toolChanged":
             let tool = (body["tool"] as? String) ?? "select"
+            activeTool = tool
             pencilOverlay.capturesInkStrokes = (tool == "sketch" || tool == "agent")
+            if tool != "select" && isForceDrillActive {
+                isForceDrillActive = false
+                metalRenderer?.activeForce = 0
+            }
         case "panelsChanged":
             pencilOverlay.panelsHidden = (body["hidden"] as? Bool) ?? false
         case "saveProject":

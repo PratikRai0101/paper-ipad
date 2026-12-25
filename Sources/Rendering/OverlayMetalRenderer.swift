@@ -161,12 +161,14 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
             appendRibbon(points: [last] + predictedPoints, scale: scale, halfWidth: 1.8 * scale, color: predictedBlue, into: &verts)
         }
 
-        // 2. Force-to-Drill Pressure Ring (Hover visuals are rendered cleanly in CSS X-Ray without a floating Metal circle)
+        // 2. Force-to-Drill Dual-Ring 120Hz Pressure Halo (crisp Paper Blue inner ring + translucent outer glow)
         if activeForce > 0.05 {
             let cx = Float(hoverPoint.x) * scale
             let cy = Float(hoverPoint.y) * scale
-            let forceR = Float(14.0 + activeForce * 22.0) * scale
-            appendRing(cx: cx, cy: cy, radius: forceR, thickness: 2.4 * scale, color: paperBlue, into: &verts)
+            let outerHalo = SIMD4<Float>(0.298, 0.557, 0.937, 0.22)
+            let forceR = Float(16.0 + activeForce * 24.0) * scale
+            appendRing(cx: cx, cy: cy, radius: forceR + 3.5 * scale, thickness: 6.0 * scale, color: outerHalo, into: &verts)
+            appendRing(cx: cx, cy: cy, radius: forceR, thickness: 2.2 * scale, color: paperBlue, into: &verts)
         }
 
         if !verts.isEmpty {

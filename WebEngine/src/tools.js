@@ -32,8 +32,8 @@ export class PencilTools {
     this.lastAngleAudioTs = 0;
   }
 
-  emitAudio(kind) {
-    window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'microAudio', kind });
+  emitAudio(kind, step = 0) {
+    window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'microAudio', kind, step });
   }
 
   setTool(tool) {
@@ -140,57 +140,111 @@ export class PencilTools {
     }
   }
 
-  /** 2. Force-to-Drill (Pressure-Sensitive DOM Tree Peeling) */
-  handleForceDrill(clientX, clientY, normForce, phase) {
+  /** 2. Force-to-Drill (240Hz Native Pressure-Sensitive DOM Tree Peeling + Hold Fallback) */
+  handleForceDrill(clientX, clientY, normForce, phase, isManualHold = false) {
     const popover = document.getElementById('drillPopover');
+    if (!popover) return;
+
+    if (phase === 'ended') {
+      if (!this.drillState.active) return;
+      const locked = this.drillState.stack[this.drillState.level];
+      if (locked && locked.isConnected) {
+        this.app.scene.select(locked);
+        this.emitAudio('commit');
+      }
+      this.drillState.active = false;
+      this.drillState.justEndedTs = performance.now();
+      clearTimeout(this._drillHideTimer);
+      this._drillHideTimer = setTimeout(() => {
+        if (!this.drillState.active) popover.classList.add('hidden');
+      }, 650);
+      return;
+    }
+
+    clearTimeout(this._drillHideTimer);
+
     if (phase === 'began' || !this.drillState.active) {
+      // Collect only named scene nodes (Artboard -> Container -> Row -> Leaf) so every step is meaningful!
       const raw = document.elementsFromPoint(clientX, clientY)
-        .filter((el) => this.app.worldEl.contains(el) && !el.classList.contains('ab-label') && el.tagName !== 'CANVAS')
+        .filter((el) =>
+          this.app.worldEl.contains(el) &&
+          Boolean(el.dataset?.nodeId) &&
+          !el.classList.contains('ab-label') &&
+          el.tagName !== 'CANVAS'
+        )
         .reverse(); // Outer Artboard -> Deepest Child
-      if (!raw.length) return;
-      this.drillState = { active: true, stack: raw, level: 0, force: normForce };
+      // Only pop Force-to-Drill over a genuinely nested stack (2+ layers)
+      if (raw.length < 2) return;
+      const initialLevel = Math.min(raw.length - 1, Math.floor(normForce * raw.length));
+      this.drillState = {
+        active: true,
+        stack: raw,
+        level: initialLevel,
+        force: normForce,
+        anchorX: clientX,
+        anchorY: clientY,
+        isManualHold,
+        justEndedTs: 0
+      };
+      this.emitAudio('drillStep', initialLevel);
+      if (raw[initialLevel]) this.app.scene.select(raw[initialLevel]);
+    } else {
+      const { stack } = this.drillState;
+      const clamped = Math.max(0, Math.min(0.999, normForce));
+      const exactPos = clamped * stack.length;
+      // Gentle hysteresis band (0.14) around each layer boundary prevents flicker when holding steady pressure
+      let targetLevel = this.drillState.level;
+      if (exactPos > targetLevel + 1.07 || exactPos < targetLevel - 0.07) {
+        targetLevel = Math.min(stack.length - 1, Math.max(0, Math.floor(exactPos)));
+      }
+      if (targetLevel !== this.drillState.level) {
+        this.drillState.level = targetLevel;
+        this.emitAudio('drillStep', targetLevel);
+        if (stack[targetLevel]) this.app.scene.select(stack[targetLevel]);
+      }
+      this.drillState.force = normForce;
     }
 
-    const { stack } = this.drillState;
-    const targetLevel = Math.min(stack.length - 1, Math.floor(normForce * stack.length));
-    if (targetLevel !== this.drillState.level) {
-      this.drillState.level = targetLevel;
-      this.emitAudio('drillStep');
-    }
-    this.drillState.force = normForce;
-
-    const picked = stack[this.drillState.level];
-    if (picked) this.app.scene.select(picked);
-
+    const { stack, level } = this.drillState;
+    const ax = this.drillState.anchorX ?? clientX;
+    const ay = this.drillState.anchorY ?? clientY;
     const sr = this.app.stageEl.getBoundingClientRect();
+    const pct = Math.round(Math.max(0, Math.min(1, normForce)) * 100);
+    const placeLeft = (ax - sr.left + 250) > sr.width;
+    const leftPos = placeLeft
+      ? Math.max(12, ax - sr.left - 242)
+      : Math.min(sr.width - 230, Math.max(16, ax - sr.left + 26));
+
     popover.classList.remove('hidden');
-    popover.style.left = `${Math.min(sr.width - 210, Math.max(16, clientX - sr.left + 22))}px`;
-    popover.style.top = `${Math.min(sr.height - 190, Math.max(16, clientY - sr.top - 50))}px`;
+    popover.style.left = `${Math.round(leftPos)}px`;
+    popover.style.top = `${Math.round(Math.min(sr.height - 210, Math.max(16, ay - sr.top - 54)))}px`;
     popover.innerHTML = `
-      <div class="drill-head"><span>FORCE-TO-DRILL</span><span>${normForce.toFixed(2)} · ♪</span></div>
+      <div class="drill-head">
+        <span>${isManualHold ? 'LAYER STACK' : 'FORCE-TO-DRILL'}</span>
+        <span>${isManualHold ? `${stack.length} layers` : `${pct}% · L${level}`}</span>
+      </div>
       ${stack.map((el, idx) => `
-        <div class="drill-row ${idx === this.drillState.level ? 'active' : ''}" data-didx="${idx}">
-          <span>${idx} · ${el.dataset.label || el.tagName.toLowerCase()}</span><span>L${idx}</span>
+        <div class="drill-row ${idx === level ? 'active' : ''}" data-didx="${idx}" style="padding-left:${7 + idx * 8}px;">
+          <span>${idx === 0 ? '▭' : '↳'} ${el.dataset.label || el.tagName.toLowerCase()}</span>
+          <span>L${idx}</span>
         </div>
       `).join('')}
-      <div class="drill-bar"><div style="width:${Math.round(normForce * 100)}%"></div></div>
+      <div class="drill-bar"><div style="width:${isManualHold ? Math.round(((level + 1) / stack.length) * 100) : pct}%"></div></div>
+      <div class="drill-hint">${isManualHold ? 'Tap any layer to select' : 'Press firmer to drill deeper · Lift to lock'}</div>
     `;
 
     popover.querySelectorAll('.drill-row').forEach((row) => {
-      row.addEventListener('click', () => {
+      row.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         const i = Number(row.dataset.didx);
-        if (stack[i]) this.app.scene.select(stack[i]);
+        if (stack[i]) {
+          this.app.scene.select(stack[i]);
+          this.emitAudio('commit');
+        }
         popover.classList.add('hidden');
         this.drillState.active = false;
       });
     });
-
-    if (phase === 'ended') {
-      setTimeout(() => {
-        popover.classList.add('hidden');
-        this.drillState.active = false;
-      }, 900);
-    }
   }
 
   /** 3. Azimuth + Tilt Live Shader & CSS Scrubbing */
