@@ -20,6 +20,7 @@ export class PencilTools {
     this.isDrawing = false;
     this.hoverState = { x: 0, y: 0, z: 0.28, alt: 46, az: 132, active: false, target: null };
     this.drillState = { active: false, stack: [], level: 0, force: 0 };
+    this.draftRect = null;
     this.lassoTarget = null;
     this.lastSnapAngle = null;
   }
@@ -406,13 +407,20 @@ export class PencilTools {
       const dimTxt = `${Math.round(w / this.app.camera.scale)} × ${sel.style.height ? Math.round(h / this.app.camera.scale) : `Fit ${Math.round(h / this.app.camera.scale)}`}`;
       hudMarkup += `
         <div class="sel-outline ${isComp ? 'component' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;">
-          <span class="sel-handle" style="top:-4px;left:-4px;"></span>
-          <span class="sel-handle" style="top:-4px;right:-4px;"></span>
-          <span class="sel-handle" style="bottom:-4px;left:-4px;"></span>
-          <span class="sel-handle" style="bottom:-4px;right:-4px;"></span>
+          <span class="sel-handle" data-handle="nw" style="top:-4.5px;left:-4.5px;"></span>
+          <span class="sel-handle" data-handle="ne" style="top:-4.5px;right:-4.5px;"></span>
+          <span class="sel-handle" data-handle="sw" style="bottom:-4.5px;left:-4.5px;"></span>
+          <span class="sel-handle" data-handle="se" style="bottom:-4.5px;right:-4.5px;"></span>
           <span class="sel-dim-pill">${dimTxt}</span>
         </div>
       `;
+    }
+
+    // 1b. Live Artboard / Frame creation marquee draft box
+    if (this.draftRect) {
+      const { x, y, w, h } = this.draftRect;
+      svgMarkup += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgba(103,158,238,0.10)" stroke="#4C8EEF" stroke-width="1.5" stroke-dasharray="4 3" rx="6" />`;
+      hudMarkup += `<div class="xray-pill blue" style="left:${x + w / 2 - 34}px;top:${y + h + 8}px;">${Math.round(w / this.app.camera.scale)} × ${Math.round(h / this.app.camera.scale)}</div>`;
     }
 
     // 2. Shader Tilt/Azimuth Live Feedback Pill (when Shader tool active)

@@ -359,6 +359,148 @@ export class PaperScene {
     this.onChange('select');
   }
 
+  createArtboardAt(x, y, w = 320, h = 240, name = 'Artboard') {
+    this.snapshot();
+    const count = this.worldEl.querySelectorAll('.paper-artboard').length + 1;
+    const ab = this.#createArtboard({
+      name: `${name} ${count}`,
+      x: Math.round(x),
+      y: Math.round(y),
+      w: Math.max(160, Math.round(w)),
+      bg: '#FFFFFF',
+      radius: 14,
+      padX: 16,
+      padY: 16,
+      gap: 10,
+      innerHTML: `
+        <h3 data-node-id="${nextId('txt')}" data-label="Heading" style="font-size:18px;font-weight:600;letter-spacing:-0.02em;color:#181818;">New Artboard</h3>
+        <p data-node-id="${nextId('txt')}" data-label="Description" style="font-size:12px;color:#666;line-height:1.45;">Double-tap any text to edit inline, or drag corners to resize.</p>
+      `
+    });
+    if (h >= 120) ab.style.minHeight = `${Math.round(h)}px`;
+    this.worldEl.appendChild(ab);
+    this.select(ab);
+    this.onChange('create-artboard');
+    return ab;
+  }
+
+  createFrameAt(x, y, w = 180, h = 100, parentArtboard = null) {
+    this.snapshot();
+    if (parentArtboard && parentArtboard.classList.contains('paper-artboard')) {
+      const frame = document.createElement('div');
+      frame.dataset.nodeId = nextId('frame');
+      frame.dataset.label = 'Flex Frame';
+      frame.style.cssText = `display:flex;flex-direction:row;align-items:center;gap:10px;padding:12px;min-height:${Math.max(56, Math.round(h))}px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;`;
+      frame.innerHTML = `<span data-node-id="${nextId('txt')}" data-label="Label" style="font-size:12px;color:#444;">Flex Frame</span>`;
+      parentArtboard.appendChild(frame);
+      this.select(frame);
+      this.onChange('create-frame');
+      return frame;
+    }
+    return this.createArtboardAt(x, y, w, h, 'Frame');
+  }
+
+  createTextAt(x, y, parentEl = null) {
+    this.snapshot();
+    const span = document.createElement('p');
+    span.dataset.nodeId = nextId('text');
+    span.dataset.label = 'Text';
+    span.textContent = 'Type something...';
+    if (parentEl && parentEl.closest('.paper-artboard')) {
+      const host = parentEl.closest('.paper-artboard');
+      span.style.cssText = 'font-size:15px;font-weight:500;color:#181818;line-height:1.4;';
+      host.appendChild(span);
+    } else {
+      const ab = this.#createArtboard({
+        name: 'Text Frame', x: Math.round(x), y: Math.round(y), w: 220, bg: 'transparent', radius: 6, padX: 8, padY: 6, gap: 4
+      });
+      ab.style.boxShadow = 'none';
+      span.style.cssText = 'font-size:20px;font-weight:600;letter-spacing:-0.02em;color:var(--c-ink);';
+      ab.appendChild(span);
+      this.worldEl.appendChild(ab);
+    }
+    this.select(span);
+    this.onChange('create-text');
+    return span;
+  }
+
+  duplicateSelected() {
+    const sel = this.selectedEl;
+    if (!sel || !sel.isConnected) return null;
+    this.snapshot();
+    const clone = sel.cloneNode(true);
+    const reassign = (node) => {
+      if (node.dataset?.nodeId) node.dataset.nodeId = nextId('dup');
+      for (const ch of node.children) reassign(ch);
+    };
+    reassign(clone);
+
+    if (clone.classList.contains('paper-artboard')) {
+      const left = (parseFloat(sel.style.left) || 0) + 28;
+      const top = (parseFloat(sel.style.top) || 0) + 28;
+      clone.style.left = `${Math.round(left)}px`;
+      clone.style.top = `${Math.round(top)}px`;
+      const lbl = clone.querySelector(':scope > .ab-label');
+      if (lbl) lbl.textContent = `${sel.dataset.label || 'Frame'} Copy`;
+      clone.dataset.label = `${sel.dataset.label || 'Frame'} Copy`;
+      this.worldEl.appendChild(clone);
+    } else if (sel.parentElement) {
+      sel.parentElement.insertBefore(clone, sel.nextSibling);
+    }
+    this.#hydrateCanvases();
+    this.select(clone);
+    this.onChange('duplicate');
+    return clone;
+  }
+
+  deleteSelected() {
+    const sel = this.selectedEl;
+    if (!sel || !sel.isConnected) return false;
+    this.snapshot();
+    sel.remove();
+    this.select(null);
+    this.onChange('delete');
+    return true;
+  }
+
+  addCommentPin(worldX, worldY, targetNode, onApplyMcp) {
+    const num = this.worldEl.querySelectorAll('.comment-pin').length + 1;
+    const pin = document.createElement('div');
+    pin.className = 'comment-pin';
+    pin.dataset.commentPin = String(num);
+    pin.style.left = `${Math.round(worldX)}px`;
+    pin.style.top = `${Math.round(worldY)}px`;
+    pin.innerHTML = `
+      <span>${num}</span>
+      <div class="comment-card">
+        <div class="comment-card-head">
+          <span>Comment #${num}</span>
+          <button class="p-mini-btn" data-close-comment>×</button>
+        </div>
+        <textarea placeholder="Leave a note or agent instruction (e.g. fluted glass, dark card)..."></textarea>
+        <div class="comment-card-actions">
+          <button class="p-mini-btn" data-del-comment title="Delete pin" style="font-size:11px;width:auto;padding:0 6px;">Delete</button>
+          <button class="comment-apply-btn" data-apply-comment>Apply with MCP</button>
+        </div>
+      </div>
+    `;
+    const card = pin.querySelector('.comment-card');
+    const ta = pin.querySelector('textarea');
+    pin.addEventListener('pointerdown', (e) => e.stopPropagation());
+    pin.querySelector(':scope > span').addEventListener('click', () => card.classList.toggle('hidden'));
+    pin.querySelector('[data-close-comment]').addEventListener('click', () => card.classList.add('hidden'));
+    pin.querySelector('[data-del-comment]').addEventListener('click', () => pin.remove());
+    pin.querySelector('[data-apply-comment]').addEventListener('click', () => {
+      if (ta.value.trim()) {
+        onApplyMcp(targetNode, ta.value.trim());
+        card.classList.add('hidden');
+      }
+    });
+    this.worldEl.appendChild(pin);
+    ta.focus();
+    return pin;
+  }
+
   getNodeTree() {
     const walk = (el, depth = 0) => {
       const out = [];

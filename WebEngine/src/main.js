@@ -381,6 +381,11 @@ class PaperApp {
       const modBtn = e.target.closest('[data-mod]');
       if (modBtn) {
         const m = modBtn.dataset.mod;
+        if (m === 'alt') {
+          const dup = this.scene.duplicateSelected();
+          if (dup) this.tools.emitAudio('commit');
+          return;
+        }
         this.tools.modifiers[m] = !this.tools.modifiers[m];
         modBtn.classList.toggle('active', this.tools.modifiers[m]);
         if (m === 'agent' && this.tools.modifiers[m]) this.tools.setTool('agent');
@@ -578,14 +583,104 @@ class PaperApp {
     let draggingPan = false;
     let dragArtboard = null;
     let scrubShader = null;
+    let resizing = null;
+    let creatingBox = null;
     let startX = 0, startY = 0, origTx = 0, origTy = 0;
 
+    const startInlineTextEdit = (el) => {
+      if (!el) return;
+      el.setAttribute('contenteditable', 'true');
+      el.dataset.inlineEditing = 'true';
+      el.focus();
+      const finish = () => {
+        el.removeAttribute('contenteditable');
+        delete el.dataset.inlineEditing;
+        el.removeEventListener('blur', finish);
+        this.onSceneMutated();
+      };
+      el.addEventListener('blur', finish);
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') { ev.preventDefault(); el.blur(); }
+      }, { once: true });
+    };
+
+    // Double-tap / double-click any text node on canvas for direct inline text editing
+    this.stageEl.addEventListener('dblclick', (e) => {
+      const txt = e.target.closest('h1, h2, h3, p, span, strong, button');
+      if (txt && this.worldEl.contains(txt) && !txt.closest('.ab-label, .comment-pin')) {
+        e.stopPropagation();
+        this.scene.select(txt);
+        startInlineTextEdit(txt);
+      }
+    });
+
     this.stageEl.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills')) return;
+      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .drill-popover, .canvas-top-pills, .comment-pin')) return;
+      if (e.target.closest('[data-inline-editing="true"]')) return;
       this.tools.hideRadial();
-      // Clear active hover X-Ray immediately on tap so selection feels crisp with zero stutter
       this.tools.hoverState.active = false;
       document.getElementById('pencilTooltip')?.classList.add('hidden');
+
+      // 1. Corner Resize Handle Drag
+      const handleEl = e.target.closest('.sel-handle[data-handle]');
+      if (handleEl && this.scene.selectedEl) {
+        e.stopPropagation();
+        const sel = this.scene.selectedEl;
+        this.scene.snapshot();
+        const r = sel.getBoundingClientRect();
+        resizing = {
+          el: sel,
+          corner: handleEl.dataset.handle,
+          startX: e.clientX,
+          startY: e.clientY,
+          origW: r.width / this.camera.scale,
+          origH: r.height / this.camera.scale,
+          origL: parseFloat(sel.style.left) || 0,
+          origT: parseFloat(sel.style.top) || 0,
+          isPositioned: sel.classList.contains('paper-artboard')
+        };
+        return;
+      }
+
+      const sr = this.stageEl.getBoundingClientRect();
+      const wx = (e.clientX - sr.left - this.camera.tx) / this.camera.scale;
+      const wy = (e.clientY - sr.top - this.camera.ty) / this.camera.scale;
+
+      // 2. Artboard & Frame Drag-to-Create
+      if (this.tools.activeTool === 'artboard' || this.tools.activeTool === 'frame') {
+        const parentAb = this.tools.activeTool === 'frame' ? e.target.closest('.paper-artboard') : null;
+        creatingBox = {
+          kind: this.tools.activeTool,
+          sx: e.clientX - sr.left,
+          sy: e.clientY - sr.top,
+          wx, wy,
+          parentAb
+        };
+        this.tools.draftRect = { x: creatingBox.sx, y: creatingBox.sy, w: 1, h: 1 };
+        this.tools.renderOverlay();
+        return;
+      }
+
+      // 3. Text Creation Tool (Tap -> Place & Focus Inline Editor)
+      if (this.tools.activeTool === 'text') {
+        const created = this.scene.createTextAt(wx, wy, e.target);
+        this.tools.emitAudio('commit');
+        this.tools.setTool('select');
+        startInlineTextEdit(created);
+        return;
+      }
+
+      // 4. Comment Pin Creation Tool (with "Apply with MCP" hook!)
+      if (this.tools.activeTool === 'comment') {
+        const hitTarget = e.target.closest('[data-node-id]') || this.scene.selectedEl || this.worldEl.querySelector('.paper-artboard');
+        this.scene.addCommentPin(wx, wy, hitTarget, (targetNode, prompt) => {
+          this.tools.lassoTarget = targetNode;
+          this.tools.runAgentPrompt(prompt);
+        });
+        this.tools.emitAudio('snap');
+        this.tools.setTool('select');
+        return;
+      }
 
       if (this.tools.activeTool === 'sketch' || this.tools.activeTool === 'agent' || this.tools.modifiers.agent) {
         this.tools.beginStroke(e.clientX, e.clientY);
@@ -624,6 +719,49 @@ class PaperApp {
     });
 
     this.stageEl.addEventListener('pointermove', (e) => {
+      if (resizing) {
+        const dx = (e.clientX - resizing.startX) / this.camera.scale;
+        const dy = (e.clientY - resizing.startY) / this.camera.scale;
+        let nw = resizing.origW;
+        let nh = resizing.origH;
+        let nl = resizing.origL;
+        let nt = resizing.origT;
+        if (resizing.corner.includes('e')) nw = Math.max(48, resizing.origW + dx);
+        if (resizing.corner.includes('s')) nh = Math.max(28, resizing.origH + dy);
+        if (resizing.corner.includes('w')) {
+          nw = Math.max(48, resizing.origW - dx);
+          nl = resizing.origL + (resizing.origW - nw);
+        }
+        if (resizing.corner.includes('n')) {
+          nh = Math.max(28, resizing.origH - dy);
+          nt = resizing.origT + (resizing.origH - nh);
+        }
+        if (this.tools.modifiers.shift) {
+          const ratio = resizing.origH / Math.max(1, resizing.origW);
+          nh = Math.max(28, nw * ratio);
+        }
+        resizing.el.style.width = `${Math.round(nw)}px`;
+        resizing.el.style.height = `${Math.round(nh)}px`;
+        if (resizing.isPositioned) {
+          resizing.el.style.left = `${Math.round(nl)}px`;
+          resizing.el.style.top = `${Math.round(nt)}px`;
+        }
+        this.onSceneMutated();
+        return;
+      }
+      if (creatingBox) {
+        const sr = this.stageEl.getBoundingClientRect();
+        const cx = e.clientX - sr.left;
+        const cy = e.clientY - sr.top;
+        this.tools.draftRect = {
+          x: Math.min(creatingBox.sx, cx),
+          y: Math.min(creatingBox.sy, cy),
+          w: Math.max(4, Math.abs(cx - creatingBox.sx)),
+          h: Math.max(4, Math.abs(cy - creatingBox.sy))
+        };
+        this.tools.renderOverlay();
+        return;
+      }
       if (this.tools.isDrawing) {
         this.tools.appendStroke(e.clientX, e.clientY);
         return;
@@ -655,6 +793,25 @@ class PaperApp {
     });
 
     window.addEventListener('pointerup', () => {
+      if (resizing) {
+        resizing = null;
+        this.tools.emitAudio('snap');
+      }
+      if (creatingBox) {
+        const r = this.tools.draftRect;
+        this.tools.draftRect = null;
+        if (r) {
+          const ww = Math.max(160, r.w / this.camera.scale);
+          const wh = Math.max(96, r.h / this.camera.scale);
+          const wx = (r.x - this.camera.tx) / this.camera.scale;
+          const wy = (r.y - this.camera.ty) / this.camera.scale;
+          if (creatingBox.kind === 'frame') this.scene.createFrameAt(wx, wy, ww, wh, creatingBox.parentAb);
+          else this.scene.createArtboardAt(wx, wy, ww, wh);
+          this.tools.emitAudio('commit');
+          this.tools.setTool('select');
+        }
+        creatingBox = null;
+      }
       if (this.tools.isDrawing) this.tools.endStroke();
       draggingPan = false;
       dragArtboard = null;

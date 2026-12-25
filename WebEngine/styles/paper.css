@@ -701,12 +701,103 @@ button, input, select { font-family: inherit; }
 .sel-outline.component { border-color: var(--paper-magenta); }
 .sel-handle {
   position: absolute;
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   background: #FFFFFF;
   border: 1.5px solid var(--paper-blue-text);
   pointer-events: auto;
-  cursor: nwse-resize;
+  border-radius: 1.5px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+.sel-handle[data-handle="nw"], .sel-handle[data-handle="se"] { cursor: nwse-resize; }
+.sel-handle[data-handle="ne"], .sel-handle[data-handle="sw"] { cursor: nesw-resize; }
+
+/* Inline Canvas Text Editing */
+[data-inline-editing="true"] {
+  outline: 1.5px solid var(--paper-blue-fill);
+  outline-offset: 2px;
+  border-radius: 3px;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  cursor: text !important;
+}
+
+/* Paper Comment Pins & Floating Thread Card */
+.comment-pin {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50% 50% 50% 4px;
+  background: var(--paper-blue-fill);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(45, 111, 205, 0.38), 0 0 0 2px #FFFFFF;
+  cursor: pointer;
+  z-index: 20;
+  transform: translate(-4px, -22px);
+}
+.comment-card {
+  position: absolute;
+  left: 30px;
+  top: -6px;
+  width: 224px;
+  padding: 10px;
+  border-radius: 11px;
+  background: var(--c-float);
+  box-shadow: var(--c-shadow);
+  backdrop-filter: blur(16px);
+  color: var(--c-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  cursor: default;
+  z-index: 38;
+}
+.comment-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--c-ink-2);
+}
+.comment-card textarea {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--c-input-b);
+  border-radius: 7px;
+  background: var(--c-input);
+  color: var(--c-ink);
+  padding: 6px 8px;
+  font-size: 11.5px;
+  resize: none;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.comment-card textarea:focus {
+  border-color: var(--paper-blue-fill);
+  box-shadow: 0 0 0 2px rgba(103, 158, 238, 0.28);
+}
+.comment-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.comment-apply-btn {
+  border: none;
+  border-radius: 6px;
+  background: var(--paper-blue-fill);
+  color: #FFFFFF;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 4px 9px;
+  cursor: pointer;
 }
 .sel-outline.component .sel-handle { border-color: var(--paper-magenta); }
 .sel-dim-pill {
