@@ -427,90 +427,78 @@ export class PencilTools {
       return;
     }
 
-    const existing = this.#hitNode(midClientX, midClientY)?.closest('.paper-artboard');
+    const hitEl = this.#hitNode(midClientX, midClientY);
+    const existing = hitEl?.closest('.paper-artboard');
+    // If drawing inside a Flex Column / Row cell, nest directly into that cell!
+    const dropTarget = hitEl?.closest('[data-label^="Col "], [data-label^="Row "]') || existing;
 
-    // Geometric shape features for smarter Sketch-to-DOM classification
+    // Resample & compute clean geometric invariants (invariant to Pencil 240Hz point density!)
     const first = pts[0], last = pts[pts.length - 1];
     const startEndDist = Math.hypot(last.x - first.x, last.y - first.y);
     const diag = Math.hypot(w, h) || 1;
-    const isClosed = startEndDist < diag * 0.42;
+    const straightness = startEndDist / Math.max(1, pathLen); // ~0.95+ for straight slash, <0.30 for closed loop
     const aspect = w / Math.max(1, h);
 
-    // Count horizontal Y-direction reversals to detect text squiggles
-    let yFlips = 0, lastDy = 0;
-    for (let i = 2; i < pts.length; i += 2) {
-      const dy = pts[i].y - pts[i - 2].y;
-      if (Math.abs(dy) > 2.5) {
-        if (lastDy && Math.sign(dy) !== Math.sign(lastDy)) yFlips += 1;
-        lastDy = dy;
+    // Compute total winding angle around bounding-box center & normalized ellipse radius stats
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const rx = Math.max(1, w / 2);
+    const ry = Math.max(1, h / 2);
+    let totalTurn = 0;
+    let sumR = 0, sumR2 = 0, cornerPts = 0;
+    let prevAng = Math.atan2(pts[0].y - cy, pts[0].x - cx);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const ang = Math.atan2(p.y - cy, p.x - cx);
+      let dAng = ang - prevAng;
+      if (dAng > Math.PI) dAng -= 2 * Math.PI;
+      if (dAng < -Math.PI) dAng += 2 * Math.PI;
+      totalTurn += dAng;
+      prevAng = ang;
+
+      const nr = Math.hypot((p.x - cx) / rx, (p.y - cy) / ry);
+      sumR += nr;
+      sumR2 += nr * nr;
+      if (nr > 1.19) cornerPts += 1; // Rectangle corners poke out to sqrt(2) ~= 1.414; circles stay ~1.0!
+    }
+    const meanR = sumR / pts.length;
+    const stdR = Math.sqrt(Math.max(0, sumR2 / pts.length - meanR * meanR));
+    const cornerRatio = cornerPts / pts.length;
+    const absTurnDeg = Math.abs(totalTurn) * 180 / Math.PI;
+
+    // A stroke is closed if start & end meet OR it wraps >= 250° around its center
+    const isClosed = (startEndDist < diag * 0.44 && pathLen > diag * 1.6) || absTurnDeg >= 250;
+    const isStraightLine = !isClosed && straightness >= 0.78;
+
+    // Count significant Y-direction reversals (for wavy text squiggles, immune to 240Hz micro-jitter)
+    let yFlips = 0, lastDir = 0, anchorY = pts[0].y;
+    for (let i = 1; i < pts.length; i++) {
+      const dy = pts[i].y - anchorY;
+      if (Math.abs(dy) >= 6) {
+        const dir = Math.sign(dy);
+        if (lastDir && dir !== lastDir) yFlips += 1;
+        lastDir = dir;
+        anchorY = pts[i].y;
       }
     }
 
-    // 1. Small horizontal wavy squiggle inside an artboard -> real Text paragraph!
-    if (existing && !isClosed && w > 52 && h < 48 && yFlips >= 2) {
-      this.app.scene.snapshot();
-      const p = document.createElement('p');
-      p.dataset.nodeId = nextId('txt');
-      p.dataset.label = 'Sketched Text';
-      p.style.cssText = 'font-size:12.5px;line-height:1.45;color:#444;';
-      p.textContent = 'Double-tap to edit this sketched text block.';
-      existing.appendChild(p);
-      this.app.scene.select(p);
-      this.emitAudio('commit');
-      return;
-    }
-
-    // 2. Small round closed loop inside an artboard -> Circular Avatar / Icon badge!
-    if (existing && isClosed && aspect > 0.72 && aspect < 1.38 && w < 96 && h < 96) {
-      this.app.scene.snapshot();
-      const size = Math.max(36, Math.round((w + h) / (2 * this.app.camera.scale)));
-      const av = document.createElement('div');
-      av.dataset.nodeId = nextId('avatar');
-      av.dataset.label = 'Avatar';
-      av.style.cssText = `width:${size}px;height:${size}px;border-radius:999px;background:#81ACEC;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:${Math.round(size * 0.4)}px;`;
-      av.textContent = 'P';
-      existing.appendChild(av);
-      this.app.scene.select(av);
-      this.emitAudio('commit');
-      return;
-    }
-
-    // 3. Small horizontal pill inside an existing artboard -> crisp Button!
-    const isSmallPill = existing && h < 58 && w > h * 2.1 && w < 240;
-    if (isSmallPill) {
-      this.app.scene.snapshot();
-      const btn = document.createElement('button');
-      btn.dataset.nodeId = nextId('btn');
-      btn.dataset.label = 'Sketched Button';
-      btn.style.cssText = 'align-self:flex-start;border:none;padding:8px 16px;border-radius:999px;background:#1C1C1A;color:#F4F3EE;font-size:11.5px;font-weight:600;cursor:pointer;';
-      btn.textContent = 'Continue →';
-      existing.appendChild(btn);
-      this.app.scene.select(btn);
-      this.emitAudio('commit');
-      return;
-    }
-
-    // 4. Vertical/horizontal divider slash inside an existing artboard -> clean full-bleed 2-col (or 3-col!) Flex Split!
-    const isVerticalSlash = h > 55 && w < h * 0.35;
-    const isHorizontalSlash = w > 55 && h < w * 0.35;
-
+    // 1. STRAIGHT DIVIDER SLASH inside an artboard (checked FIRST so horizontal slashes NEVER turn into buttons!)
+    const isVerticalSlash = isStraightLine && h >= 52 && w < h * 0.42;
+    const isHorizontalSlash = isStraightLine && w >= 52 && h < w * 0.42;
     if (existing && (isVerticalSlash || isHorizontalSlash)) {
       this.app.scene.snapshot();
-      // Keep the artboard itself a vertical flex column so title stays neatly on top
       existing.style.display = 'flex';
       existing.style.flexDirection = 'column';
       existing.style.alignItems = 'stretch';
-      // Remove placeholder hint paragraph once user performs their first slash
       existing.querySelectorAll('[data-label="Body"]').forEach((el) => {
         if (el.textContent?.includes('Slash vertically')) el.remove();
       });
 
       const targetDir = isVerticalSlash ? 'row' : 'column';
       const existingSplit = existing.querySelector(`:scope > [data-split-dir="${targetDir}"]`);
-      const boxCss = 'flex:1;min-height:140px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;padding:14px;font-size:12px;font-weight:500;color:#444;display:flex;align-items:flex-start;';
+      const boxCss = 'flex:1;min-height:140px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;padding:14px;font-size:12px;font-weight:500;color:#444;display:flex;flex-direction:column;gap:8px;align-items:flex-start;';
 
       if (existingSplit && existingSplit.children.length < 4) {
-        // Slashing a second time in the same axis cleanly adds Column 3 / Column 4 (bento grid!)
         const nextNum = existingSplit.children.length + 1;
         const c = document.createElement('div');
         c.dataset.nodeId = nextId('flex');
@@ -519,6 +507,7 @@ export class PencilTools {
         c.textContent = isVerticalSlash ? `Flex Column ${nextNum}` : `Flex Row ${nextNum}`;
         existingSplit.appendChild(c);
         this.app.scene.select(existingSplit);
+        this.app.showToast(`Sketch → ${nextNum}-${isVerticalSlash ? 'Col' : 'Row'} Flex`);
       } else {
         const splitWrap = document.createElement('div');
         splitWrap.dataset.nodeId = nextId('split');
@@ -534,26 +523,91 @@ export class PencilTools {
         splitWrap.append(c1, c2);
         existing.appendChild(splitWrap);
         this.app.scene.select(splitWrap);
+        this.app.showToast(`Sketch → 2-${isVerticalSlash ? 'Col' : 'Row'} Flex`);
       }
       this.emitAudio('commit');
       return;
     }
 
-    // 5. Box drawn INSIDE an existing artboard -> nests cleanly as a Flex child card!
-    if (existing && w > 56 && h > 44 && w < existing.getBoundingClientRect().width * 0.92) {
+    // 2. WAVY HORIZONTAL SQUIGGLE inside an artboard -> Real Text Block!
+    if (dropTarget && !isClosed && !isStraightLine && w >= 46 && h < 72 && yFlips >= 2) {
       this.app.scene.snapshot();
-      const card = document.createElement('div');
-      card.dataset.nodeId = nextId('card');
-      card.dataset.label = 'Nested Flex Card';
-      card.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;';
-      card.innerHTML = `<strong data-node-id="${nextId('h')}" data-label="Title" style="font-size:13px;color:#181818;">Nested Card</strong><span data-node-id="${nextId('s')}" data-label="Caption" style="font-size:11px;color:#666;">Auto-nested Flexbox child.</span>`;
-      existing.appendChild(card);
-      this.app.scene.select(card);
+      const p = document.createElement('p');
+      p.dataset.nodeId = nextId('txt');
+      p.dataset.label = 'Sketched Text';
+      p.style.cssText = 'font-size:12.5px;line-height:1.45;color:#444;';
+      p.textContent = 'Double-tap to edit this sketched text block.';
+      dropTarget.appendChild(p);
+      this.app.scene.select(p);
+      this.app.showToast('Sketch → Text');
       this.emitAudio('commit');
       return;
     }
 
-    // Otherwise materialize a crisp real CSS Flexbox Artboard where drawn
+    // 3. CLOSED CIRCLE / ELLIPSE (low corner energy + low radial variance + ~360° wrap) -> Circle / Avatar!
+    // Works reliably inside any artboard/column OR on empty canvas!
+    const isCircle = isClosed && aspect >= 0.62 && aspect <= 1.60 && absTurnDeg >= 245 && stdR < 0.22 && cornerRatio < 0.14;
+    if (isCircle) {
+      this.app.scene.snapshot();
+      const size = Math.max(36, Math.min(240, Math.round((w + h) / (2 * this.app.camera.scale))));
+      if (dropTarget) {
+        const av = document.createElement('div');
+        av.dataset.nodeId = nextId('circle');
+        av.dataset.label = 'Circle';
+        av.style.cssText = `width:${size}px;height:${size}px;flex-shrink:0;border-radius:999px;background:#81ACEC;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:${Math.round(size * 0.34)}px;`;
+        av.textContent = 'P';
+        dropTarget.appendChild(av);
+        this.app.scene.select(av);
+      } else {
+        const cam = this.app.camera;
+        const wx = Math.round((minX - cam.tx) / cam.scale);
+        const wy = Math.round((minY - cam.ty) / cam.scale);
+        const ab = document.createElement('article');
+        ab.className = 'paper-artboard';
+        ab.dataset.nodeId = nextId('circle-ab');
+        ab.dataset.label = 'Circle';
+        ab.style.cssText = `left:${wx}px;top:${wy}px;width:${size}px;height:${size}px;border-radius:999px;background:#81ACEC;color:#FFFFFF;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:${Math.round(size * 0.3)}px;`;
+        ab.innerHTML = `<div class="ab-label">Circle</div><span>P</span>`;
+        this.app.worldEl.appendChild(ab);
+        this.app.scene.select(ab);
+      }
+      this.app.showToast('Sketch → Circle');
+      this.emitAudio('commit');
+      return;
+    }
+
+    // 4. CLOSED HORIZONTAL PILL inside an artboard -> Crisp Button!
+    const isClosedPill = dropTarget && isClosed && h <= 82 && aspect >= 1.85 && w < 290;
+    if (isClosedPill) {
+      this.app.scene.snapshot();
+      const btn = document.createElement('button');
+      btn.dataset.nodeId = nextId('btn');
+      btn.dataset.label = 'Sketched Button';
+      btn.style.cssText = 'align-self:flex-start;border:none;padding:8px 16px;border-radius:999px;background:#1C1C1A;color:#F4F3EE;font-size:11.5px;font-weight:600;cursor:pointer;';
+      btn.textContent = 'Continue →';
+      dropTarget.appendChild(btn);
+      this.app.scene.select(btn);
+      this.app.showToast('Sketch → Button');
+      this.emitAudio('commit');
+      return;
+    }
+
+    // 5. RECTANGLE / BOX drawn INSIDE an existing artboard -> Nested Flex Card!
+    if (dropTarget && w > 52 && h > 40 && w < (existing?.getBoundingClientRect().width || 9999) * 0.92) {
+      this.app.scene.snapshot();
+      const card = document.createElement('div');
+      card.dataset.nodeId = nextId('card');
+      card.dataset.label = 'Nested Flex Card';
+      card.style.cssText = 'width:100%;display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:10px;background:#F5F5F2;border:1px solid #E3E3E0;';
+      card.innerHTML = `<strong data-node-id="${nextId('h')}" data-label="Title" style="font-size:13px;color:#181818;">Nested Card</strong><span data-node-id="${nextId('s')}" data-label="Caption" style="font-size:11px;color:#666;">Auto-nested Flexbox child.</span>`;
+      dropTarget.appendChild(card);
+      this.app.scene.select(card);
+      this.app.showToast('Sketch → Flex Card');
+      this.emitAudio('commit');
+      return;
+    }
+
+    // 6. RECTANGLE / BOX on empty canvas -> Crisp Real CSS Flexbox Artboard!
     const cam = this.app.camera;
     const wx = Math.round((minX - cam.tx) / cam.scale);
     const wy = Math.round((minY - cam.ty) / cam.scale);
@@ -573,6 +627,7 @@ export class PencilTools {
     `;
     this.app.worldEl.appendChild(ab);
     this.app.scene.select(ab);
+    this.app.showToast('Sketch → Artboard');
     this.emitAudio('commit');
   }
 
