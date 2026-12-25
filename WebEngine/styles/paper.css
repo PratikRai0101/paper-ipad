@@ -1470,42 +1470,66 @@ button, input, select { font-family: inherit; }
 .tint-dot.active { box-shadow: 0 0 0 2px var(--c-panel), 0 0 0 3.5px var(--paper-blue-fill); }
 .shader-tint-row .swatch-in { margin-left: auto; width: 20px; height: 20px; }
 
-/* Floating Multi-Select Bar (Marquee Rubber-Band -> Group into Flex) */
+/* Floating Multi-Select Bar (Bottom-center, single-line, zero text wrapping) */
 .multi-select-bar {
   position: absolute;
-  top: 12px;
+  bottom: 20px;
   left: 50%;
   transform: translateX(-50%);
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   padding: 5px 8px;
   border-radius: 999px;
   background: var(--c-float);
   box-shadow: var(--c-shadow);
   backdrop-filter: blur(18px);
-  z-index: 34;
+  z-index: 36;
+  max-width: calc(100% - 24px);
+  white-space: nowrap;
 }
 .ms-count {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--c-ink-2);
   padding: 0 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .ms-btn {
-  height: 24px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0 10px;
   border: none;
   border-radius: 999px;
   background: var(--c-input);
   color: var(--c-ink);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 .ms-btn.primary { background: var(--paper-blue-fill); color: #FFFFFF; }
 .ms-btn.danger { color: #E04B4B; }
+.ms-close-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 999px;
+  background: var(--c-hover);
+  color: var(--c-ink-2);
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
 .mcp-callout-banner {
   height: 98px;
   background:

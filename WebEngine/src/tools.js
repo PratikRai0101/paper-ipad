@@ -38,6 +38,10 @@ export class PencilTools {
 
   setTool(tool) {
     this.activeTool = tool;
+    if (tool !== 'select' && this.multiSelected.length) {
+      this.multiSelected = [];
+      document.getElementById('multiSelectBar')?.classList.add('hidden');
+    }
     document.querySelectorAll('#toolRail .rail-tool[data-tool]').forEach((b) => {
       b.classList.toggle('active', b.dataset.tool === tool);
     });

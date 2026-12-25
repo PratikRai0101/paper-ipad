@@ -1576,6 +1576,11 @@ class PaperApp {
 
       const hit = e.target.closest('[data-node-id]');
       if (hit && this.worldEl.contains(hit)) {
+        // Clicking any single layer immediately clears multi-select!
+        if (this.tools.multiSelected.length) {
+          this.tools.multiSelected = [];
+          document.getElementById('multiSelectBar')?.classList.add('hidden');
+        }
         // Detect double-tap on text layers (works reliably with finger AND Apple Pencil on iPadOS WKWebView!)
         const txt = e.target.closest('h1, h2, h3, p, span, strong, button');
         const now = performance.now();
@@ -1619,11 +1624,14 @@ class PaperApp {
         }
       } else {
         lastTapEl = null;
+        const hadMulti = this.tools.multiSelected.length > 0;
         this.tools.multiSelected = [];
         document.getElementById('multiSelectBar')?.classList.add('hidden');
         this.scene.select(null);
-        // Drag on empty canvas in Select mode -> rubber-band marquee multi-select (single primary pointer only!)
-        if (this.tools.activeTool === 'select' && e.isPrimary) {
+        this.tools.renderOverlay();
+        this.#syncFloatingExcludedRects();
+        // Only start a new marquee if we didn't just tap empty canvas to dismiss an existing multi-selection
+        if (!hadMulti && this.tools.activeTool === 'select' && e.isPrimary) {
           const sr2 = this.stageEl.getBoundingClientRect();
           marqueeStart = { sx: e.clientX - sr2.left, sy: e.clientY - sr2.top, pointerId: e.pointerId };
         }
