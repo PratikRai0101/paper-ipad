@@ -736,12 +736,12 @@ button, input, select { font-family: inherit; }
 /* Paper Comment Pins & Floating Thread Card */
 .comment-pin {
   position: absolute;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 50% 50% 50% 4px;
   background: var(--paper-blue-fill);
   color: #FFFFFF;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -749,7 +749,37 @@ button, input, select { font-family: inherit; }
   box-shadow: 0 4px 12px rgba(45, 111, 205, 0.38), 0 0 0 2px #FFFFFF;
   cursor: pointer;
   z-index: 20;
-  transform: translate(-4px, -22px);
+  transform: translate(-4px, -24px);
+}
+.comment-badge {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.comment-history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 86px;
+  overflow-y: auto;
+}
+.comment-history:empty { display: none; }
+.comment-entry {
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--c-hover);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--c-ink);
+  word-break: break-word;
+}
+.comment-entry.mcp {
+  background: rgba(76, 142, 239, 0.12);
+  color: var(--paper-blue-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
 }
 .comment-card {
   position: absolute;

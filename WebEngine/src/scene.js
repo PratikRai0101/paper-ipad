@@ -533,21 +533,24 @@ export class PaperScene {
     return false;
   }
 
-  addCommentPin(worldX, worldY, targetNode, onApplyMcp) {
+  addCommentPin(worldX, worldY, targetNode) {
     const num = this.worldEl.querySelectorAll('.comment-pin').length + 1;
     const pin = document.createElement('div');
     pin.className = 'comment-pin';
     pin.dataset.commentPin = String(num);
+    pin.dataset.targetNodeId = targetNode?.dataset?.nodeId || '';
+    pin.dataset.tip = `Comment #${num} — Tap to view or edit`;
     pin.style.left = `${Math.round(worldX)}px`;
     pin.style.top = `${Math.round(worldY)}px`;
     pin.innerHTML = `
-      <span>${num}</span>
+      <span class="comment-badge" data-toggle-comment>${num}</span>
       <div class="comment-card">
         <div class="comment-card-head">
           <span>Comment #${num}</span>
           <button class="p-mini-btn" data-close-comment>×</button>
         </div>
-        <textarea placeholder="Type an edit (e.g. fluted glass, dark card, tighter, rounded)..."></textarea>
+        <div class="comment-history"></div>
+        <textarea placeholder="Write a comment or MCP instruction (e.g. fluted glass, dark card, tighter)..."></textarea>
         <div class="comment-chips">
           <button type="button" data-chip="fluted glass">Fluted Glass</button>
           <button type="button" data-chip="dark card + rounded">Dark Card</button>
@@ -555,28 +558,14 @@ export class PaperScene {
         </div>
         <div class="comment-card-actions">
           <button class="p-mini-btn" data-del-comment title="Delete pin" style="font-size:11px;width:auto;padding:0 6px;">Delete</button>
+          <button class="p-mini-btn" data-save-comment style="font-size:11px;width:auto;padding:0 7px;">Save</button>
           <button class="comment-apply-btn" data-apply-comment>Apply with MCP</button>
         </div>
       </div>
     `;
-    const card = pin.querySelector('.comment-card');
-    const ta = pin.querySelector('textarea');
-    pin.addEventListener('pointerdown', (e) => e.stopPropagation());
-    pin.querySelector(':scope > span').addEventListener('click', () => card.classList.toggle('hidden'));
-    pin.querySelector('[data-close-comment]').addEventListener('click', () => card.classList.add('hidden'));
-    pin.querySelector('[data-del-comment]').addEventListener('click', () => pin.remove());
-    pin.querySelectorAll('[data-chip]').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        ta.value = chip.dataset.chip;
-      });
-    });
-    pin.querySelector('[data-apply-comment]').addEventListener('click', () => {
-      const prompt = ta.value.trim() || 'fluted glass + tighter spacing';
-      onApplyMcp(targetNode, prompt);
-      card.classList.add('hidden');
-    });
     this.worldEl.appendChild(pin);
-    ta.focus();
+    pin.querySelector('textarea')?.focus();
+    this.onChange('comment');
     return pin;
   }
 

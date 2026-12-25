@@ -31,6 +31,7 @@ class PaperApp {
 
     this.#bindUI();
     this.#bindPencilButtonGuarantee();
+    this.#bindCommentDelegation();
     this.#bindCanvasPointer();
     this.#bindKeyboard();
     this.#exposeNativeBridge();
@@ -247,6 +248,100 @@ class PaperApp {
         }
       }, 35);
     }, true);
+  }
+
+  /** Delegated Comment Pin interactions — works for all new AND auto-saved/restored comments! */
+  #bindCommentDelegation() {
+    this.worldEl.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.comment-pin')) e.stopPropagation();
+    });
+
+    this.worldEl.addEventListener('click', (e) => {
+      const pin = e.target.closest('.comment-pin');
+      if (!pin) return;
+      e.stopPropagation();
+
+      const card = pin.querySelector('.comment-card');
+      const ta = pin.querySelector('textarea');
+      const hist = pin.querySelector('.comment-history');
+
+      if (e.target.closest('[data-toggle-comment]') || e.target === pin) {
+        // Close other open comment cards so canvas stays clean
+        this.worldEl.querySelectorAll('.comment-card').forEach((c) => {
+          if (c !== card) c.classList.add('hidden');
+        });
+        card?.classList.toggle('hidden');
+        if (card && !card.classList.contains('hidden')) {
+          if (ta && pin.dataset.note && !ta.value) ta.value = pin.dataset.note;
+          ta?.focus();
+        }
+        this.#syncFloatingExcludedRects();
+        return;
+      }
+
+      if (e.target.closest('[data-close-comment]')) {
+        card?.classList.add('hidden');
+        this.#syncFloatingExcludedRects();
+        return;
+      }
+
+      if (e.target.closest('[data-del-comment]')) {
+        this.scene.snapshot();
+        pin.remove();
+        this.onSceneMutated();
+        this.showToast('Comment deleted');
+        return;
+      }
+
+      const chip = e.target.closest('[data-chip]');
+      if (chip && ta) {
+        ta.value = chip.dataset.chip;
+        ta.focus();
+        return;
+      }
+
+      if (e.target.closest('[data-save-comment]')) {
+        const note = ta?.value.trim() || '';
+        if (note) {
+          pin.dataset.note = note;
+          pin.dataset.tip = `Comment #${pin.dataset.commentPin}: ${note.slice(0, 48)}`;
+          if (hist) {
+            const entry = document.createElement('div');
+            entry.className = 'comment-entry';
+            entry.textContent = note;
+            hist.appendChild(entry);
+          }
+          if (ta) ta.value = '';
+          this.tools.emitAudio('snap');
+          this.showToast(`Saved Comment #${pin.dataset.commentPin}`);
+          this.onSceneMutated();
+        }
+        card?.classList.add('hidden');
+        this.#syncFloatingExcludedRects();
+        return;
+      }
+
+      if (e.target.closest('[data-apply-comment]')) {
+        const prompt = ta?.value.trim() || pin.dataset.note || 'fluted glass + tighter spacing';
+        pin.dataset.note = prompt;
+        pin.dataset.tip = `Comment #${pin.dataset.commentPin}: ${prompt.slice(0, 48)}`;
+        if (hist) {
+          const entry = document.createElement('div');
+          entry.className = 'comment-entry mcp';
+          entry.textContent = `✓ MCP: ${prompt}`;
+          hist.appendChild(entry);
+        }
+        if (ta) ta.value = '';
+        const targetNode = (pin.dataset.targetNodeId && this.worldEl.querySelector(`[data-node-id="${pin.dataset.targetNodeId}"]`))
+          || this.scene.selectedEl
+          || this.worldEl.querySelector('.paper-artboard');
+        this.tools.lassoTarget = targetNode;
+        this.tools.runAgentPrompt(prompt);
+        card?.classList.add('hidden');
+        this.#syncFloatingExcludedRects();
+        return;
+      }
+    });
   }
 
   showToast(msg) {
@@ -770,8 +865,14 @@ class PaperApp {
         this.onSceneMutated();
       });
     };
-    bindStyle('inpX', (el, v) => { el.style.left = `${v}px`; });
-    bindStyle('inpY', (el, v) => { el.style.top = `${v}px`; });
+    bindStyle('inpX', (el, v) => {
+      if (!el.classList.contains('paper-artboard') && (!el.style.position || el.style.position === 'static')) el.style.position = 'relative';
+      el.style.left = `${v}px`;
+    });
+    bindStyle('inpY', (el, v) => {
+      if (!el.classList.contains('paper-artboard') && (!el.style.position || el.style.position === 'static')) el.style.position = 'relative';
+      el.style.top = `${v}px`;
+    });
     bindStyle('inpW', (el, v) => { el.style.width = v === 'Fit' ? '' : `${parseFloat(v)}px`; });
     bindStyle('inpH', (el, v) => { el.style.height = v === 'Fit' ? '' : `${parseFloat(v)}px`; });
     bindStyle('inpGap', (el, v) => { el.style.gap = `${v}px`; });
@@ -938,6 +1039,8 @@ class PaperApp {
     let draggingPan = false;
     let dragArtboard = null;
     let pendingDragAb = null;
+    let dragChild = null;
+    let pendingDragChild = null;
     let dragMoved = false;
     let lastDragTickPos = 0;
     let scrubShader = null;
@@ -1064,15 +1167,13 @@ class PaperApp {
         return;
       }
 
-      // 4. Comment Pin Creation Tool (with "Apply with MCP" hook!)
+      // 4. Comment Pin Creation Tool (delegated click/edit/history + "Apply with MCP")
       if (this.tools.activeTool === 'comment') {
         const hitTarget = e.target.closest('[data-node-id]') || this.scene.selectedEl || this.worldEl.querySelector('.paper-artboard');
-        this.scene.addCommentPin(wx, wy, hitTarget, (targetNode, prompt) => {
-          this.tools.lassoTarget = targetNode;
-          this.tools.runAgentPrompt(prompt);
-        });
+        this.scene.addCommentPin(wx, wy, hitTarget);
         this.tools.emitAudio('snap');
         this.tools.setTool('select');
+        this.#syncFloatingExcludedRects();
         return;
       }
 
@@ -1118,17 +1219,26 @@ class PaperApp {
           lastTapEl = null;
         }
 
+        const wasAlreadySelected = (this.scene.selectedEl === hit);
         this.scene.select(hit);
         const parentAb = hit.closest('.paper-artboard');
         if (parentAb) {
           startX = e.clientX; startY = e.clientY;
-          origTx = parseFloat(parentAb.style.left) || 0;
-          origTy = parseFloat(parentAb.style.top) || 0;
           dragMoved = false;
-          // Dragging the artboard title starts immediately; dragging anywhere else on the card activates after 6px
+          // 1. Artboard title or Artboard background -> drag the whole Artboard immediately
           if (e.target.classList.contains('ab-label') || hit.classList.contains('paper-artboard')) {
+            origTx = parseFloat(parentAb.style.left) || 0;
+            origTy = parseFloat(parentAb.style.top) || 0;
             dragArtboard = parentAb;
+          // 2. Child layer ALREADY selected (via tap or Force-to-Drill) -> drag ONLY this child independently!
+          } else if (wasAlreadySelected) {
+            origTx = parseFloat(hit.style.left) || 0;
+            origTy = parseFloat(hit.style.top) || 0;
+            pendingDragChild = hit;
+          // 3. Unselected card body -> dragging >6px moves the whole Artboard; tapping selects the child!
           } else {
+            origTx = parseFloat(parentAb.style.left) || 0;
+            origTy = parseFloat(parentAb.style.top) || 0;
             pendingDragAb = parentAb;
           }
         }
@@ -1198,6 +1308,35 @@ class PaperApp {
         this.camera.tx = origTx + (e.clientX - startX);
         this.camera.ty = origTy + (e.clientY - startY);
         this.applyCamera();
+        return;
+      }
+      if (pendingDragChild && Math.hypot(e.clientX - startX, e.clientY - startY) > 4) {
+        dragChild = pendingDragChild;
+        pendingDragChild = null;
+        this.scene.snapshot();
+        if (!dragChild.style.position || dragChild.style.position === 'static') {
+          dragChild.style.position = 'relative';
+        }
+      }
+      if (dragChild) {
+        dragMoved = true;
+        let nx = Math.round(origTx + (e.clientX - startX) / this.camera.scale);
+        let ny = Math.round(origTy + (e.clientY - startY) / this.camera.scale);
+        if (this.tools.modifiers.shift) {
+          if (Math.abs(nx - origTx) >= Math.abs(ny - origTy)) ny = origTy;
+          else nx = origTx;
+        }
+        // Subtle magnetic snap back to 0px flow origin
+        if (Math.abs(nx) <= 4) nx = 0;
+        if (Math.abs(ny) <= 4) ny = 0;
+        const gridStep = Math.floor((nx + ny) / 32);
+        if (gridStep !== lastDragTickPos) {
+          lastDragTickPos = gridStep;
+          this.tools.emitAudio('dragTick');
+        }
+        dragChild.style.left = `${nx}px`;
+        dragChild.style.top = `${ny}px`;
+        this.onSceneMutated();
         return;
       }
       if (pendingDragAb && Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
@@ -1284,6 +1423,8 @@ class PaperApp {
         startInlineTextEdit(el);
       }
       pendingDragAb = null;
+      pendingDragChild = null;
+      dragChild = null;
       if (resizing) {
         resizing = null;
         this.tools.emitAudio('snap');
