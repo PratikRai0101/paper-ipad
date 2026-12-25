@@ -1,12 +1,31 @@
 #!/usr/bin/env bash
 # Push a live HTML artboard straight onto Paper for iPad over local Paper MCP (port 4318).
-# Usage: ./scripts/test-mcp-push.sh [ipad-ip-or-127.0.0.1]
+# Accepts either an IP (172.31.3.159), host:port, or full URL (http://172.31.3.159:4318/mcp).
+# Usage:
+#   ./scripts/test-mcp-push.sh 172.31.3.159
+#   ./scripts/test-mcp-push.sh http://172.31.3.159:4318/mcp
 set -euo pipefail
 
-HOST="${1:-127.0.0.1}"
-PORT="${2:-4318}"
+RAW="${1:-127.0.0.1}"
+PORT_ARG="${2:-}"
 
-curl -sS -X POST "http://${HOST}:${PORT}/mcp/write_html" \
+# Normalize any full URL or bare host cleanly
+CLEAN="${RAW#http://}"
+CLEAN="${CLEAN#https://}"
+CLEAN="${CLEAN%%/*}"
+
+if [[ "$CLEAN" == *:* ]]; then
+  HOST="${CLEAN%:*}"
+  PORT="${CLEAN##*:}"
+else
+  HOST="$CLEAN"
+  PORT="${PORT_ARG:-4318}"
+fi
+
+TARGET="http://${HOST}:${PORT}/mcp/write_html"
+echo "Pushing live HTML card -> ${TARGET}"
+
+curl -sS -X POST "$TARGET" \
   -H "Content-Type: application/json" \
   -d '{
     "id": "mcp-live-card",
