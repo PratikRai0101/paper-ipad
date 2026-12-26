@@ -510,6 +510,54 @@ flow('the app\'s own artboards, shaders, comments and photos reopen exactly as s
   assert.deepEqual(diffs, []);
 });
 
+const styled = '<style>#hero > b, .x #hero{color:rgb(1,2,3)} @media all{#hero{padding:7px;background:#abc}} .c{clip-path:url("#abc")}</style>'
+  + '<div id="hero"><b>1</b></div><div id="hero"><b>2</b></div><div id="docName" class="c">3</div><svg><clipPath id="abc"><rect/></clipPath></svg>';
+
+flow('style blocks in a saved project still apply after opening, editing and reopening', {
+  disk: { Alpha: project('Alpha', 'KEEP'), Styled: project('Styled', 'S', { pages: { page1: artboard('S', styled) } }) }, launch: 'Alpha'
+}, async (p) => {
+  const look = () => p.run(() => {
+    const ab = document.querySelector('#canvasWorld [data-node-id="ab-S"]');
+    const clip = getComputedStyle(ab.querySelector('.c')).clipPath.match(/#([^")]+)/)?.[1];
+    return {
+      color: [...ab.querySelectorAll('b')].map((b) => getComputedStyle(b).color),
+      padding: [...ab.querySelectorAll('b')].map((b) => getComputedStyle(b.parentElement).padding),
+      background: getComputedStyle(ab.querySelector('b').parentElement).backgroundColor,
+      clip: Boolean(clip) && ab.querySelector('clipPath').id === clip,
+      shadowsApp: Boolean(ab.querySelector('#docName'))
+    };
+  });
+  const expected = { color: Array(2).fill('rgb(1, 2, 3)'), padding: Array(2).fill('7px'), background: 'rgb(170, 187, 204)', clip: true, shadowsApp: false };
+  await goHome(p);
+  await openCard(p, 'Styled');
+  assert.deepEqual(await look(), expected);
+  await writeHtml(p, 'edit', 'EDITED');
+  await waitSaved(p, 'Styled', 'EDITED');
+  await goHome(p);
+  await openCard(p, 'Styled');
+  assert.deepEqual(await look(), expected);
+  assert.equal(await title(p), 'Styled');
+});
+
+flow('scripts cannot hide in or behind a style block', {}, async (p) => {
+  const bad = '<img src=x onerror="window.__ran=1">';
+  const cases = [
+    `<style>a{}</style>${bad}`, `<style><!--</style>${bad}-->`, `<svg><style>${bad}</style></svg>`, `<svg><style>&lt;/style>${bad}</style></svg>`,
+    `<svg><style><![CDATA[</style>${bad}]]></style></svg>`, `<math><style>${bad}</style></math>`, `<svg></p><style><a title="</style>${bad}">`,
+    `<math><mtext><table><mglyph><style><!--</style><img title="--&gt;${bad.replaceAll('"', '&quot;')}">`, `<svg><desc><style><a title="</style>${bad.replaceAll('"', '&quot;')}">`
+  ];
+  const left = await p.run((list) => list.filter((raw) => {
+    const div = document.createElement('div');
+    document.body.append(div);
+    div.innerHTML = window.__paperApp.scene.sanitizeSavedHtml(raw) ?? '';
+    return div.querySelector('[onerror],script');
+  }), cases);
+  await settle();
+  assert.deepEqual(left, []);
+  assert.equal(await ran(p), null);
+  assert.doesNotMatch(await p.run((raw) => window.__paperApp.scene.sanitizeHtml(raw), `${styled}<svg><style>a{}</style></svg>`), /<style|hero/, 'agent and pasted HTML still loses style blocks');
+});
+
 flow('elements that parse differently once inserted are removed', {}, async (p) => {
   const html = await p.run((raw) => window.__paperApp.scene.sanitizeHtml(raw), ['noscript', 'noembed', 'noframes', 'xmp', 'template']
     .map((t) => `<${t}><p title="</${t}><img src=x onerror=alert(1)>">x</p></${t}>`).join('') + '<b>kept</b>');

@@ -37,8 +37,9 @@ let idCounter = 0;
  * Gives every SVG id under `root` a fresh, collision-free name and rewrites the references to it, so gradients,
  * clips, masks, filters and <use> keep working while pasted ids can never shadow the app's own elements.
  * Each outer <svg> is its own scope, because separate exports often reuse ids such as "a" or "paint0_linear".
+ * `htmlIds` also renames ids on HTML elements. Equal ones stay equal, because a CSS #id rule styles all of them.
  */
-export function remapSvgIds(root) {
+export function remapSvgIds(root, htmlIds = false) {
   const elements = [root, ...root.querySelectorAll('*')];
   const isSvg = (el) => el.namespaceURI === SVG_NS;
   const scopes = new Map();
@@ -59,6 +60,14 @@ export function remapSvgIds(root) {
     if (!firstInDocument.has(id)) firstInDocument.set(id, fresh);
     el.setAttribute('id', fresh);
   }
+  if (htmlIds) {
+    for (const el of elements) {
+      const id = !isSvg(el) && el.getAttribute?.('id');
+      if (!id) continue;
+      if (!firstInDocument.has(id)) firstInDocument.set(id, `${idPrefix}-${idCounter += 1}`);
+      el.setAttribute('id', firstInDocument.get(id));
+    }
+  }
   if (!firstInDocument.size) return;
 
   // HTML can point into an SVG too, e.g. style="clip-path:url(#clip)"
@@ -70,6 +79,16 @@ export function remapSvgIds(root) {
       if (known(id)) return known(id);
       try { return known(decodeURIComponent(id)); } catch { return undefined; }
     };
+    const remapUrls = (css) => css.replace(/url\(\s*(["']?)#([^"')]+)\1\s*\)/gi, (match, _quote, id) => {
+      const fresh = resolve(id.trim());
+      return fresh ? `url(#${fresh})` : match;
+    });
+    if (el.localName === 'style') {
+      // A #name is a selector, not a color, when a "{" comes before the next ";" or "}"
+      const css = remapUrls(el.textContent)
+        .replace(/#((?:[\w-]|[^\x00-\x7F])+)(?=[^{};]*\{)/g, (match, id) => (resolve(id) ? `#${resolve(id)}` : match));
+      if (css !== el.textContent) el.textContent = css;
+    }
     for (const attr of [...el.attributes]) {
       const name = attr.name.toLowerCase();
       let value = attr.value;
@@ -81,10 +100,7 @@ export function remapSvgIds(root) {
       } else if (name === 'aria-labelledby' || name === 'aria-describedby') {
         value = value.split(/\s+/).map((id) => resolve(id) ?? id).join(' ');
       } else if (/url\(/i.test(value)) {
-        value = value.replace(/url\(\s*(["']?)#([^"')]+)\1\s*\)/gi, (match, _quote, id) => {
-          const fresh = resolve(id.trim());
-          return fresh ? `url(#${fresh})` : match;
-        });
+        value = remapUrls(value);
       }
       if (value !== attr.value) attr.value = value;
     }
@@ -92,30 +108,31 @@ export function remapSvgIds(root) {
 }
 
 const BLOCKED_TAGS = [
-  'script,style,iframe,object,embed,applet,link,meta,base,form,animate,set,animateTransform,animateMotion,discard,foreignObject',
+  'script,iframe,object,embed,applet,link,meta,base,form,animate,set,animateTransform,animateMotion,discard,foreignObject',
   // Parsed differently here than on the live page, so markup hidden in an attribute could turn into real elements there
   'noscript,noembed,noframes,xmp,plaintext,template,mglyph,malignmark'
 ].join(',');
 const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'background']);
-const SAVED_ATTRS = new Set(['srcdoc', 'id', 'name']);
-const UNTRUSTED_ATTRS = new Set([...SAVED_ATTRS, 'data-node-id', 'data-shader-angle', 'data-shader-tilt']);
+// Saved designs can get their whole layout from a <style> block, and dropping it would be saved back over the file
+const SAVED = { tags: BLOCKED_TAGS, attrs: new Set(['srcdoc', 'name']), htmlIds: true };
+const UNTRUSTED = { tags: `style,${BLOCKED_TAGS}`, attrs: new Set(['srcdoc', 'name', 'id', 'data-node-id', 'data-shader-angle', 'data-shader-tilt']), htmlIds: false };
 
-/** Strips scripts, styles, SVG SMIL, embeds, event handlers, `blockedAttrs` and unsafe URL schemes. Returns null if the markup never settles. */
-function cleanHtml(rawHtml, blockedAttrs) {
+/** Strips scripts, SVG SMIL, embeds, event handlers, unsafe URL schemes and whatever else `policy` blocks. Returns null if the markup never settles. */
+function cleanHtml(rawHtml, policy) {
   const tpl = document.createElement('template');
   let html = String(rawHtml || '');
   // Repeat until parsing the result gives the same result, so nothing can change meaning when it is inserted
   for (let pass = 0; ; pass += 1) {
     if (pass === 6) return null;
     tpl.innerHTML = html;
-    tpl.content.querySelectorAll(BLOCKED_TAGS).forEach((el) => el.remove());
+    tpl.content.querySelectorAll(policy.tags).forEach((el) => el.remove());
     const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_ELEMENT);
     let node;
     while ((node = walker.nextNode())) {
       for (const attr of [...node.attributes]) {
         const name = attr.name.toLowerCase();
         const isSvgId = name === 'id' && node.namespaceURI === SVG_NS;
-        if (name.startsWith('on') || (blockedAttrs.has(name) && !isSvgId)) {
+        if (name.startsWith('on') || (policy.attrs.has(name) && !isSvgId)) {
           node.removeAttribute(attr.name);
         } else if (URL_ATTRS.has(name) && !isSafeUrl(attr.value)) {
           node.removeAttribute(attr.name);
@@ -125,7 +142,7 @@ function cleanHtml(rawHtml, blockedAttrs) {
     if (tpl.innerHTML === html) break;
     html = tpl.innerHTML;
   }
-  remapSvgIds(tpl.content);
+  remapSvgIds(tpl.content, policy.htmlIds);
   return tpl.innerHTML;
 }
 
@@ -497,14 +514,14 @@ export class PaperScene {
     return node;
   }
 
-  /** For agent and pasted HTML: also drops ids and shader attributes that only the app may set. SVG ids are renamed, not dropped. */
+  /** For agent and pasted HTML: also drops <style> blocks, ids and shader attributes that only the app may set. SVG ids are renamed, not dropped. */
   sanitizeHtml(rawHtml) {
-    return cleanHtml(rawHtml, UNTRUSTED_ATTRS) ?? '';
+    return cleanHtml(rawHtml, UNTRUSTED) ?? '';
   }
 
-  /** For project files, which can come from anywhere through Apple Files. Keeps the app's own node ids and shader settings. Null = unusable. */
+  /** For project files, which can come from anywhere through Apple Files. Keeps <style> blocks, node ids and shader settings, and renames ids. Null = unusable. */
   sanitizeSavedHtml(savedHtml) {
-    return cleanHtml(savedHtml, SAVED_ATTRS);
+    return cleanHtml(savedHtml, SAVED);
   }
 
   /** Napkin-inspired MCP live HTML artboard ingestion (sanitized) */
