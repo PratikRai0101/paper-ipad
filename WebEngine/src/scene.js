@@ -91,6 +91,69 @@ export function remapSvgIds(root) {
   }
 }
 
+const BLOCKED_TAGS = [
+  'script,style,iframe,object,embed,applet,link,meta,base,form,animate,set,animateTransform,animateMotion,discard,foreignObject',
+  // Parsed differently here than on the live page, so markup hidden in an attribute could turn into real elements there
+  'noscript,noembed,noframes,xmp,plaintext,template,mglyph,malignmark'
+].join(',');
+const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'background']);
+const SAVED_ATTRS = new Set(['srcdoc', 'id', 'name']);
+const UNTRUSTED_ATTRS = new Set([...SAVED_ATTRS, 'data-node-id', 'data-shader-angle', 'data-shader-tilt']);
+
+/** Strips scripts, styles, SVG SMIL, embeds, event handlers, `blockedAttrs` and unsafe URL schemes. Returns null if the markup never settles. */
+function cleanHtml(rawHtml, blockedAttrs) {
+  const tpl = document.createElement('template');
+  let html = String(rawHtml || '');
+  // Repeat until parsing the result gives the same result, so nothing can change meaning when it is inserted
+  for (let pass = 0; ; pass += 1) {
+    if (pass === 6) return null;
+    tpl.innerHTML = html;
+    tpl.content.querySelectorAll(BLOCKED_TAGS).forEach((el) => el.remove());
+    const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_ELEMENT);
+    let node;
+    while ((node = walker.nextNode())) {
+      for (const attr of [...node.attributes]) {
+        const name = attr.name.toLowerCase();
+        const isSvgId = name === 'id' && node.namespaceURI === SVG_NS;
+        if (name.startsWith('on') || (blockedAttrs.has(name) && !isSvgId)) {
+          node.removeAttribute(attr.name);
+        } else if (URL_ATTRS.has(name) && !isSafeUrl(attr.value)) {
+          node.removeAttribute(attr.name);
+        }
+      }
+    }
+    if (tpl.innerHTML === html) break;
+    html = tpl.innerHTML;
+  }
+  remapSvgIds(tpl.content);
+  return tpl.innerHTML;
+}
+
+/** The entries of `styles` the browser would ignore, e.g. a unitless "gap" or a misspelled property. */
+export function invalidStyles(styles) {
+  return Object.entries(styles).filter(([key, value]) => !CSS.supports(cssProperty(key), cssValue(value)))
+    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
+}
+
+export function applyStyles(el, styles) {
+  for (const [key, value] of Object.entries(styles)) {
+    if (value == null || value === '') el.style.removeProperty(cssProperty(key));
+    else el.style.setProperty(cssProperty(key), cssValue(value));
+  }
+}
+
+/** Accepts backgroundColor, background-color, webkitMaskImage, cssFloat and --custom-props. */
+function cssProperty(key) {
+  if (key.startsWith('--')) return key;
+  if (key === 'cssFloat') return 'float';
+  return key.replace(/^(webkit|moz|ms)(?=[A-Z])/, '-$1').replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+}
+
+/** Empty means "remove this style", which is valid for any property that exists. */
+function cssValue(value) {
+  return value == null || value === '' ? 'initial' : String(value).trim();
+}
+
 export class PaperScene {
   constructor(worldEl, shaderEngine, onChange) {
     this.worldEl = worldEl;
@@ -108,6 +171,13 @@ export class PaperScene {
   applyTokenVars() {
     const root = document.documentElement.style;
     for (const t of this.tokens) root.setProperty(t.cssVar, t.value);
+  }
+
+  /** Tokens belong to a project, so opening one without its own starts from the defaults instead of the last project's. */
+  setTokens(tokens = []) {
+    for (const t of this.tokens) document.documentElement.style.removeProperty(t.cssVar);
+    this.tokens = (tokens.length ? tokens : DEFAULT_TOKENS).map((t) => ({ ...t }));
+    this.applyTokenVars();
   }
 
   addToken(kind) {
@@ -427,29 +497,14 @@ export class PaperScene {
     return node;
   }
 
-  /** Strips scripts, styles, SVG SMIL, embeds, event handlers, untrusted IDs/shader attrs, and unsafe URL schemes. SVG ids are renamed, not dropped. */
+  /** For agent and pasted HTML: also drops ids and shader attributes that only the app may set. SVG ids are renamed, not dropped. */
   sanitizeHtml(rawHtml) {
-    const tpl = document.createElement('template');
-    tpl.innerHTML = String(rawHtml || '');
-    const blockedTags = 'script,style,iframe,object,embed,applet,link,meta,base,form,animate,set,animateTransform,animateMotion,discard,foreignObject';
-    tpl.content.querySelectorAll(blockedTags).forEach((el) => el.remove());
-    const urlAttrs = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'background']);
-    const blockedAttrs = new Set(['srcdoc', 'id', 'name', 'data-node-id', 'data-shader-angle', 'data-shader-tilt']);
-    const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_ELEMENT);
-    let node;
-    while ((node = walker.nextNode())) {
-      for (const attr of [...node.attributes]) {
-        const name = attr.name.toLowerCase();
-        const isSvgId = name === 'id' && node.namespaceURI === SVG_NS;
-        if (name.startsWith('on') || (blockedAttrs.has(name) && !isSvgId)) {
-          node.removeAttribute(attr.name);
-        } else if (urlAttrs.has(name) && !isSafeUrl(attr.value)) {
-          node.removeAttribute(attr.name);
-        }
-      }
-    }
-    remapSvgIds(tpl.content);
-    return tpl.innerHTML;
+    return cleanHtml(rawHtml, UNTRUSTED_ATTRS) ?? '';
+  }
+
+  /** For project files, which can come from anywhere through Apple Files. Keeps the app's own node ids and shader settings. Null = unusable. */
+  sanitizeSavedHtml(savedHtml) {
+    return cleanHtml(savedHtml, SAVED_ATTRS);
   }
 
   /** Napkin-inspired MCP live HTML artboard ingestion (sanitized) */

@@ -312,6 +312,8 @@ void main() {
 }`
 };
 
+export const SHADER_TYPES = Object.keys(FRAG_SHADERS);
+
 export class PaperShaderEngine {
   constructor() {
     this.instances = new Map();

@@ -464,3 +464,98 @@ flow('HTML ids are still stripped, and HTML can clip to a pasted SVG', {}, async
   assert.notEqual(id, 'c');
   assert.ok(html.includes(`url(#${id})`));
 });
+
+// ─── Project files from elsewhere ────────────────────────────────────────────
+
+const attack = (tag) => `<img src="x" onerror="(window.__ran ||= []).push('${tag}')"><script>window.__ran = ['script']</script><a href="javascript:0">a</a>`;
+const ran = (p) => p.run(() => window.__ran ?? null);
+
+flow('scripts inside a project file never run, on any page, in the theme panel or on Home', {
+  disk: {
+    Alpha: project('Alpha', 'KEEP'),
+    Shared: project('Shared', 'S', {
+      pageMeta: [{ id: 'page1', title: attack('title') }, { id: 'p2', title: 'Two' }],
+      pages: { page1: artboard('ONE', attack('page1')), p2: artboard('TWO', attack('page2')) },
+      tokens: ['group', 'name', 'value', 'type'].map((k) => ({ group: 'Color', name: 'n', value: '#123456', type: 'color', cssVar: `--tok-${k}`, [k]: `"'>${attack(k)}` }))
+    })
+  },
+  launch: 'Alpha'
+}, async (p) => {
+  await goHome(p);
+  await p.run((html) => window.__paperBridge.receiveProjectsList(JSON.stringify([{ name: 'Shared', updatedAt: 1, previewHtml: html }])), artboard('ONE', attack('home')));
+  assert.equal(await p.run(() => document.querySelectorAll('.saved-live-world .paper-artboard').length > 0), true);
+  await openCard(p, 'Shared');
+  assert.equal(await p.run(() => document.querySelectorAll('#canvasWorld [data-node-id="ab-ONE"] img').length), 1);
+  await p.run(() => window.__paperApp.switchPage('p2'));
+  assert.equal(await p.run(() => document.querySelectorAll('#canvasWorld [data-node-id="ab-TWO"] img').length), 1);
+  await settle();
+  assert.equal(await ran(p), null);
+  assert.doesNotMatch(await p.run(() => document.getElementById('canvasWorld').innerHTML), /onerror|<script|javascript:/);
+});
+
+flow('the app\'s own artboards, shaders, comments and photos reopen exactly as saved', {}, async (p) => {
+  const diffs = await p.run(() => {
+    const { scene } = window.__paperApp;
+    const out = [];
+    const check = (label) => { const html = scene.serialize(); if (scene.sanitizeSavedHtml(html) !== html) out.push(label); };
+    check('workspace');
+    scene.addCommentPin(10, 10, scene.selectedEl);
+    scene.insertImageDataURL('data:image/jpeg;base64,/9j/4AAQSkZJRg==');
+    ['plant-card', 'shader-tile', 'button-pill', 'flex-row'].forEach((kind) => scene.insertComponent(kind));
+    check('inserted');
+    scene.seedShaderKitPage();
+    check('shader kit');
+    return out;
+  });
+  assert.deepEqual(diffs, []);
+});
+
+flow('elements that parse differently once inserted are removed', {}, async (p) => {
+  const html = await p.run((raw) => window.__paperApp.scene.sanitizeHtml(raw), ['noscript', 'noembed', 'noframes', 'xmp', 'template']
+    .map((t) => `<${t}><p title="</${t}><img src=x onerror=alert(1)>">x</p></${t}>`).join('') + '<b>kept</b>');
+  assert.doesNotMatch(html, /<(noscript|noembed|noframes|xmp|template)/);
+  assert.match(html, /<b>kept<\/b>/);
+});
+
+// ─── Theme tokens ────────────────────────────────────────────────────────────
+
+const brand = { group: 'Color', name: 'color-brand', cssVar: '--tok-primary', value: '#FF0000', type: 'color' };
+const primary = (p) => p.run(() => document.documentElement.style.getPropertyValue('--tok-primary'));
+
+flow('theme tokens stay with their project', { disk: { Alpha: project('Alpha', 'A', { tokens: [brand] }), Beta: project('Beta', 'B') }, launch: 'Alpha' }, async (p) => {
+  assert.equal(await primary(p), '#FF0000');
+  await goHome(p);
+  await openCard(p, 'Beta');
+  assert.equal(await primary(p), '#679EEE');
+  assert.doesNotMatch(await p.run(() => document.getElementById('tokenGroups').textContent), /color-brand/);
+  await writeHtml(p, 'x', 'EDIT');
+  await waitSaved(p, 'Beta', 'EDIT');
+  assert.doesNotMatch(await stateOf(p, 'Beta'), /color-brand/);
+  await goHome(p);
+  await openCard(p, 'Alpha');
+  assert.equal(await primary(p), '#FF0000');
+});
+
+// ─── Agent calls that can't work ─────────────────────────────────────────────
+
+flow('agent styles and shaders that would do nothing are refused, and valid ones apply', { disk: { Alpha: project('Alpha', 'A') }, launch: 'Alpha' }, async (p) => {
+  const styles = (s) => p.run((v) => window.__paperBridge.mcpUpdateStyles('ab-A', v), s);
+  const shader = (s) => p.run((v) => window.__paperBridge.mcpApplyShader('ab-A', v), s);
+  const css = () => p.run(() => document.querySelector('[data-node-id="ab-A"]').getAttribute('style'));
+  const before = await css();
+  assert.match(await styles({ gap: 12, color: 'red' }), /gap: 12/);
+  assert.match(await styles({ backgroundColour: 'red' }), /backgroundColour/);
+  assert.match(await styles({ cssText: 'color:red' }), /cssText/);
+  assert.match(await styles({ length: 3 }), /length/);
+  assert.match(await styles({}), /No styles/);
+  assert.match(await shader('nope'), /Unknown shader "nope".*god-rays/);
+  assert.equal(await css(), before);
+  assert.equal(await p.run(() => window.__paperApp.scene.undoStack.length), 0);
+
+  assert.equal(await styles({ backgroundColor: 'rgb(1, 2, 3)', 'border-radius': '20px', '--gap': '4px', gap: 'var(--gap)', opacity: 0.5, webkitMaskImage: 'none', cssFloat: 'left' }), true);
+  assert.match(await css(), /background-color: rgb\(1, 2, 3\); border-radius: 20px; --gap: 4px; gap: var\(--gap\); opacity: 0.5;.*float: left/);
+  assert.equal(await styles({ opacity: '', cssFloat: null }), true);
+  assert.doesNotMatch(await css(), /opacity|float/);
+  assert.equal(await shader('god-rays'), true);
+  assert.equal(await shader('none'), true);
+});

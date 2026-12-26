@@ -4,8 +4,8 @@
  * WebGL2 Shader Loop, Dual-Metric Telemetry, and window.__paperBridge for iPadOS Metal host.
  */
 
-import { PaperShaderEngine } from './shaders/gl-engine.js';
-import { PaperScene, remapSvgIds } from './scene.js';
+import { PaperShaderEngine, SHADER_TYPES } from './shaders/gl-engine.js';
+import { PaperScene, applyStyles, invalidStyles } from './scene.js';
 import { PencilTools } from './tools.js';
 import { escapeHtml, extractSelectionColors, rgbToHex, serializeCode } from './codegen.js';
 
@@ -252,6 +252,8 @@ class PaperApp {
     document.getElementById('multiSelectBar')?.classList.add('hidden');
     this._lastSavedDocName = name;
     this.#setDocTitle(name);
+    this.scene.setTokens();
+    this.renderThemeTokens();
     this.pageSnapshots = {};
     this.activePage = activePage;
     this.#rebuildPagesList(null);
@@ -416,6 +418,10 @@ class PaperApp {
     if (!isObject(data) || !isObject(data.pages)) return false;
     const name = String(diskName || data.name || '').trim();
     if (!name) return false;
+    const pages = Object.fromEntries(Object.entries(data.pages)
+      .filter(([, html]) => typeof html === 'string')
+      .map(([id, html]) => [id, this.scene.sanitizeSavedHtml(html)]));
+    if (Object.values(pages).includes(null)) return false;
 
     const prevAllow = this._allowAutoSave;
     this._allowAutoSave = false;
@@ -423,14 +429,13 @@ class PaperApp {
       this.#beginProject(name, typeof data.activePage === 'string' ? data.activePage : 'page1');
       if (data.theme) document.body.dataset.theme = data.theme;
       const tokens = Array.isArray(data.tokens)
-        ? data.tokens.filter((t) => isObject(t) && typeof t.cssVar === 'string' && typeof t.value === 'string')
+        ? data.tokens.filter((t) => isObject(t) && ['group', 'name', 'type', 'value'].every((k) => typeof t[k] === 'string') && /^--tok-/.test(t.cssVar))
         : [];
       if (tokens.length) {
-        this.scene.tokens = tokens;
-        this.scene.applyTokenVars();
+        this.scene.setTokens(tokens);
         this.renderThemeTokens();
       }
-      this.pageSnapshots = data.pages;
+      this.pageSnapshots = pages;
       this.#rebuildPagesList(data.pageMeta);
       // Explicitly allow empty-string pages AND clear stale DOM if activePage key is missing
       if (typeof this.pageSnapshots[this.activePage] !== 'string') this.pageSnapshots[this.activePage] = '';
@@ -904,8 +909,8 @@ class PaperApp {
         const wrap = container.querySelector(`[data-live-prev-idx="${idx}"]`);
         const world = wrap?.querySelector('.saved-live-world');
         if (!wrap || !world) return;
-        world.innerHTML = p.previewHtml;
-        remapSvgIds(world); // Hidden previews must not capture the editor's url(#id) references
+        // Also renames SVG ids, so hidden previews can't capture the editor's url(#id) references
+        world.innerHTML = this.scene.sanitizeSavedHtml(p.previewHtml) ?? '';
         world.querySelectorAll('.comment-pin').forEach((el) => el.remove());
         world.querySelectorAll('canvas.paper-gl-canvas').forEach((c) => {
           c.style.background = 'repeating-linear-gradient(96deg, rgba(255,255,255,0.14) 0 3px, rgba(0,0,0,0.22) 3px 9px), radial-gradient(circle at 30% 45%, #EB6B47, transparent 60%), radial-gradient(circle at 75% 58%, #4C8EEF, transparent 60%), #18181A';
@@ -1118,12 +1123,12 @@ class PaperApp {
     document.getElementById('tokenCountLbl').textContent = `${this.scene.tokens.length} tokens`;
     wrap.innerHTML = [...groups.entries()].map(([gName, list]) => `
       <div>
-        <div class="tok-group-title">${gName}</div>
+        <div class="tok-group-title">${escapeHtml(gName)}</div>
         ${list.map((t) => `
-          <div class="tok-row" data-tok-val="${t.value}" data-tok-type="${t.type}">
-            ${t.type === 'color' ? `<span class="tok-swatch" style="background:${t.value}"></span>` : ''}
-            <span>${t.name}</span>
-            <span class="tok-val">${t.value}</span>
+          <div class="tok-row" data-tok-val="${escapeHtml(t.value)}" data-tok-type="${escapeHtml(t.type)}">
+            ${t.type === 'color' ? `<span class="tok-swatch" style="background:${escapeHtml(t.value)}"></span>` : ''}
+            <span>${escapeHtml(t.name)}</span>
+            <span class="tok-val">${escapeHtml(t.value)}</span>
           </div>
         `).join('')}
       </div>
@@ -1133,9 +1138,9 @@ class PaperApp {
     const drop = document.getElementById('colorTokenDropdown');
     const colorToks = this.scene.tokens.filter((t) => t.type === 'color');
     drop.innerHTML = colorToks.map((t) => `
-      <button class="td-item" data-apply-hex="${t.value}">
-        <span class="td-sw" style="background:${t.value}"></span>
-        <span>${t.name.replace('color-', '')}</span>
+      <button class="td-item" data-apply-hex="${escapeHtml(t.value)}">
+        <span class="td-sw" style="background:${escapeHtml(t.value)}"></span>
+        <span>${escapeHtml(t.name.replace('color-', ''))}</span>
       </button>
     `).join('');
     drop.querySelectorAll('.td-item').forEach((b) => {
@@ -2896,8 +2901,11 @@ class PaperApp {
         const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(nodeId)) : String(nodeId).replace(/"/g, '\\"');
         const el = this.worldEl.querySelector(`[data-node-id="${esc}"]`);
         if (!el) return false;
+        if (!Object.keys(styles).length) return 'Nothing was changed. No styles were given.';
+        const invalid = invalidStyles(styles);
+        if (invalid.length) return `Nothing was changed. Not valid CSS here: ${invalid.join('; ')}`;
         this.scene.snapshot();
-        Object.assign(el.style, styles);
+        applyStyles(el, styles);
         this.scene.select(el);
         const traceCard = document.getElementById('mcpTraceCard');
         const head = traceCard?.querySelector('.mcp-trace-head span');
@@ -2916,6 +2924,9 @@ class PaperApp {
         const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(nodeId)) : String(nodeId).replace(/"/g, '\\"');
         const el = this.worldEl.querySelector(`[data-node-id="${esc}"]`);
         if (!el) return false;
+        if (shader !== 'none' && !SHADER_TYPES.includes(shader)) {
+          return `Nothing was changed. Unknown shader "${shader}". Use one of: ${SHADER_TYPES.join(', ')}, none`;
+        }
         this.scene.applyShaderToNode(el, shader, angle, tilt);
         this.scene.select(el);
         const traceCard = document.getElementById('mcpTraceCard');
