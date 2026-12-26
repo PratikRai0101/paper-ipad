@@ -12,6 +12,35 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+export function escapeJsxText(str) {
+  return escapeHtml(str).replace(/[{}]/g, (ch) => (ch === '{' ? "{'{'}" : "{'}'}"));
+}
+
+/**
+ * Strict URL scheme allowlist for HTML sanitization.
+ * Decodes numeric HTML entities and strips all ASCII control characters & whitespace
+ * so bypasses like `java&#9;script:alert(1)` or `java\nscript:` are rejected.
+ */
+export function isSafeUrl(rawVal) {
+  if (rawVal == null) return true;
+  const decoded = String(rawVal)
+    .replace(/&#x([0-9a-fA-F]+);?/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16) || 0))
+    .replace(/&#([0-9]+);?/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10) || 0));
+  const cleaned = decoded.replace(/[\u0000-\u0020\u007f]+/g, '').toLowerCase();
+  if (!cleaned) return true;
+  if (cleaned.startsWith('#') || cleaned.startsWith('/') || cleaned.startsWith('./') || cleaned.startsWith('../')) {
+    return !cleaned.startsWith('//');
+  }
+  const schemeMatch = cleaned.match(/^([a-z][a-z0-9+.-]*):/);
+  if (!schemeMatch) return true; // Relative path without a scheme
+  const scheme = schemeMatch[1];
+  if (scheme === 'http' || scheme === 'https' || scheme === 'mailto' || scheme === 'tel') return true;
+  if (scheme === 'data') {
+    return /^data:image\/(png|jpeg|jpg|gif|webp|avif);base64,/i.test(cleaned);
+  }
+  return false;
+}
+
 export function rgbToHex(rgbStr) {
   if (!rgbStr || rgbStr === 'transparent' || rgbStr === 'rgba(0, 0, 0, 0)') return null;
   const m = rgbStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
@@ -97,21 +126,50 @@ function tailwindFromStyle(el) {
   return cls.join(' ');
 }
 
+const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'meta', 'link', 'source', 'area', 'base', 'col', 'embed', 'param', 'track', 'wbr']);
+
 function serializeJsxNode(el, depth = 0) {
   const pad = '  '.repeat(depth);
   const tag = el.tagName.toLowerCase();
   const cls = tailwindFromStyle(el);
-  const clsAttr = cls ? ` className="${cls}"` : '';
-  const shaderLine = el.dataset.shader
-    ? `\n${pad}  <PaperShader type="${el.dataset.shader}" angle={${el.dataset.shaderAngle || 132}} tilt={${el.dataset.shaderTilt || 58}} />`
-    : '';
-  const children = [...el.children].filter((c) => !c.classList.contains('ab-label') && c.tagName !== 'CANVAS' && !c.dataset.shaderChip);
-  if (!children.length && !shaderLine) {
-    const txt = (el.textContent || '').trim();
-    return `${pad}<${tag}${clsAttr}>${escapeHtml(txt)}</${tag}>`;
+  const attrs = [];
+  if (cls) attrs.push(`className="${cls}"`);
+  const href = el.getAttribute?.('href');
+  if (href && isSafeUrl(href)) attrs.push(`href="${escapeHtml(href)}"`);
+  const src = el.getAttribute?.('src');
+  if (src && isSafeUrl(src)) attrs.push(`src="${escapeHtml(src)}"`);
+  const alt = el.getAttribute?.('alt');
+  if (tag === 'img' && alt != null) attrs.push(`alt="${escapeHtml(alt)}"`);
+  const attrStr = attrs.length ? ` ${attrs.join(' ')}` : '';
+
+  if (VOID_TAGS.has(tag)) {
+    return `${pad}<${tag}${attrStr} />`;
   }
-  const inner = children.map((c) => serializeJsxNode(c, depth + 1)).join('\n');
-  return `${pad}<${tag}${clsAttr}>${shaderLine}${inner ? `\n${inner}` : ''}\n${pad}</${tag}>`;
+
+  const shaderLine = el.dataset?.shader
+    ? `${pad}  <PaperShader type="${escapeHtml(el.dataset.shader)}" angle={${el.dataset.shaderAngle || 132}} tilt={${el.dataset.shaderTilt || 58}} />`
+    : '';
+
+  const parts = [];
+  if (shaderLine) parts.push(shaderLine);
+  const childNodes = [...(el.childNodes || [])];
+  for (const node of childNodes) {
+    if (node.nodeType === 3) {
+      const txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt) parts.push(`${pad}  ${escapeJsxText(txt)}`);
+    } else if (node.nodeType === 1) {
+      if (node.classList?.contains('ab-label') || node.tagName === 'CANVAS' || node.dataset?.shaderChip) continue;
+      parts.push(serializeJsxNode(node, depth + 1));
+    }
+  }
+
+  if (!parts.length) {
+    return `${pad}<${tag}${attrStr} />`;
+  }
+  if (parts.length === 1 && !parts[0].trimStart().startsWith('<')) {
+    return `${pad}<${tag}${attrStr}>${parts[0].trim()}</${tag}>`;
+  }
+  return `${pad}<${tag}${attrStr}>\n${parts.join('\n')}\n${pad}</${tag}>`;
 }
 
 export function serializeCode(el, mode = 'tailwind') {
@@ -158,8 +216,17 @@ export function serializeCode(el, mode = 'tailwind') {
 
   if (mode === 'html') {
     const clone = el.cloneNode(true);
-    clone.querySelectorAll('.ab-label').forEach((n) => n.remove());
-    return `<!doctype html>\n<!-- Plain .html source for ${label.replace(/--/g, '')} -->\n${clone.outerHTML}`;
+    clone.querySelectorAll('.ab-label, canvas.paper-gl-canvas').forEach((n) => n.remove());
+    clone.querySelectorAll('[data-shader]').forEach((n) => {
+      if (!n.style.background) {
+        n.style.background = 'linear-gradient(135deg, #243b6b 0%, #81ACEC 48%, #e6a17a 100%)';
+      }
+    });
+    if (clone.dataset?.shader && !clone.style.background) {
+      clone.style.background = 'linear-gradient(135deg, #243b6b 0%, #81ACEC 48%, #e6a17a 100%)';
+    }
+    const baseStyle = '<style>:root{--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;--font-serif:"New York","Georgia",serif;--font-mono:"SF Mono",ui-monospace,Menlo,monospace;}</style>';
+    return `<!doctype html>\n<!-- Plain .html source for ${label.replace(/--/g, '')} -->\n${baseStyle}\n${clone.outerHTML}`;
   }
 
   return serializeJsxNode(el, 0);

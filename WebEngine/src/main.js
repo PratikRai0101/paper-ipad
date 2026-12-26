@@ -60,7 +60,7 @@ class PaperApp {
   }
 
   #scheduleAutoSave() {
-    if (!this._allowAutoSave) return;
+    if (!this._allowAutoSave || this._renamingDoc) return;
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => {
       const name = document.getElementById('docName')?.textContent?.trim() || 'Barley';
@@ -896,7 +896,7 @@ class PaperApp {
 
     unEl.classList.add('hidden');
     selEl.classList.remove('hidden');
-    headerLeft.innerHTML = `<span class="insp-doc-label">${sel.dataset.label || 'Document'}</span>`;
+    headerLeft.innerHTML = `<span class="insp-doc-label">${escapeHtml(sel.dataset.label || 'Document')}</span>`;
 
     const cs = getComputedStyle(sel);
     document.getElementById('inpX').value = Math.round(parseFloat(sel.style.left) || 0);
@@ -1145,28 +1145,46 @@ class PaperApp {
       this.showToast(`Created "${name}"`);
     });
 
-    // Rename project in-place on disk instead of leaving an orphaned duplicate
+    // Rename project in-place on disk (pauses autosave while typing and reverts on collision/invalid name)
     const docNameEl = document.getElementById('docName');
     if (docNameEl) {
       this._lastSavedDocName = docNameEl.textContent?.trim() || 'Barley';
+      docNameEl.addEventListener('focus', () => {
+        this._renamingDoc = true;
+        clearTimeout(this._saveTimer);
+      });
       docNameEl.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
           docNameEl.blur();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          docNameEl.textContent = this._lastSavedDocName || 'Barley';
+          docNameEl.blur();
         }
       });
       docNameEl.addEventListener('blur', () => {
-        const nextName = docNameEl.textContent?.trim() || 'Untitled';
-        docNameEl.textContent = nextName;
-        const prevName = this._lastSavedDocName;
-        if (prevName && prevName !== nextName) {
-          this._lastSavedDocName = nextName;
-          window.webkit?.messageHandlers?.paperNative?.postMessage({
-            type: 'renameProject',
-            oldName: prevName,
-            newName: nextName
-          });
-          this.#saveCurrentProjectNow();
+        this._renamingDoc = false;
+        const prevName = this._lastSavedDocName || 'Barley';
+        const rawNext = docNameEl.textContent?.trim() || '';
+        // Reject blank, ".", "..", dot-only, or slashes locally before sending to native
+        if (!rawNext || rawNext === '.' || rawNext === '..' || /^\.+$/.test(rawNext) || /[/\\]/.test(rawNext)) {
+          docNameEl.textContent = prevName;
+          if (rawNext) this.showToast(`Invalid project name "${rawNext}"`);
+          return;
+        }
+        docNameEl.textContent = rawNext;
+        if (prevName !== rawNext) {
+          if (this.isNativeHost) {
+            window.webkit?.messageHandlers?.paperNative?.postMessage({
+              type: 'renameProject',
+              oldName: prevName,
+              newName: rawNext
+            });
+          } else {
+            this._lastSavedDocName = rawNext;
+            this.#saveCurrentProjectNow();
+          }
         }
       });
     }
@@ -1251,6 +1269,7 @@ class PaperApp {
       document.getElementById('inpPageBgHex').value = pageHex;
       document.getElementById('inpPageBgColor').value = `#${pageHex}`;
       window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'themeChanged', theme: next });
+      this.#scheduleAutoSave();
     };
     document.getElementById('btnTheme').addEventListener('click', toggleTheme);
     document.getElementById('btnHomeTheme').addEventListener('click', toggleTheme);
@@ -1646,6 +1665,7 @@ class PaperApp {
     document.getElementById('textAlignSeg').addEventListener('click', (e) => {
       const b = e.target.closest('[data-talign]');
       if (!b || !this.scene.selectedEl) return;
+      this.scene.snapshot();
       document.querySelectorAll('#textAlignSeg button').forEach((x) => x.classList.toggle('active', x === b));
       this.scene.selectedEl.style.textAlign = b.dataset.talign;
       this.onSceneMutated();
@@ -1655,6 +1675,7 @@ class PaperApp {
     document.getElementById('shadowPresetSeg').addEventListener('click', (e) => {
       const b = e.target.closest('[data-shadow]');
       if (!b || !this.scene.selectedEl) return;
+      this.scene.snapshot();
       document.querySelectorAll('#shadowPresetSeg button').forEach((x) => x.classList.toggle('active', x === b));
       const map = {
         none: 'none',
@@ -1747,6 +1768,7 @@ class PaperApp {
       const b = e.target.closest('[data-align]');
       const sel = this.scene.selectedEl;
       if (!b || !sel) return;
+      this.scene.snapshot();
       const [ai, jc] = b.dataset.align.split(',');
       document.querySelectorAll('#alignMatrix button').forEach((x) => x.classList.toggle('active', x === b));
       sel.style.display = 'flex';
@@ -1800,11 +1822,21 @@ class PaperApp {
         this.scene.applyShaderToNode(this.scene.selectedEl, b.dataset.stype, Number(document.getElementById('inpShaderAngle').value || 132), Number(document.getElementById('inpShaderTilt').value || 58));
       }
     });
+    let shaderUndoTimer = null;
+    const snapShaderOnce = () => {
+      if (!shaderUndoTimer) this.scene.snapshot();
+      clearTimeout(shaderUndoTimer);
+      shaderUndoTimer = setTimeout(() => { shaderUndoTimer = null; }, 500);
+    };
     document.getElementById('inpShaderAngle').addEventListener('input', (e) => {
-      if (this.scene.selectedEl) this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(e.target.value), 90 - Number(document.getElementById('inpShaderTilt').value || 50) * 0.75);
+      if (!this.scene.selectedEl) return;
+      snapShaderOnce();
+      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(e.target.value), 90 - Number(document.getElementById('inpShaderTilt').value || 50) * 0.75);
     });
     document.getElementById('inpShaderTilt').addEventListener('input', (e) => {
-      if (this.scene.selectedEl) this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(document.getElementById('inpShaderAngle').value || 132), 90 - Number(e.target.value) * 0.75);
+      if (!this.scene.selectedEl) return;
+      snapShaderOnce();
+      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(document.getElementById('inpShaderAngle').value || 132), 90 - Number(e.target.value) * 0.75);
     });
     // Custom Shader Speed (0.0x paused -> 2.5x turbo) & Color Tint Swatches
     const getActiveShaderWrap = () => this.scene.selectedEl?.closest('[data-shader]') || this.worldEl.querySelector('[data-shader]');
@@ -1814,6 +1846,7 @@ class PaperApp {
       const wrap = getActiveShaderWrap();
       const canvas = wrap?.querySelector(':scope > canvas.paper-gl-canvas');
       if (wrap && canvas) {
+        snapShaderOnce();
         wrap.dataset.shaderSpeed = String(spd);
         this.shaderEngine.update(canvas, { speed: spd });
         this.#scheduleAutoSave();
@@ -1823,6 +1856,7 @@ class PaperApp {
       const wrap = getActiveShaderWrap();
       const canvas = wrap?.querySelector(':scope > canvas.paper-gl-canvas');
       if (!wrap || !canvas) return;
+      snapShaderOnce();
       wrap.dataset.shaderTint = hex === 'default' ? '' : hex;
       this.shaderEngine.update(canvas, { tintHex: hex });
       this.tools.emitAudio('snap');
@@ -1906,16 +1940,21 @@ class PaperApp {
         sel.removeAllRanges();
         sel.addRange(range);
       } catch {}
+      const onKeyDown = (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          el.blur();
+        }
+      };
       const finish = () => {
         el.removeAttribute('contenteditable');
         delete el.dataset.inlineEditing;
         el.removeEventListener('blur', finish);
+        el.removeEventListener('keydown', onKeyDown);
         this.onSceneMutated();
       };
       el.addEventListener('blur', finish);
-      el.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape') { ev.preventDefault(); el.blur(); }
-      }, { once: true });
+      el.addEventListener('keydown', onKeyDown);
     };
 
     // Synchronous click handler for Edit button (guarantees iPadOS WebKit keyboard activation)
@@ -2568,6 +2607,18 @@ class PaperApp {
       },
       finishCapture: () => {
         this.stageEl.classList.remove('capturing-thumb');
+      },
+      renameSucceeded: (newName) => {
+        this._lastSavedDocName = newName;
+        const el = document.getElementById('docName');
+        if (el) el.textContent = newName;
+        this.#saveCurrentProjectNow();
+      },
+      renameFailed: (oldName, err) => {
+        this._lastSavedDocName = oldName;
+        const el = document.getElementById('docName');
+        if (el) el.textContent = oldName;
+        this.showToast(err || 'Rename failed');
       },
       openNewProject: (name) => {
         this.scene.clearHistory();

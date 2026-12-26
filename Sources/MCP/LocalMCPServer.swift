@@ -16,6 +16,7 @@ final class LocalMCPServer {
     private let queue = DispatchQueue(label: "com.pratikrai.paperpad.mcp", qos: .userInitiated)
     private let mcpSessionId = UUID().uuidString.lowercased()
     private let maxBodyBytes = 4 * 1024 * 1024
+    private var artboardSeq: Int = 0
     private(set) var isListening: Bool = false
 
     var onStateChanged: ((_ isLive: Bool, _ endpointURL: String) -> Void)?
@@ -92,17 +93,16 @@ final class LocalMCPServer {
 
     private func sendJSON(_ connection: NWConnection, status: String = "200 OK", body: String) {
         let bodyData = Data(body.utf8)
-        let http = """
-        HTTP/1.1 \(status)\r
-        Content-Type: application/json\r
-        Mcp-Session-Id: \(mcpSessionId)\r
-        Access-Control-Allow-Methods: GET, POST, OPTIONS\r
-        Access-Control-Allow-Headers: Content-Type, Accept, Authorization, Mcp-Session-Id\r
-        Content-Length: \(bodyData.count)\r
-        Connection: close\r
-        \r
-        """
-        var packet = Data(http.utf8)
+        let headers = [
+            "HTTP/1.1 \(status)",
+            "Content-Type: application/json",
+            "Mcp-Session-Id: \(mcpSessionId)",
+            "Access-Control-Allow-Methods: GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers: Content-Type, Accept, Authorization, Mcp-Session-Id",
+            "Content-Length: \(bodyData.count)",
+            "Connection: close"
+        ].joined(separator: "\r\n") + "\r\n\r\n"
+        var packet = Data(headers.utf8)
         packet.append(bodyData)
         connection.send(content: packet, completion: .contentProcessed { _ in
             connection.cancel()
@@ -301,7 +301,9 @@ final class LocalMCPServer {
                 sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Missing html"}"#)
                 return
             }
-            let id = (json["id"] as? String) ?? "mcp-\(Int(Date().timeIntervalSince1970))"
+            artboardSeq += 1
+            let id = (json["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                ?? "mcp-\(Int(Date().timeIntervalSince1970))-\(artboardSeq)"
             let name = (json["name"] as? String) ?? "MCP Artboard"
             DispatchQueue.main.async { self.onWriteHTML?(id, name, html) }
             sendJSON(connection, body: encodeJSON(["ok": true, "action": "write_html", "id": id]))
@@ -380,6 +382,9 @@ final class LocalMCPServer {
 
         case "notifications/initialized":
             sendJSON(connection, status: "202 Accepted", body: "{}")
+
+        case "ping":
+            sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": [:]]))
 
         case "tools/list":
             let tools: [[String: Any]] = [
@@ -461,7 +466,9 @@ final class LocalMCPServer {
                     }
                 }
             case "paper_write_html":
-                let artId = (args["id"] as? String) ?? "mcp-\(Int(Date().timeIntervalSince1970))"
+                artboardSeq += 1
+                let artId = (args["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? "mcp-\(Int(Date().timeIntervalSince1970))-\(artboardSeq)"
                 let name = (args["name"] as? String) ?? "MCP Artboard"
                 let html = (args["html"] as? String) ?? "<div>Empty</div>"
                 DispatchQueue.main.async { self.onWriteHTML?(artId, name, html) }

@@ -6,6 +6,8 @@
  * - Live MCP HTML artboard ingestion (Napkin-style plain .html files)
  */
 
+import { isSafeUrl } from './codegen.js';
+
 export const DEFAULT_TOKENS = [
   { group: 'Color', name: 'color-background', cssVar: '--tok-bg', value: '#FFFFFF', type: 'color' },
   { group: 'Color', name: 'color-surface', cssVar: '--tok-surface', value: '#F7F7F6', type: 'color' },
@@ -353,19 +355,21 @@ export class PaperScene {
     return node;
   }
 
-  /** Strips scripts, embeds, inline event handlers (on*=), and javascript: URLs before DOM ingestion */
+  /** Strips scripts, styles, embeds, inline event handlers (on*=), srcdoc, and unsafe URL schemes before DOM ingestion */
   sanitizeHtml(rawHtml) {
     const tpl = document.createElement('template');
     tpl.innerHTML = String(rawHtml || '');
-    const blockedTags = 'script,iframe,object,embed,applet,link,meta,base,form';
+    const blockedTags = 'script,style,iframe,object,embed,applet,link,meta,base,form';
     tpl.content.querySelectorAll(blockedTags).forEach((el) => el.remove());
+    const urlAttrs = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'background']);
     const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_ELEMENT);
     let node;
     while ((node = walker.nextNode())) {
       for (const attr of [...node.attributes]) {
         const name = attr.name.toLowerCase();
-        const val = (attr.value || '').trim().toLowerCase();
-        if (name.startsWith('on') || val.startsWith('javascript:') || val.startsWith('vbscript:') || (name === 'href' && val.startsWith('data:text/html'))) {
+        if (name.startsWith('on') || name === 'srcdoc') {
+          node.removeAttribute(attr.name);
+        } else if (urlAttrs.has(name) && !isSafeUrl(attr.value)) {
           node.removeAttribute(attr.name);
         }
       }

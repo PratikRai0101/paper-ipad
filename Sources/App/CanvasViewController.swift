@@ -564,7 +564,10 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             if let oldName = body["oldName"] as? String,
                let newName = body["newName"] as? String {
                 if let err = projectStore.renameProject(from: oldName, to: newName) {
-                    let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString(err)));"
+                    let js = "window.__paperBridge && window.__paperBridge.renameFailed(\(jsString(oldName)), \(jsString(err)));"
+                    webView.evaluateJavaScript(js, completionHandler: nil)
+                } else {
+                    let js = "window.__paperBridge && window.__paperBridge.renameSucceeded(\(jsString(newName)));"
                     webView.evaluateJavaScript(js, completionHandler: nil)
                 }
             }

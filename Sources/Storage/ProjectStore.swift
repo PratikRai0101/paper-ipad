@@ -12,11 +12,27 @@ final class ProjectStore {
         try? fm.createDirectory(at: rootDir, withIntermediateDirectories: true)
     }
 
-    func projectDir(named rawName: String) -> URL {
-        let safe = rawName
+    /// Validates and sanitizes a project folder name, strictly rejecting ".", "..", dot-only names, or path traversal.
+    func sanitizedFolderName(_ rawName: String) -> String? {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed == "." || trimmed == ".." || trimmed.contains("/") || trimmed.contains("\\") {
+            return nil
+        }
+        let safe = trimmed.replacingOccurrences(of: "[^A-Za-z0-9._ -]", with: "-", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "[^A-Za-z0-9._ -]", with: "-", options: .regularExpression)
-        let folder = safe.isEmpty ? "Untitled" : safe
+        guard !safe.isEmpty, safe != ".", safe != "..", !safe.allSatisfy({ $0 == "." }) else {
+            return nil
+        }
+        let candidate = rootDir.appendingPathComponent(safe, isDirectory: true).standardizedFileURL
+        guard candidate.deletingLastPathComponent() == rootDir.standardizedFileURL else {
+            return nil
+        }
+        return safe
+    }
+
+    func projectDir(named rawName: String) -> URL {
+        let folder = sanitizedFolderName(rawName) ?? "Untitled"
         let dir = rootDir.appendingPathComponent(folder, isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
@@ -51,9 +67,13 @@ final class ProjectStore {
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>\(projectName) — Exported from Paper for iPad</title>
           <style>
+            :root{--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;--font-serif:"New York","Georgia","Times New Roman",serif;--font-mono:"SF Mono",ui-monospace,Menlo,monospace;}
             *{box-sizing:border-box;margin:0;padding:0;}
-            body{margin:0;padding:32px;background:#EEEEEE;font-family:-apple-system,BlinkMacSystemFont,sans-serif;position:relative;min-height:100vh;}
+            body{margin:0;padding:32px;background:#EEEEEE;font-family:var(--font-sans);position:relative;min-height:100vh;}
             .paper-artboard{position:absolute;box-shadow:0 12px 32px rgba(0,0,0,0.08);}
+            .ab-label{display:none;}
+            [data-shader]{background:linear-gradient(135deg,#243b6b 0%,#81ACEC 48%,#e6a17a 100%) !important;}
+            [data-shader] canvas.paper-gl-canvas{display:none;}
           </style>
         </head>
         <body>
@@ -71,23 +91,29 @@ final class ProjectStore {
         }
     }
 
-    /// Renames a project folder on disk so renaming in the header doesn't leave an orphaned duplicate.
+    /// Renames a project folder on disk safely: rejects ".", "..", invalid names, and NEVER overwrites an existing project.
     @discardableResult
     func renameProject(from oldName: String, to newName: String) -> String? {
-        let safeOld = oldName.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "[^A-Za-z0-9._ -]", with: "-", options: .regularExpression)
-        let safeNew = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "[^A-Za-z0-9._ -]", with: "-", options: .regularExpression)
-        guard !safeOld.isEmpty, !safeNew.isEmpty, safeOld != safeNew else { return nil }
-        let oldDir = rootDir.appendingPathComponent(safeOld, isDirectory: true)
-        let newDir = rootDir.appendingPathComponent(safeNew, isDirectory: true)
+        guard let safeOld = sanitizedFolderName(oldName) else {
+            return "Invalid source project name."
+        }
+        guard let safeNew = sanitizedFolderName(newName) else {
+            return "Invalid project name \"\(newName)\"."
+        }
+        guard safeOld != safeNew else { return nil }
+        let oldDir = rootDir.appendingPathComponent(safeOld, isDirectory: true).standardizedFileURL
+        let newDir = rootDir.appendingPathComponent(safeNew, isDirectory: true).standardizedFileURL
+        guard oldDir.deletingLastPathComponent() == rootDir.standardizedFileURL,
+              newDir.deletingLastPathComponent() == rootDir.standardizedFileURL else {
+            return "Invalid project path."
+        }
+        if fm.fileExists(atPath: newDir.path) {
+            return "A project named \"\(safeNew)\" already exists."
+        }
         guard fm.fileExists(atPath: oldDir.path) else { return nil }
         do {
-            if fm.fileExists(atPath: newDir.path) {
-                try fm.removeItem(at: newDir)
-            }
             try fm.moveItem(at: oldDir, to: newDir)
-            UserDefaults.standard.set(newName, forKey: "paper.lastProject")
+            UserDefaults.standard.set(safeNew, forKey: "paper.lastProject")
             return nil
         } catch {
             return "Could not rename project: \(error.localizedDescription)"
@@ -110,7 +136,9 @@ final class ProjectStore {
     }
 
     func deleteProject(named projectName: String) {
-        let dir = projectDir(named: projectName)
+        guard let safe = sanitizedFolderName(projectName) else { return }
+        let dir = rootDir.appendingPathComponent(safe, isDirectory: true).standardizedFileURL
+        guard dir.deletingLastPathComponent() == rootDir.standardizedFileURL else { return }
         try? fm.removeItem(at: dir)
     }
 
