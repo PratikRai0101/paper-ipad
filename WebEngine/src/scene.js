@@ -124,7 +124,7 @@ export class PaperScene {
       padY: 18,
       gap: 14,
       innerHTML: `
-        <nav data-node-id="barley-nav" data-label="Nav Row" style="display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:11px;color:#44423C;">
+        <nav class="barley-nav" data-node-id="barley-nav" data-label="Nav Row" style="display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:11px;color:#44423C;">
           <div data-node-id="barley-links" data-label="Links" style="display:flex;gap:14px;">
             <span data-node-id="nav-pricing" data-label="Pricing">Pricing</span>
             <span data-node-id="nav-about" data-label="About">About</span>
@@ -139,15 +139,15 @@ export class PaperScene {
 
         <section data-node-id="barley-hero" data-label="Hero" style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:18px 16px;border-radius:10px;">
           <span data-node-id="hero-eyebrow" data-label="Announcement" style="font-size:10.5px;padding:3px 10px;border-radius:999px;border:1px solid rgba(0,0,0,0.12);background:rgba(255,255,255,0.55);color:#363530;">Introducing Barley Agents · Learn more ›</span>
-          <h1 data-node-id="hero-title" data-label="Heading" style="font-family:var(--font-serif);font-size:32px;font-weight:400;letter-spacing:-0.025em;line-height:1.06;color:#161614;">Writing that feels like thinking.</h1>
+          <h1 class="barley-h1" data-node-id="hero-title" data-label="Heading" style="font-family:var(--font-serif);font-size:32px;font-weight:400;letter-spacing:-0.025em;line-height:1.06;color:#161614;">Writing that feels like thinking.</h1>
           <p data-node-id="hero-sub" data-label="Subtitle" style="font-size:12px;color:#525049;max-width:320px;line-height:1.45;">A non-linear writing tool where AI is your personal editor. Explore ideas with branches and refine prose.</p>
-          <div data-node-id="hero-cta-row" data-label="CTA Row" style="display:flex;align-items:center;gap:10px;margin-top:4px;">
+          <div class="barley-cta-row" data-node-id="hero-cta-row" data-label="CTA Row" style="display:flex;align-items:center;gap:10px;margin-top:4px;">
             <button data-node-id="hero-primary-btn" data-label="Start free trial" style="border:none;padding:8px 16px;border-radius:999px;background:#1C1C1A;color:#F4F3EE;font-size:11.5px;font-weight:600;cursor:pointer;">Start free trial</button>
             <button data-node-id="hero-sec-btn" data-label="See how it works" style="border:1px solid rgba(0,0,0,0.18);padding:8px 14px;border-radius:999px;background:transparent;color:#1C1C1A;font-size:11.5px;font-weight:500;cursor:pointer;">See how it works →</button>
           </div>
         </section>
 
-        <div data-node-id="barley-sheet" data-label="Editor Preview" style="display:grid;grid-template-columns:1fr 1.2fr 0.85fr;gap:12px;padding:14px 16px;border-radius:10px;background:linear-gradient(180deg,#FBFBF8 0%,#F2F0E8 100%);border:1px solid rgba(0,0,0,0.08);font-size:10px;color:#5E5C54;line-height:1.45;">
+        <div class="barley-cols" data-node-id="barley-sheet" data-label="Editor Preview" style="display:grid;grid-template-columns:1fr 1.2fr 0.85fr;gap:12px;padding:14px 16px;border-radius:10px;background:linear-gradient(180deg,#FBFBF8 0%,#F2F0E8 100%);border:1px solid rgba(0,0,0,0.08);font-size:10px;color:#5E5C54;line-height:1.45;">
           <div data-node-id="sheet-col-1" data-label="Essay" style="display:flex;flex-direction:column;gap:4px;">
             <strong style="color:#1C1C1A;font-size:10.5px;">Keep your identity small</strong>
             <span>Real HTML, CSS Flexbox &amp; typography rendered natively on the canvas with zero translation loss.</span>
@@ -355,19 +355,20 @@ export class PaperScene {
     return node;
   }
 
-  /** Strips scripts, styles, embeds, inline event handlers (on*=), srcdoc, and unsafe URL schemes before DOM ingestion */
+  /** Strips scripts, styles, SVG SMIL, embeds, event handlers, untrusted IDs/shader attrs, and unsafe URL schemes */
   sanitizeHtml(rawHtml) {
     const tpl = document.createElement('template');
     tpl.innerHTML = String(rawHtml || '');
-    const blockedTags = 'script,style,iframe,object,embed,applet,link,meta,base,form';
+    const blockedTags = 'script,style,iframe,object,embed,applet,link,meta,base,form,animate,set,animateTransform,animateMotion,discard,foreignObject';
     tpl.content.querySelectorAll(blockedTags).forEach((el) => el.remove());
     const urlAttrs = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'background']);
+    const blockedAttrs = new Set(['srcdoc', 'id', 'name', 'data-node-id', 'data-shader-angle', 'data-shader-tilt']);
     const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_ELEMENT);
     let node;
     while ((node = walker.nextNode())) {
       for (const attr of [...node.attributes]) {
         const name = attr.name.toLowerCase();
-        if (name.startsWith('on') || name === 'srcdoc') {
+        if (name.startsWith('on') || blockedAttrs.has(name)) {
           node.removeAttribute(attr.name);
         } else if (urlAttrs.has(name) && !isSafeUrl(attr.value)) {
           node.removeAttribute(attr.name);
@@ -380,7 +381,8 @@ export class PaperScene {
   /** Napkin-inspired MCP live HTML artboard ingestion (sanitized) */
   upsertHtmlArtboard(id, name, htmlString) {
     this.snapshot();
-    let ab = this.worldEl.querySelector(`[data-node-id="${id}"]`);
+    const safeSelectorId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(id)) : String(id).replace(/"/g, '\\"');
+    let ab = this.worldEl.querySelector(`[data-node-id="${safeSelectorId}"]`);
     if (!ab) {
       const count = this.worldEl.querySelectorAll('.paper-artboard').length;
       ab = this.#createArtboard({
@@ -406,9 +408,9 @@ export class PaperScene {
     return ab;
   }
 
-  applyShaderToNode(el, shaderType, angle = 132, tilt = 58) {
+  applyShaderToNode(el, shaderType, angle = 132, tilt = 58, skipSnapshot = false) {
     if (!el) return;
-    this.snapshot();
+    if (!skipSnapshot) this.snapshot();
     el.dataset.shader = shaderType;
     el.dataset.shaderAngle = String(Math.round(angle));
     el.dataset.shaderTilt = String(Math.round(tilt));
@@ -580,7 +582,12 @@ export class PaperScene {
   }
 
   addCommentPin(worldX, worldY, targetNode) {
-    const num = this.worldEl.querySelectorAll('.comment-pin').length + 1;
+    this.snapshot();
+    let maxNum = 0;
+    this.worldEl.querySelectorAll('.comment-pin').forEach((p) => {
+      maxNum = Math.max(maxNum, Number(p.dataset.commentPin) || 0);
+    });
+    const num = maxNum + 1;
     const pin = document.createElement('div');
     pin.className = 'comment-pin';
     pin.dataset.commentPin = String(num);
@@ -619,7 +626,7 @@ export class PaperScene {
     const walk = (el, depth = 0) => {
       const out = [];
       for (const child of el.children) {
-        if (child.classList.contains('ab-label') || child.tagName === 'CANVAS' || child.tagName === 'BR') continue;
+        if (child.classList.contains('ab-label') || child.classList.contains('comment-pin') || child.tagName === 'CANVAS' || child.tagName === 'BR') continue;
         if (!child.dataset.label && !child.classList.contains('paper-artboard') && child.children.length === 0) continue;
         if (!child.dataset.nodeId) child.dataset.nodeId = nextId(child.tagName.toLowerCase());
         const cs = getComputedStyle(child);

@@ -16,11 +16,14 @@ final class LocalMCPServer {
     private let queue = DispatchQueue(label: "com.pratikrai.paperpad.mcp", qos: .userInitiated)
     private let mcpSessionId = UUID().uuidString.lowercased()
     private let maxBodyBytes = 4 * 1024 * 1024
+    private let maxUnauthBodyBytes = 8 * 1024
+    private let maxConcurrentConnections = 32
+    private var activeConnections: Int = 0
     private var artboardSeq: Int = 0
     private(set) var isListening: Bool = false
 
     var onStateChanged: ((_ isLive: Bool, _ endpointURL: String) -> Void)?
-    var onWriteHTML: ((_ id: String, _ name: String, _ html: String) -> Void)?
+    var onWriteHTML: ((_ id: String, _ name: String, _ html: String, _ completion: @escaping (Bool, String) -> Void) -> Void)?
     var onUpdateStyles: ((_ nodeId: String, _ stylesJSON: String, _ completion: @escaping (Bool, String) -> Void) -> Void)?
     var onApplyShader: ((_ nodeId: String, _ shader: String, _ angle: Double, _ tilt: Double, _ completion: @escaping (Bool, String) -> Void) -> Void)?
     var onGetTree: ((_ completion: @escaping (String) -> Void) -> Void)?
@@ -57,14 +60,14 @@ final class LocalMCPServer {
         }
 
         self.listener = listener
-        listener.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            guard let self, let listener, self.listener === listener else { return }
             switch state {
             case .ready:
                 self.isListening = true
                 let liveURL = self.currentEndpointURL
                 DispatchQueue.main.async { self.onStateChanged?(true, liveURL) }
-            case .failed, .cancelled:
+            case .waiting, .failed, .cancelled:
                 self.isListening = false
                 let url = self.currentEndpointURL
                 DispatchQueue.main.async { self.onStateChanged?(false, url) }
@@ -129,10 +132,20 @@ final class LocalMCPServer {
         return map
     }
 
-    /// Strict IPv4 validation — rejects DNS-rebinding hostnames like `10.evil.com` or `192.168.evil.com`.
+    /// Strict loopback / RFC1918 IPv4 & bracketed IPv6 loopback host validation — rejects DNS-rebinding hostnames like `10.evil.com`.
     private static func isStrictLocalOrPrivateHost(_ rawHost: String) -> Bool {
-        let bare = rawHost.components(separatedBy: ":").first?.lowercased() ?? ""
-        if bare == "localhost" || bare == "127.0.0.1" || bare == "[::1]" || bare == "::1" {
+        let trimmed = rawHost.trimmingCharacters(in: .whitespaces).lowercased()
+        let bare: String
+        if trimmed.hasPrefix("[") {
+            if let close = trimmed.firstIndex(of: "]") {
+                bare = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
+            } else {
+                return false
+            }
+        } else {
+            bare = trimmed.components(separatedBy: ":").first ?? ""
+        }
+        if bare == "localhost" || bare == "127.0.0.1" || bare == "::1" {
             return true
         }
         let parts = bare.split(separator: ".", omittingEmptySubsequences: false)
@@ -176,15 +189,40 @@ final class LocalMCPServer {
         return auth == "Bearer \(sessionToken)"
     }
 
-    /// Reads arbitrarily fragmented TCP chunks until full HTTP headers + `Content-Length` body are buffered.
+    /// Reads arbitrarily fragmented TCP chunks with connection cap, 15s idle timeout, and pre-auth body limits.
     private func handle(connection: NWConnection) {
+        if activeConnections >= maxConcurrentConnections {
+            connection.cancel()
+            return
+        }
+        activeConnections += 1
+        var released = false
+        let release = { [weak self] in
+            guard !released else { return }
+            released = true
+            self?.activeConnections = max(0, (self?.activeConnections ?? 1) - 1)
+        }
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .cancelled, .failed:
+                release()
+            default:
+                break
+            }
+        }
+        let timeoutItem = DispatchWorkItem { [weak connection] in
+            connection?.cancel()
+            release()
+        }
+        queue.asyncAfter(deadline: .now() + 15.0, execute: timeoutItem)
         connection.start(queue: queue)
-        receiveNextChunk(connection: connection, buffer: Data())
+        receiveNextChunk(connection: connection, buffer: Data(), timeoutItem: timeoutItem)
     }
 
-    private func receiveNextChunk(connection: NWConnection, buffer: Data) {
+    private func receiveNextChunk(connection: NWConnection, buffer: Data, timeoutItem: DispatchWorkItem) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
             guard let self else {
+                timeoutItem.cancel()
                 connection.cancel()
                 return
             }
@@ -193,6 +231,7 @@ final class LocalMCPServer {
                 acc.append(data)
             }
             if acc.count > self.maxBodyBytes + 32_768 {
+                timeoutItem.cancel()
                 self.sendJSON(connection, status: "413 Payload Too Large", body: #"{"ok":false,"error":"Request exceeds 4 MB limit"}"#)
                 return
             }
@@ -202,22 +241,42 @@ final class LocalMCPServer {
                 let headerData = acc[..<sepRange.lowerBound]
                 let bodyData = acc[sepRange.upperBound...]
                 guard let headerStr = String(data: headerData, encoding: .utf8) else {
+                    timeoutItem.cancel()
                     self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Malformed HTTP headers"}"#)
                     return
                 }
                 let headers = self.parseHeaders(from: headerStr)
-                let expectedLen = Int(headers["content-length"] ?? "0") ?? 0
-                if bodyData.count >= expectedLen || isComplete || error != nil {
+                let expectedLen = max(0, Int(headers["content-length"] ?? "0") ?? 0)
+                // Enforce strict body cap before buffering unauthenticated payloads (prevents LAN memory exhaustion)
+                let maxAllowed = self.isAuthorized(headers: headers) ? self.maxBodyBytes : self.maxUnauthBodyBytes
+                if expectedLen > maxAllowed || bodyData.count > maxAllowed {
+                    timeoutItem.cancel()
+                    let status = self.isAuthorized(headers: headers) ? "413 Payload Too Large" : "401 Unauthorized"
+                    self.sendJSON(connection, status: status, body: #"{"ok":false,"error":"Unauthorized or payload exceeds limit"}"#)
+                    return
+                }
+                if bodyData.count >= expectedLen {
+                    timeoutItem.cancel()
                     let exactBody = expectedLen > 0 ? Data(bodyData.prefix(expectedLen)) : Data(bodyData)
                     self.dispatchHTTPRequest(headerStr: headerStr, headers: headers, bodyData: exactBody, connection: connection)
                     return
                 }
+                if isComplete || error != nil {
+                    timeoutItem.cancel()
+                    self.sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Truncated HTTP body"}"#)
+                    return
+                }
+            } else if acc.count > 32_768 {
+                timeoutItem.cancel()
+                self.sendJSON(connection, status: "431 Request Header Fields Too Large", body: #"{"ok":false,"error":"Headers too large"}"#)
+                return
             } else if isComplete || error != nil {
+                timeoutItem.cancel()
                 connection.cancel()
                 return
             }
 
-            self.receiveNextChunk(connection: connection, buffer: acc)
+            self.receiveNextChunk(connection: connection, buffer: acc, timeoutItem: timeoutItem)
         }
     }
 
@@ -301,12 +360,23 @@ final class LocalMCPServer {
                 sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Missing html"}"#)
                 return
             }
+            guard let onWriteHTML = self.onWriteHTML else {
+                sendJSON(connection, status: "503 Service Unavailable", body: #"{"ok":false,"error":"Canvas not ready"}"#)
+                return
+            }
             artboardSeq += 1
             let id = (json["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 ?? "mcp-\(Int(Date().timeIntervalSince1970))-\(artboardSeq)"
             let name = (json["name"] as? String) ?? "MCP Artboard"
-            DispatchQueue.main.async { self.onWriteHTML?(id, name, html) }
-            sendJSON(connection, body: encodeJSON(["ok": true, "action": "write_html", "id": id]))
+            DispatchQueue.main.async {
+                onWriteHTML(id, name, html) { ok, msg in
+                    if ok {
+                        self.sendJSON(connection, body: self.encodeJSON(["ok": true, "action": "write_html", "id": id]))
+                    } else {
+                        self.sendJSON(connection, status: "503 Service Unavailable", body: self.encodeJSON(["ok": false, "error": msg]))
+                    }
+                }
+            }
             return
         }
 
@@ -364,8 +434,15 @@ final class LocalMCPServer {
     // MARK: - Universal MCP JSON-RPC 2.0 (Streamable HTTP)
     private func handleMCPJsonRPC(json: [String: Any], connection: NWConnection) {
         let method = (json["method"] as? String) ?? ""
-        let id = json["id"] ?? NSNull()
+        let rawId = json["id"]
+        let id = rawId ?? NSNull()
         let params = (json["params"] as? [String: Any]) ?? [:]
+
+        // JSON-RPC 2.0 notifications (no `id`) must never receive error responses
+        if rawId == nil || method.hasPrefix("notifications/") {
+            sendJSON(connection, status: "202 Accepted", body: "{}")
+            return
+        }
 
         switch method {
         case "initialize":
@@ -466,13 +543,23 @@ final class LocalMCPServer {
                     }
                 }
             case "paper_write_html":
+                guard let onWriteHTML = self.onWriteHTML else {
+                    sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["isError": true, "content": [["type": "text", "text": "Canvas not ready."]]]]))
+                    return
+                }
                 artboardSeq += 1
                 let artId = (args["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                     ?? "mcp-\(Int(Date().timeIntervalSince1970))-\(artboardSeq)"
                 let name = (args["name"] as? String) ?? "MCP Artboard"
                 let html = (args["html"] as? String) ?? "<div>Empty</div>"
-                DispatchQueue.main.async { self.onWriteHTML?(artId, name, html) }
-                sendJSON(connection, body: encodeJSON(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": "Rendered sanitized artboard '\(name)' (\(artId)) live on Paper for iPad."]]]]))
+                DispatchQueue.main.async {
+                    onWriteHTML(artId, name, html) { ok, msg in
+                        let payload: [String: Any] = ok
+                            ? ["content": [["type": "text", "text": "Rendered sanitized artboard '\(name)' (\(artId)) live on Paper for iPad."]]]
+                            : ["isError": true, "content": [["type": "text", "text": msg]]]
+                        self.sendJSON(connection, body: self.encodeJSON(["jsonrpc": "2.0", "id": id, "result": payload]))
+                    }
+                }
             case "paper_update_styles":
                 let nodeId = (args["nodeId"] as? String) ?? ""
                 let styles = (args["styles"] as? [String: Any]) ?? [:]
@@ -523,15 +610,17 @@ final class LocalMCPServer {
 
         for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
             let iface = ptr.pointee
-            let addrFamily = iface.ifa_addr.pointee.sa_family
+            guard let addr = iface.ifa_addr else { continue }
+            let addrFamily = addr.pointee.sa_family
             if addrFamily == UInt8(AF_INET) {
                 let name = String(cString: iface.ifa_name)
                 if name == "en0" {
                     var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    getnameinfo(iface.ifa_addr, socklen_t(iface.ifa_addr.pointee.sa_len),
-                                &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST)
-                    address = String(cString: hostname)
-                    break
+                    if getnameinfo(addr, socklen_t(addr.pointee.sa_len),
+                                   &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
+                        address = String(cString: hostname)
+                        break
+                    }
                 }
             }
         }

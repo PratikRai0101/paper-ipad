@@ -30,7 +30,7 @@ fi
 TARGET="http://${HOST}:${PORT}/mcp/write_html"
 echo "Pushing live HTML card -> ${TARGET}"
 
-curl -sS -X POST "$TARGET" \
+curl -fsS --max-time 10 -X POST "$TARGET" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer ${TOKEN}" \
   -d '{

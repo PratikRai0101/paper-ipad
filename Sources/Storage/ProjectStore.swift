@@ -12,14 +12,22 @@ final class ProjectStore {
         try? fm.createDirectory(at: rootDir, withIntermediateDirectories: true)
     }
 
-    /// Validates and sanitizes a project folder name, strictly rejecting ".", "..", dot-only names, or path traversal.
+    /// Validates and sanitizes a project folder name.
+    /// Maps legacy separators like `/` (e.g. "Login / Signup" -> "Login - Signup") while strictly rejecting
+    /// empty names, ".", "..", dot-only names, or any path escaping `rootDir`.
     func sanitizedFolderName(_ rawName: String) -> String? {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if trimmed == "." || trimmed == ".." || trimmed.contains("/") || trimmed.contains("\\") {
+        if trimmed == "." || trimmed == ".." || trimmed.allSatisfy({ $0 == "." }) {
             return nil
         }
-        let safe = trimmed.replacingOccurrences(of: "[^A-Za-z0-9._ -]", with: "-", options: .regularExpression)
+        // Reject explicit traversal segments like "../foo" or "foo/../bar"
+        let segments = trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        if segments.contains(where: { $0 == "." || $0 == ".." }) {
+            return nil
+        }
+        let safe = trimmed
+            .replacingOccurrences(of: "[^A-Za-z0-9._ -]", with: "-", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safe.isEmpty, safe != ".", safe != "..", !safe.allSatisfy({ $0 == "." }) else {
             return nil
@@ -29,6 +37,13 @@ final class ProjectStore {
             return nil
         }
         return safe
+    }
+
+    private func existingProjectDir(named rawName: String) -> URL? {
+        guard let folder = sanitizedFolderName(rawName) else { return nil }
+        let dir = rootDir.appendingPathComponent(folder, isDirectory: true).standardizedFileURL
+        guard dir.deletingLastPathComponent() == rootDir.standardizedFileURL else { return nil }
+        return dir
     }
 
     func projectDir(named rawName: String) -> URL {
@@ -42,30 +57,50 @@ final class ProjectStore {
         return projectDir(named: rawName).appendingPathComponent("index.html")
     }
 
-    func thumbnailFileURL(named rawName: String) -> URL {
-        return projectDir(named: rawName).appendingPathComponent("thumbnail.jpg")
+    func thumbnailFileURL(named rawName: String) -> URL? {
+        return existingProjectDir(named: rawName)?.appendingPathComponent("thumbnail.jpg")
     }
 
-    /// Saves a crisp JPEG snapshot of the live canvas for the Projects Home preview card.
+    /// Saves a crisp JPEG snapshot only if the project folder still exists (never recreates deleted/renamed folders).
     func saveThumbnail(projectName: String, jpegData: Data) {
-        let url = thumbnailFileURL(named: projectName)
+        guard let dir = existingProjectDir(named: projectName),
+              fm.fileExists(atPath: dir.path) else {
+            return
+        }
+        let url = dir.appendingPathComponent("thumbnail.jpg")
         try? jpegData.write(to: url, options: .atomic)
     }
 
+    private static func escapeHTML(_ text: String) -> String {
+        return text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
+    }
+
     /// Saves a project snapshot (plain .html for Apple Files inspection + JSON state for lossless restore).
-    /// Returns nil on success or a human-readable error message on disk failure.
+    /// Returns nil on success or a human-readable error message on invalid name / disk failure (never falls back to "Untitled").
     @discardableResult
     func save(projectName: String, stateJSON: String, plainHTML: String) -> String? {
-        let dir = projectDir(named: projectName)
+        guard let safeFolder = sanitizedFolderName(projectName) else {
+            return "Invalid project name \"\(projectName)\"."
+        }
+        let dir = rootDir.appendingPathComponent(safeFolder, isDirectory: true).standardizedFileURL
+        guard dir.deletingLastPathComponent() == rootDir.standardizedFileURL else {
+            return "Invalid project path."
+        }
         let stateURL = dir.appendingPathComponent("project.paper.json")
         let htmlURL = dir.appendingPathComponent("index.html")
+        let safeTitle = Self.escapeHTML(projectName)
         let fullHTML = """
         <!DOCTYPE html>
         <html lang="en">
         <head>
           <meta charset="UTF-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          <title>\(projectName) — Exported from Paper for iPad</title>
+          <title>\(safeTitle) — Exported from Paper for iPad</title>
           <style>
             :root{--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;--font-serif:"New York","Georgia","Times New Roman",serif;--font-mono:"SF Mono",ui-monospace,Menlo,monospace;}
             *{box-sizing:border-box;margin:0;padding:0;}
@@ -82,9 +117,10 @@ final class ProjectStore {
         </html>
         """
         do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             try Data(stateJSON.utf8).write(to: stateURL, options: .atomic)
             try Data(fullHTML.utf8).write(to: htmlURL, options: .atomic)
-            UserDefaults.standard.set(projectName, forKey: "paper.lastProject")
+            UserDefaults.standard.set(safeFolder, forKey: "paper.lastProject")
             return nil
         } catch {
             return "Could not save \"\(projectName)\": \(error.localizedDescription)"
@@ -121,12 +157,16 @@ final class ProjectStore {
     }
 
     func loadProjectState(named projectName: String) -> String? {
-        let url = projectDir(named: projectName).appendingPathComponent("project.paper.json")
+        guard let dir = existingProjectDir(named: projectName),
+              let safeFolder = sanitizedFolderName(projectName) else {
+            return nil
+        }
+        let url = dir.appendingPathComponent("project.paper.json")
         guard let data = try? Data(contentsOf: url),
               let str = String(data: data, encoding: .utf8) else {
             return nil
         }
-        UserDefaults.standard.set(projectName, forKey: "paper.lastProject")
+        UserDefaults.standard.set(safeFolder, forKey: "paper.lastProject")
         return str
     }
 

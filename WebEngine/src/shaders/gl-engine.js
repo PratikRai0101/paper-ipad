@@ -317,13 +317,42 @@ export class PaperShaderEngine {
     this.instances = new Map();
     this.lastDrawMs = 0.6;
     this.startTime = performance.now();
+    this._io = typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            const inst = this.instances.get(entry.target);
+            if (inst) inst.isVisible = entry.isIntersecting;
+          }
+        }, { rootMargin: '80px' })
+      : null;
+    this._ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const inst = this.instances.get(entry.target);
+            if (inst && entry.contentRect) {
+              inst.cssW = Math.round(entry.contentRect.width);
+              inst.cssH = Math.round(entry.contentRect.height);
+            }
+          }
+        })
+      : null;
   }
 
   register(canvas, config = {}) {
     if (!canvas) return null;
     const existing = this.instances.get(canvas);
     if (existing) {
-      Object.assign(existing, config);
+      if (config.type && config.type !== existing.type) {
+        existing.type = config.type;
+        if (existing.useWebGL && existing.gl && !existing.gl.isContextLost()) {
+          this.#compileProgram(existing, existing.type);
+        }
+      }
+      if (config.angle != null) { existing.angle = config.angle; existing.targetAngle = config.angle; }
+      if (config.tilt != null) { existing.tilt = config.tilt; existing.targetTilt = config.tilt; }
+      if (config.intensity != null) existing.intensity = config.intensity;
+      if (config.speed != null) existing.speed = Math.max(0, Math.min(3, Number(config.speed)));
+      if (config.tintHex !== undefined) this.#applyTintHex(existing, config.tintHex);
       return existing;
     }
 
@@ -341,6 +370,9 @@ export class PaperShaderEngine {
       tintMix: 0.0,
       phaseSec: 0,
       lastFrameMs: performance.now(),
+      isVisible: true,
+      cssW: canvas.clientWidth || 260,
+      cssH: canvas.clientHeight || 180,
       gl: null,
       programs: {},
       ctx2d: null,
@@ -360,18 +392,38 @@ export class PaperShaderEngine {
     if (gl) {
       inst.gl = gl;
       inst.useWebGL = true;
+      inst._onContextLost = (e) => {
+        e.preventDefault();
+        inst.programs = {};
+        inst.failedTypes = new Set();
+      };
+      inst._onContextRestored = () => {
+        inst.programs = {};
+        inst.failedTypes = new Set();
+        this.#compileProgram(inst, inst.type);
+      };
+      canvas.addEventListener('webglcontextlost', inst._onContextLost, false);
+      canvas.addEventListener('webglcontextrestored', inst._onContextRestored, false);
       this.#compileProgram(inst, inst.type);
     } else {
       inst.ctx2d = canvas.getContext('2d');
     }
 
     this.instances.set(canvas, inst);
+    this._io?.observe(canvas);
+    this._ro?.observe(canvas);
     this.#renderInstance(inst, (performance.now() - this.startTime) * 0.001);
     return inst;
   }
 
   #releaseInstance(inst) {
     if (!inst) return;
+    if (inst.canvas) {
+      this._io?.unobserve(inst.canvas);
+      this._ro?.unobserve(inst.canvas);
+      if (inst._onContextLost) inst.canvas.removeEventListener('webglcontextlost', inst._onContextLost, false);
+      if (inst._onContextRestored) inst.canvas.removeEventListener('webglcontextrestored', inst._onContextRestored, false);
+    }
     if (inst.gl) {
       try {
         Object.values(inst.programs || {}).forEach((rec) => {
@@ -438,23 +490,19 @@ export class PaperShaderEngine {
 
   renderAll(nowMs) {
     const t0 = performance.now();
-    const vw = window.innerWidth || 1400;
-    const vh = window.innerHeight || 1024;
     for (const [canvas, inst] of this.instances) {
       if (!canvas.isConnected) {
         this.#releaseInstance(inst);
         this.instances.delete(canvas);
         continue;
       }
-      if (canvas.offsetWidth === 0 || canvas.offsetHeight === 0) continue;
-      // Pause offscreen WebGL2 shaders cleanly to preserve battery & frame budget when panned away
-      const r = canvas.getBoundingClientRect();
-      if (r.right < -40 || r.left > vw + 40 || r.bottom < -40 || r.top > vh + 40) continue;
+      // Zero forced layout reads inside rAF: visibility & dimensions come asynchronously from IntersectionObserver + ResizeObserver!
+      if (!inst.isVisible || inst.cssW === 0 || inst.cssH === 0) continue;
       const dt = Math.min(0.05, Math.max(0, (nowMs - (inst.lastFrameMs || nowMs)) * 0.001));
       inst.lastFrameMs = nowMs;
       inst.phaseSec += dt * (inst.speed ?? 1.0);
-      // Smooth shortest-arc circular interpolation on angle & tilt (zero 0°/360° wrap stutter!)
-      const alpha = Math.min(1, dt * 22);
+      // Responsive shortest-arc circular interpolation on angle & tilt (snappy, zero 0°/360° wrap stutter!)
+      const alpha = Math.min(1, dt * 36);
       if (inst.targetAngle != null) {
         const diff = ((((inst.targetAngle - inst.angle) % 360) + 540) % 360) - 180;
         inst.angle = (inst.angle + diff * alpha + 360) % 360;
@@ -471,7 +519,9 @@ export class PaperShaderEngine {
 
   #compileProgram(inst, type) {
     if (inst.programs[type]) return inst.programs[type];
+    if (inst.failedTypes?.has(type)) return null;
     const gl = inst.gl;
+    if (!gl || gl.isContextLost()) return null;
     const rawFrag = FRAG_SHADERS[type] || FRAG_SHADERS['fluted-glass'];
     // Inject live custom color tint uniform cleanly across all 8 WebGL2 shaders
     const fragSrc = rawFrag
@@ -485,14 +535,23 @@ export class PaperShaderEngine {
       );
     const vs = this.#shader(gl, gl.VERTEX_SHADER, VERT_SRC);
     const fs = this.#shader(gl, gl.FRAGMENT_SHADER, fragSrc);
-    if (!vs || !fs) return null;
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      (inst.failedTypes ||= new Set()).add(type);
+      return null;
+    }
 
     const prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       console.warn('WebGL2 link failed:', gl.getProgramInfoLog(prog));
+      gl.deleteProgram(prog);
+      (inst.failedTypes ||= new Set()).add(type);
       return null;
     }
 
@@ -525,14 +584,14 @@ export class PaperShaderEngine {
   #renderInstance(inst, tSec) {
     const { canvas } = inst;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cw = Math.max(64, Math.round((canvas.clientWidth || 260) * dpr));
-    const ch = Math.max(64, Math.round((canvas.clientHeight || 180) * dpr));
+    const cw = Math.max(64, Math.round((inst.cssW || 260) * dpr));
+    const ch = Math.max(64, Math.round((inst.cssH || 180) * dpr));
     if (canvas.width !== cw || canvas.height !== ch) {
       canvas.width = cw;
       canvas.height = ch;
     }
 
-    if (inst.useWebGL && inst.gl) {
+    if (inst.useWebGL && inst.gl && !inst.gl.isContextLost()) {
       const gl = inst.gl;
       const rec = this.#compileProgram(inst, inst.type);
       if (!rec) return;

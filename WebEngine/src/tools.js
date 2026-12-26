@@ -94,10 +94,13 @@ export class PencilTools {
       this.displayMm = Math.max(0, Math.min(12, Math.round(rawMm)));
     }
 
-    // Update live M2 Pencil sensor readout inside Feedback popover if open
-    const sensorEl = document.getElementById('pencilSensorLive');
-    if (sensorEl) {
-      sensorEl.textContent = `z ${this.displayMm}mm · tilt ${Math.round(altitudeDeg)}° · az ${Math.round(((azimuthDeg % 360) + 360) % 360)}°`;
+    // Only update live M2 Pencil sensor readout DOM when the Tactile popover is actually open!
+    const feedbackPop = document.getElementById('feedbackPopover');
+    if (feedbackPop && !feedbackPop.classList.contains('hidden')) {
+      const sensorEl = document.getElementById('pencilSensorLive');
+      if (sensorEl) {
+        sensorEl.textContent = `z ${this.displayMm}mm · tilt ${Math.round(altitudeDeg)}° · az ${Math.round(((azimuthDeg % 360) + 360) % 360)}°`;
+      }
     }
 
     // Check if the Radial Tool Wheel (or its customizer) is open!
@@ -137,14 +140,18 @@ export class PencilTools {
       return;
     }
 
-    // FAST PATH: When Shader tool is active & Pencil is inside the canvas, bypass ALL DOM hit-testing
-    // (no elementFromPoint / elementsFromPoint layout thrash!) and feed WebGL2 uniforms directly!
+    // FAST PATH: When Shader tool is active & Pencil is inside the canvas, bypass ALL DOM layout reads
+    // (cached stage bounds + zero elementFromPoint!) and feed WebGL2 uniforms directly!
     if (this.activeTool === 'shader') {
-      const sr = this.app.stageEl.getBoundingClientRect();
+      const nowMs = performance.now();
+      if (!this._cachedStageRect || (nowMs - (this._stageRectTs || 0)) > 600 || phase === 'began') {
+        this._cachedStageRect = this.app.stageEl.getBoundingClientRect();
+        this._stageRectTs = nowMs;
+      }
+      const sr = this._cachedStageRect;
       const insideCanvas = clientX >= sr.left && clientX <= sr.right && clientY >= sr.top && clientY <= sr.bottom;
       if (insideCanvas) {
-        tipEl?.classList.remove('visible');
-        // Resolve shader target only on hover start (or use selected shader) — never hit-test 80x/sec!
+        if (tipEl && tipEl.classList.contains('visible')) tipEl.classList.remove('visible');
         if (phase === 'began' || !this._activeHoverShader || !this._activeHoverShader.isConnected) {
           const hitSh = this.#hitNode(clientX, clientY)?.closest('[data-shader]');
           this._activeHoverShader = hitSh
@@ -152,6 +159,11 @@ export class PencilTools {
             || this.app.worldEl.querySelector('[data-shader]');
         }
         if (this._activeHoverShader) {
+          this.hoverState = {
+            x: clientX, y: clientY, z: this.smoothZ,
+            alt: altitudeDeg, az: azimuthDeg,
+            active: true, target: this._activeHoverShader
+          };
           this.applyTiltAzimuthScrub(this._activeHoverShader, azimuthDeg, altitudeDeg, true);
         }
         return;
@@ -194,11 +206,12 @@ export class PencilTools {
 
     // (Shader tool is already handled by the zero-layout-thrash fast path above!)
 
-    // Only re-render X-Ray overlay when hovered element, displayMm, or Z-tier actually changes
+    // Only re-render X-Ray overlay when hovered element identity, displayMm, or Z-tier actually changes
     const tier = this.smoothZ < 0.42 ? 3 : (this.smoothZ < 0.72 ? 2 : 1);
     const hoverKey = `${hit?.dataset?.nodeId || ''}|${this.displayMm}|${tier}`;
-    if (hoverKey !== this._lastHoverRenderKey) {
+    if (hoverKey !== this._lastHoverRenderKey || hit !== this._lastHoverTarget) {
       this._lastHoverRenderKey = hoverKey;
+      this._lastHoverTarget = hit;
       this.renderOverlay();
     }
   }
@@ -210,6 +223,8 @@ export class PencilTools {
     document.getElementById('drillBackdrop')?.classList.add('hidden');
     this.drillState.active = false;
     this.drillState.modalOpen = false;
+    this.drillState.stack = [];
+    this.app.syncNativeExclusions?.();
   }
 
   /** 2. Force-to-Drill (240Hz Native Pressure-Sensitive DOM Tree Peeling + Modal Layer Stack Picker) */
@@ -829,8 +844,10 @@ export class PencilTools {
   }
 
   #finishAgentLasso(pts) {
-    const mid = pts[Math.floor(pts.length / 2)];
-    const hit = this.#hitNode(mid.cx, mid.cy) || this.app.scene.selectedEl;
+    // Use lasso centroid (interior of the drawn circle) instead of a boundary point
+    const cx = pts.reduce((s, p) => s + p.cx, 0) / Math.max(1, pts.length);
+    const cy = pts.reduce((s, p) => s + p.cy, 0) / Math.max(1, pts.length);
+    const hit = this.#hitNode(cx, cy) || this.app.scene.selectedEl;
     if (!hit) return;
     this.lassoTarget = hit;
     this.app.scene.select(hit);
@@ -839,6 +856,7 @@ export class PencilTools {
     bar.classList.remove('hidden');
     inp.value = '';
     inp.focus();
+    this.app.syncNativeExclusions?.();
     this.emitAudio('snap');
   }
 
@@ -859,17 +877,29 @@ export class PencilTools {
     const steps = [];
 
     if (p.includes('fluted') || p.includes('glass')) {
-      this.app.scene.applyShaderToNode(target, 'fluted-glass', 132, 58);
+      this.app.scene.applyShaderToNode(target, 'fluted-glass', 132, 58, true);
       steps.push(`✓ apply_shader("fluted-glass", { angle: 132 })`);
     } else if (p.includes('metal') || p.includes('chrome')) {
-      this.app.scene.applyShaderToNode(target, 'liquid-metal', 45, 65);
+      this.app.scene.applyShaderToNode(target, 'liquid-metal', 45, 65, true);
       steps.push(`✓ apply_shader("liquid-metal", { angle: 45 })`);
-    } else if (p.includes('mesh') || p.includes('gradient')) {
-      this.app.scene.applyShaderToNode(target, 'mesh-gradient', 110, 50);
-      steps.push(`✓ apply_shader("mesh-gradient")`);
+    } else if (p.includes('cmyk')) {
+      this.app.scene.applyShaderToNode(target, 'halftone-cmyk', 90, 55, true);
+      steps.push(`✓ apply_shader("halftone-cmyk")`);
     } else if (p.includes('dither') || p.includes('halftone')) {
-      this.app.scene.applyShaderToNode(target, 'halftone-dither', 90, 55);
+      this.app.scene.applyShaderToNode(target, 'halftone-dither', 90, 55, true);
       steps.push(`✓ apply_shader("halftone-dither")`);
+    } else if (p.includes('grain')) {
+      this.app.scene.applyShaderToNode(target, 'grain-gradient', 120, 52, true);
+      steps.push(`✓ apply_shader("grain-gradient")`);
+    } else if (p.includes('god') || p.includes('ray')) {
+      this.app.scene.applyShaderToNode(target, 'god-rays', 110, 58, true);
+      steps.push(`✓ apply_shader("god-rays")`);
+    } else if (p.includes('paper') || p.includes('texture')) {
+      this.app.scene.applyShaderToNode(target, 'paper-texture', 45, 50, true);
+      steps.push(`✓ apply_shader("paper-texture")`);
+    } else if (p.includes('mesh') || p.includes('gradient')) {
+      this.app.scene.applyShaderToNode(target, 'mesh-gradient', 110, 50, true);
+      steps.push(`✓ apply_shader("mesh-gradient")`);
     }
 
     if (p.includes('3-col') || p.includes('bento') || p.includes('grid')) {
@@ -977,12 +1007,12 @@ export class PencilTools {
       }
     }
 
-    // 2. Shader Tilt/Azimuth Live Feedback Pill (when Shader tool active)
+    // 2. Shader Tilt/Azimuth Live Feedback Pill (when Shader tool active — coerced to safe integers)
     if (this.activeTool === 'shader' && sel && sel.dataset.shader) {
       const r = sel.getBoundingClientRect();
-      const x = r.left - sr.left, y = r.top - sr.top, w = r.width, h = r.height;
-      const deg = sel.dataset.shaderAngle || 132;
-      const tilt = sel.dataset.shaderTilt || 58;
+      const x = r.left - sr.left, y = r.top - sr.top;
+      const deg = Math.round(Number(sel.dataset.shaderAngle) || 132);
+      const tilt = Math.round(Number(sel.dataset.shaderTilt) || 58);
       hudMarkup += `<div class="xray-pill blue" id="shaderTiltHud" style="left:${x}px;top:${Math.max(8, y - 26)}px;">Hover &amp; tilt Pencil 2 · ${deg}° · tilt ${tilt}%</div>`;
     }
 

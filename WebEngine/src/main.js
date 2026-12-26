@@ -61,9 +61,12 @@ class PaperApp {
 
   #scheduleAutoSave() {
     if (!this._allowAutoSave || this._renamingDoc) return;
+    // Never save back to a deleted project or while on Projects Home
+    const editorVisible = !document.getElementById('paperEditor')?.classList.contains('hidden');
+    if (!editorVisible || !this._lastSavedDocName) return;
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => {
-      const name = document.getElementById('docName')?.textContent?.trim() || 'Barley';
+      const name = this._lastSavedDocName || document.getElementById('docName')?.textContent?.trim() || 'Barley';
       this.pageSnapshots[this.activePage] = this.worldEl.innerHTML;
       const pageMeta = [...document.querySelectorAll('#pagesList .page-row')].map((r) => ({
         id: r.dataset.page,
@@ -143,16 +146,24 @@ class PaperApp {
       this.activePage = data.activePage || 'page1';
       this.#rebuildPagesList(data.pageMeta);
       const html = this.pageSnapshots[this.activePage];
-      // Explicitly allow empty-string pages (`typeof html === 'string'`) so emptied projects never show the previous project!
+      // Explicitly allow empty-string pages AND clear stale DOM if activePage key is missing
       if (typeof html === 'string') {
         this.worldEl.innerHTML = html;
-        this.scene.rehydrateCanvases();
-        this.scene.select(this.worldEl.querySelector('.paper-artboard'));
-        this.fitWorkspace();
-        this.onSceneMutated();
+      } else {
+        this.worldEl.innerHTML = '';
+        this.pageSnapshots[this.activePage] = '';
       }
-    } catch {}
-    this._allowAutoSave = prevAllow;
+      this.tools.multiSelected = [];
+      document.getElementById('multiSelectBar')?.classList.add('hidden');
+      this.shaderEngine.pruneDisconnected();
+      this.scene.syncUidCounter();
+      this.scene.rehydrateCanvases();
+      this.scene.select(this.worldEl.querySelector('.paper-artboard'));
+      this.fitWorkspace();
+      this.onSceneMutated();
+    } catch {} finally {
+      this._allowAutoSave = prevAllow;
+    }
   }
 
   /** Fits all artboards cleanly into the visible canvas viewport on launch or ⌘0 */
@@ -393,8 +404,12 @@ class PaperApp {
 
   #saveCurrentProjectNow() {
     if (!this._allowAutoSave) return;
+    const editorVisible = !document.getElementById('paperEditor')?.classList.contains('hidden');
+    if (!editorVisible && !this._lastSavedDocName) return;
     clearTimeout(this._saveTimer);
-    const name = document.getElementById('docName')?.textContent?.trim() || 'Barley';
+    // Always save under the confirmed canonical project name (`_lastSavedDocName`) so unconfirmed edits in `#docName` NEVER overwrite another project!
+    const name = this._lastSavedDocName || document.getElementById('docName')?.textContent?.trim() || 'Barley';
+    this._lastSavedDocName = name;
     this.pageSnapshots[this.activePage] = this.worldEl.innerHTML;
     const pageMeta = [...document.querySelectorAll('#pagesList .page-row')].map((r) => ({
       id: r.dataset.page,
@@ -693,6 +708,10 @@ class PaperApp {
               }, 2600);
               return;
             }
+            if (this._lastSavedDocName && this._lastSavedDocName.toLowerCase() === name.toLowerCase()) {
+              clearTimeout(this._saveTimer);
+              this._lastSavedDocName = null;
+            }
             window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'deleteProject', name });
             this.showToast(`Deleted "${name}"`);
             return;
@@ -748,7 +767,8 @@ class PaperApp {
       '#multiSelectBar:not(.hidden)', '#drillPopover:not(.hidden)', '#drillBackdrop:not(.hidden)',
       '#radialPalette:not(.hidden)', '#radialBackdrop:not(.hidden)', '#radialEditor:not(.hidden)',
       '#codeDrawer:not(.hidden)', '#agentPromptBar:not(.hidden)', '#mcpCalloutCard:not(.hidden)',
-      '.sel-action-bar', '.comment-pin'
+      '#mcpTraceCard:not(.hidden)', '#addTokenPopover:not(.hidden)',
+      '.sel-action-bar', '.comment-pin', '.comment-pin.open .comment-card'
     ];
     const rects = [];
     for (const s of selectors) {
@@ -911,7 +931,8 @@ class PaperApp {
     const rad = Math.round(parseFloat(cs.borderRadius) || 0);
     document.getElementById('inpRadius').value = rad;
     document.getElementById('inpRadiusSlider').value = Math.min(48, rad);
-    document.getElementById('inpOpacity').value = Math.round((parseFloat(cs.opacity) || 1) * 100);
+    const rawOp = parseFloat(cs.opacity);
+    document.getElementById('inpOpacity').value = Math.round((Number.isFinite(rawOp) ? rawOp : 1) * 100);
     document.getElementById('inpOutlineW').value = Math.round(parseFloat(cs.borderWidth) || 0);
 
     document.querySelectorAll('#flexDirSeg button').forEach((b) => {
@@ -1015,11 +1036,16 @@ class PaperApp {
       grid.querySelectorAll('[data-launch-shader]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const shId = btn.dataset.launchShader;
+          this.scene.clearHistory();
+          this.tools.multiSelected = [];
+          document.getElementById('multiSelectBar')?.classList.add('hidden');
           document.getElementById('projectsHome').classList.add('hidden');
           document.getElementById('paperEditor').classList.remove('hidden');
           document.getElementById('docName').textContent = 'Shader Kit';
+          this._lastSavedDocName = 'Shader Kit';
+          this.pageSnapshots = {};
           this.activePage = 'page2';
-          document.querySelectorAll('#pagesList .page-row').forEach((r) => r.classList.toggle('active', r.dataset.page === 'page2'));
+          this.#rebuildPagesList([{ id: 'page1', title: 'Page 1' }, { id: 'page2', title: 'Shader Kit' }]);
           this.scene.seedShaderKitPage();
           const picked = this.worldEl.querySelector(`[data-shader="${shId}"]`);
           if (picked) this.scene.select(picked);
@@ -1167,10 +1193,11 @@ class PaperApp {
         this._renamingDoc = false;
         const prevName = this._lastSavedDocName || 'Barley';
         const rawNext = docNameEl.textContent?.trim() || '';
-        // Reject blank, ".", "..", dot-only, or slashes locally before sending to native
-        if (!rawNext || rawNext === '.' || rawNext === '..' || /^\.+$/.test(rawNext) || /[/\\]/.test(rawNext)) {
+        // Reject blank, ".", "..", or dot-only names locally before sending to native (allow legacy "/" which native maps to "-")
+        if (!rawNext || rawNext === '.' || rawNext === '..' || /^\.+$/.test(rawNext)) {
           docNameEl.textContent = prevName;
           if (rawNext) this.showToast(`Invalid project name "${rawNext}"`);
+          this.#scheduleAutoSave();
           return;
         }
         docNameEl.textContent = rawNext;
@@ -1185,6 +1212,9 @@ class PaperApp {
             this._lastSavedDocName = rawNext;
             this.#saveCurrentProjectNow();
           }
+        } else {
+          // Always reschedule autosave in case edits occurred right before or while `#docName` was focused
+          this.#scheduleAutoSave();
         }
       });
     }
@@ -1823,20 +1853,29 @@ class PaperApp {
       }
     });
     let shaderUndoTimer = null;
-    const snapShaderOnce = () => {
-      if (!shaderUndoTimer) this.scene.snapshot();
+    let shaderUndoNodeId = null;
+    const snapShaderOnce = (node) => {
+      const nid = node?.dataset?.nodeId || '';
+      if (!shaderUndoTimer || shaderUndoNodeId !== nid) {
+        this.scene.snapshot();
+        shaderUndoNodeId = nid;
+      }
       clearTimeout(shaderUndoTimer);
-      shaderUndoTimer = setTimeout(() => { shaderUndoTimer = null; }, 500);
+      shaderUndoTimer = setTimeout(() => { shaderUndoTimer = null; shaderUndoNodeId = null; }, 500);
     };
     document.getElementById('inpShaderAngle').addEventListener('input', (e) => {
       if (!this.scene.selectedEl) return;
-      snapShaderOnce();
-      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(e.target.value), 90 - Number(document.getElementById('inpShaderTilt').value || 50) * 0.75);
+      snapShaderOnce(this.scene.selectedEl);
+      const tiltPct = Number(document.getElementById('inpShaderTilt').value || 58);
+      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(e.target.value), 90 - (tiltPct / 100) * 70);
+      this.#scheduleAutoSave();
     });
     document.getElementById('inpShaderTilt').addEventListener('input', (e) => {
       if (!this.scene.selectedEl) return;
-      snapShaderOnce();
-      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(document.getElementById('inpShaderAngle').value || 132), 90 - Number(e.target.value) * 0.75);
+      snapShaderOnce(this.scene.selectedEl);
+      const tiltPct = Number(e.target.value);
+      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(document.getElementById('inpShaderAngle').value || 132), 90 - (tiltPct / 100) * 70);
+      this.#scheduleAutoSave();
     });
     // Custom Shader Speed (0.0x paused -> 2.5x turbo) & Color Tint Swatches
     const getActiveShaderWrap = () => this.scene.selectedEl?.closest('[data-shader]') || this.worldEl.querySelector('[data-shader]');
@@ -1846,7 +1885,7 @@ class PaperApp {
       const wrap = getActiveShaderWrap();
       const canvas = wrap?.querySelector(':scope > canvas.paper-gl-canvas');
       if (wrap && canvas) {
-        snapShaderOnce();
+        snapShaderOnce(wrap);
         wrap.dataset.shaderSpeed = String(spd);
         this.shaderEngine.update(canvas, { speed: spd });
         this.#scheduleAutoSave();
@@ -1856,7 +1895,7 @@ class PaperApp {
       const wrap = getActiveShaderWrap();
       const canvas = wrap?.querySelector(':scope > canvas.paper-gl-canvas');
       if (!wrap || !canvas) return;
-      snapShaderOnce();
+      snapShaderOnce(wrap);
       wrap.dataset.shaderTint = hex === 'default' ? '' : hex;
       this.shaderEngine.update(canvas, { tintHex: hex });
       this.tools.emitAudio('snap');
@@ -1930,6 +1969,7 @@ class PaperApp {
 
     const startInlineTextEdit = (el) => {
       if (!el || el.dataset.inlineEditing === 'true') return;
+      this.scene.snapshot();
       el.setAttribute('contenteditable', 'true');
       el.dataset.inlineEditing = 'true';
       el.focus();
@@ -2014,16 +2054,19 @@ class PaperApp {
         this.tools.hoverState.active = false;
         this.tools.hoverState.target = null;
         this.tools._lastHoverRenderKey = '';
+        this.tools._lastHoverTarget = null;
+        this.tools.renderOverlay();
       }
     }, true);
 
     this.stageEl.addEventListener('pointerdown', (e) => {
       // Multi-touch (2-finger pan/pinch) immediately cancels any single-pointer drag or marquee!
       if (!e.isPrimary) {
+        if (this.tools.isDrawing) this.tools.endStroke();
         resetPointerModes();
         return;
       }
-      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .radial-palette, .radial-backdrop, .radial-editor, .drill-popover, .drill-backdrop, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
+      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .mcp-trace-card, .add-token-popover, .radial-palette, .radial-backdrop, .radial-editor, .drill-popover, .drill-backdrop, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
       if (e.target.closest('[data-inline-editing="true"]')) return;
       resetPointerModes();
       this.tools.hideRadial();
@@ -2396,7 +2439,6 @@ class PaperApp {
       if (pendingDragAb && Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
         dragArtboard = pendingDragAb;
         pendingDragAb = null;
-        this.scene.snapshot();
         this.scene.select(dragArtboard);
       }
       if (dragArtboard) {
@@ -2532,17 +2574,23 @@ class PaperApp {
         this._lastSnapKey = '';
         this.tools.renderOverlay();
       }
+      if (scrubShader) {
+        this.#scheduleAutoSave();
+      }
       draggingPan = false;
       dragArtboard = null;
       scrubShader = null;
     });
 
-    // CRITICAL for iPadOS: clear all active drag/marquee modes on pointercancel or window blur so nothing ever locks!
+    // CRITICAL for iPadOS: clear all active drag/marquee/stroke modes on pointercancel or window blur so nothing ever locks!
     window.addEventListener('pointercancel', () => {
       if (this.tools.isDrawing) this.tools.endStroke();
       resetPointerModes();
     });
-    window.addEventListener('blur', () => resetPointerModes());
+    window.addEventListener('blur', () => {
+      if (this.tools.isDrawing) this.tools.endStroke();
+      resetPointerModes();
+    });
 
     // Smooth Trackpad Pinch & Pan
     this.stageEl.addEventListener('wheel', (e) => {
@@ -2565,7 +2613,7 @@ class PaperApp {
 
   #bindKeyboard() {
     window.addEventListener('keydown', (e) => {
-      if (e.target.matches('input, textarea, [contenteditable="true"]')) return;
+      if (e.target.matches('input, textarea, select, button, a, [role="button"], [contenteditable="true"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key === '.') {
         e.preventDefault();
         document.getElementById('btnCollapsePanels').click();
@@ -2575,6 +2623,8 @@ class PaperApp {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         document.getElementById('btnRailCode').click();
+      } else if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
       } else if (e.key === 'Backspace' || e.key === 'Delete') {
         if (this.scene.deleteSelected()) { e.preventDefault(); this.tools.emitAudio('snap'); }
       } else if (e.key === 'v') this.tools.setTool('select');
@@ -2619,6 +2669,7 @@ class PaperApp {
         const el = document.getElementById('docName');
         if (el) el.textContent = oldName;
         this.showToast(err || 'Rename failed');
+        this.#scheduleAutoSave();
       },
       openNewProject: (name) => {
         this.scene.clearHistory();

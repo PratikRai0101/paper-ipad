@@ -83,7 +83,8 @@ async function callIpad(path, method = 'GET', payload = null) {
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers,
-    body: payload ? JSON.stringify(payload) : undefined
+    body: payload ? JSON.stringify(payload) : undefined,
+    signal: AbortSignal.timeout(15000)
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${text}`);
@@ -103,9 +104,15 @@ rl.on('line', async (line) => {
   }
 
   const { id, method, params } = req;
-  if (method === 'notifications/initialized') return;
+  // JSON-RPC 2.0: never reply to notifications (requests without an `id`)
+  if (id === undefined || id === null || (typeof method === 'string' && method.startsWith('notifications/'))) return;
 
   try {
+    if (method === 'ping') {
+      send({ jsonrpc: '2.0', id, result: {} });
+      return;
+    }
+
     if (method === 'initialize') {
       send({
         jsonrpc: '2.0',

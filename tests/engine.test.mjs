@@ -10,7 +10,7 @@ test('escapeHtml neutralizes XSS payloads in artboard names and data-label attri
   assert.equal(escaped, '&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&quot; &#39; &amp;');
 });
 
-test('isSafeUrl rejects control-char / entity obfuscated javascript: and dangerous data: URLs', () => {
+test('isSafeUrl rejects obfuscated javascript:, unsafe data:, and never crashes on out-of-range entities', () => {
   assert.equal(isSafeUrl('javascript:alert(1)'), false);
   assert.equal(isSafeUrl('java\tscript:alert(1)'), false);
   assert.equal(isSafeUrl('java&#9;script:alert(1)'), false);
@@ -21,6 +21,11 @@ test('isSafeUrl rejects control-char / entity obfuscated javascript: and dangero
   assert.equal(isSafeUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
   assert.equal(isSafeUrl('//evil.com/x.js'), false);
 
+  // Out-of-range Unicode numeric entity must NEVER throw RangeError!
+  assert.doesNotThrow(() => isSafeUrl('https://paper.design/?x=&#x110000;'));
+  assert.doesNotThrow(() => isSafeUrl('&#999999999;javascript:alert(1)'));
+  assert.equal(isSafeUrl('&#x110000;javascript:alert(1)'), false);
+
   assert.equal(isSafeUrl('https://paper.design'), true);
   assert.equal(isSafeUrl('http://localhost:4318/mcp'), true);
   assert.equal(isSafeUrl('mailto:vlad@paper.design'), true);
@@ -29,11 +34,11 @@ test('isSafeUrl rejects control-char / entity obfuscated javascript: and dangero
   assert.equal(isSafeUrl('data:image/png;base64,iVBORw0KGgo='), true);
 });
 
-test('escapeJsxText escapes curly braces and HTML delimiters', () => {
+test('escapeJsxText escapes curly braces and HTML delimiters without double-escaping', () => {
   assert.equal(escapeJsxText('Price: {value} < $10'), "Price: {'{'}value{'}'} &lt; $10");
 });
 
-test('serializeCode JSX preserves mixed text/children, emits src/href, and escapes braces', () => {
+test('serializeCode JSX preserves spaces around inline tags, emits src/href, and coerces shader numbers', () => {
   globalThis.getComputedStyle = () => ({
     display: 'block',
     flexDirection: 'row',
@@ -73,7 +78,7 @@ test('serializeCode JSX preserves mixed text/children, emits src/href, and escap
   const root = {
     nodeType: 1,
     tagName: 'P',
-    dataset: { label: 'Copy' },
+    dataset: { label: 'Copy', shader: 'fluted-glass', shaderAngle: '1} onError={alert(1)', shaderTilt: '58' },
     classList: { contains: () => false },
     getAttribute: () => null,
     childNodes: [
@@ -86,11 +91,13 @@ test('serializeCode JSX preserves mixed text/children, emits src/href, and escap
   };
 
   const jsx = serializeCode(root, 'tailwind');
-  assert.ok(jsx.includes('Hello'));
+  assert.ok(jsx.includes("Hello{' '}"), 'Expected trailing JSX space after Hello');
   assert.ok(jsx.includes('<b>bold</b>'));
-  assert.ok(jsx.includes('world'));
+  assert.ok(jsx.includes("{' '}world"), 'Expected leading JSX space before world');
   assert.ok(jsx.includes('<a href="https://paper.design">Visit {\'{\'}Paper{\'}\'}</a>'));
   assert.ok(jsx.includes('<img src="/assets/avatar.jpg" alt="Avatar" />'));
+  assert.ok(jsx.includes('angle={132} tilt={58}'), 'Injected shaderAngle must coerce to safe numeric default');
+  assert.equal(jsx.includes('onError'), false);
 });
 
 test('rgbToOklch computes accurate CSS Color 4 OKLCH values (not fake luminance)', () => {

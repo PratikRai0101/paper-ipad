@@ -102,6 +102,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private var lastHoverPoint: CGPoint = CGPoint(x: 540, y: 380)
     private var lastHoverDispatchTime: CFTimeInterval = 0
     private var isHoverJSInFlight: Bool = false
+    private var pendingHover: (point: CGPoint, zOffset: CGFloat, altitudeDeg: CGFloat, azimuthDeg: CGFloat, phase: String)?
     private var lastForceDispatchTime: CFTimeInterval = 0
     private var lastAutoThumbTime: CFTimeInterval = 0
     private var activeTool: String = "select"
@@ -311,22 +312,23 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         default: phase = "ended"
         }
 
-        // Backpressure + cadence gate: never pile up evaluateJavaScript calls inside WKWebView
-        // (eliminates multi-second hover/tilt catch-up lag while delivering .began/.ended immediately).
-        let now = CACurrentMediaTime()
-        if phase == "moved" {
-            let dt = now - lastHoverDispatchTime
-            if dt < 0.014 || (isHoverJSInFlight && dt < 0.12) {
-                return
-            }
-        }
-        lastHoverDispatchTime = now
-
+        // Coalesced 120Hz hover delivery: if WKWebView IPC is busy, keep the LATEST sample and flush
+        // immediately on completion (eliminates 120ms stutter stalls while never piling up a JS queue).
         let zOffset = gr.zOffset
         let altitudeDeg = gr.altitudeAngle * 180.0 / .pi
         let azimuthRad = gr.azimuthAngle(in: view)
         let azimuthDeg = azimuthRad * 180.0 / .pi
 
+        let now = CACurrentMediaTime()
+        if phase == "moved" {
+            let dt = now - lastHoverDispatchTime
+            if isHoverJSInFlight || dt < 0.008 {
+                pendingHover = (pt, zOffset, altitudeDeg, azimuthDeg, phase)
+                return
+            }
+        }
+        pendingHover = nil
+        lastHoverDispatchTime = now
         pencilDidHover(point: pt, zOffset: zOffset, altitudeDeg: altitudeDeg, azimuthDeg: azimuthDeg, phase: phase)
     }
 
@@ -383,11 +385,22 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
         mcpEndpointURL = mcpServer.start()
-        mcpServer.onWriteHTML = { [weak self] id, name, html in
-            guard let self else { return }
-            self.audioEngine.play(.commit)
-            let js = "window.__paperBridge && window.__paperBridge.mcpUpsertHtml(\(self.jsString(id)), \(self.jsString(name)), \(self.jsString(html)));"
-            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        mcpServer.onWriteHTML = { [weak self] id, name, html, completion in
+            guard let self, self.isWebReady else {
+                completion(false, "Canvas not ready")
+                return
+            }
+            let js = "window.__paperBridge ? (window.__paperBridge.mcpUpsertHtml(\(self.jsString(id)), \(self.jsString(name)), \(self.jsString(html))), true) : false"
+            self.webView.evaluateJavaScript(js) { result, error in
+                if let error {
+                    completion(false, "Failed to render HTML: \(error.localizedDescription)")
+                } else if (result as? Bool) == true {
+                    self.audioEngine.play(.commit)
+                    completion(true, "ok")
+                } else {
+                    completion(false, "WebEngine bridge unavailable")
+                }
+            }
         }
         mcpServer.onUpdateStyles = { [weak self] nodeId, stylesJSON, completion in
             guard let self, self.isWebReady else {
@@ -542,6 +555,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             if tool != "select" && isForceDrillActive {
                 isForceDrillActive = false
                 metalRenderer?.activeForce = 0
+                pencilDidForceDrill(point: lastHoverPoint, normForce: 0, phase: "ended")
             }
         case "panelsChanged":
             pencilOverlay.panelsHidden = (body["hidden"] as? Bool) ?? false
@@ -612,7 +626,11 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             if let name = body["name"] as? String,
                let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
-                projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML)
+                if let err = projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML) {
+                    let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString(err)));"
+                    webView.evaluateJavaScript(js, completionHandler: nil)
+                    return
+                }
                 let fileURL = projectStore.htmlFileURL(named: name)
                 presentShareSheet(items: [fileURL])
             }
@@ -655,7 +673,13 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             point.x, point.y, zOffset, altitudeDeg, azimuthDeg, phase
         )
         webView.evaluateJavaScript(js) { [weak self] _, _ in
-            self?.isHoverJSInFlight = false
+            guard let self else { return }
+            self.isHoverJSInFlight = false
+            if let next = self.pendingHover {
+                self.pendingHover = nil
+                self.lastHoverDispatchTime = CACurrentMediaTime()
+                self.pencilDidHover(point: next.point, zOffset: next.zOffset, altitudeDeg: next.altitudeDeg, azimuthDeg: next.azimuthDeg, phase: next.phase)
+            }
         }
     }
 

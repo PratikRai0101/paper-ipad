@@ -1,7 +1,9 @@
-name: Deploy Paper for iPad Web Preview
+name: Test & Deploy Paper for iPad
 
 on:
   push:
+    branches: ["main"]
+  pull_request:
     branches: ["main"]
   workflow_dispatch:
 
@@ -15,10 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  web-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,12 +26,34 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Syntax check & unit tests
+      - name: Syntax check every JS & Bash file + run unit tests
         run: |
-          for f in WebEngine/src/main.js WebEngine/src/scene.js WebEngine/src/tools.js WebEngine/src/codegen.js WebEngine/src/shaders/gl-engine.js scripts/paper-ipad-mcp.mjs; do
+          for f in WebEngine/src/main.js WebEngine/src/scene.js WebEngine/src/tools.js WebEngine/src/codegen.js WebEngine/src/shaders/gl-engine.js scripts/paper-ipad-mcp.mjs tests/engine.test.mjs; do
             node --check "$f"
           done
+          bash -n scripts/test-mcp-push.sh
           node --test tests/engine.test.mjs
+
+  swift-tests:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Compile & run ProjectStore + LocalMCPServer HTTP tests
+        run: |
+          swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests
+          /tmp/paperpad-swift-tests
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: [web-tests, swift-tests]
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload WebEngine artifact

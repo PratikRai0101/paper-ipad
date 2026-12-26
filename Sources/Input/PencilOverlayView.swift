@@ -18,12 +18,22 @@ final class PencilOverlayView: UIView {
 
     /// When true, Apple Pencil contact captures 240Hz ink directly onto Metal;
     /// otherwise Pencil taps pass through to WKWebView.
-    var capturesInkStrokes: Bool = false
+    var capturesInkStrokes: Bool = false {
+        didSet {
+            if !capturesInkStrokes && isStrokeActive {
+                isStrokeActive = false
+                metalRenderer?.strokePoints.removeAll(keepingCapacity: true)
+                metalRenderer?.predictedPoints.removeAll(keepingCapacity: true)
+                metalRenderer?.forceClear()
+            }
+        }
+    }
     var panelsHidden: Bool = false
     /// Screen-coordinate rects of floating canvas controls (thumb rail, selection bar, radial wheel, drawers)
     /// so Pencil taps on them ALWAYS pass straight through to WKWebView even in Sketch/Agent mode.
     var excludedRects: [CGRect] = []
 
+    private var isStrokeActive: Bool = false
     private var isDrilling: Bool = false
 
     override init(frame: CGRect) {
@@ -59,6 +69,7 @@ final class PencilOverlayView: UIView {
         let pt = touch.preciseLocation(in: self)
 
         if capturesInkStrokes {
+            isStrokeActive = true
             metalRenderer?.strokePoints = [pt]
             metalRenderer?.predictedPoints = []
         } else {
@@ -98,12 +109,16 @@ final class PencilOverlayView: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first else { return }
         guard touch.type == .pencil || touch.type == .indirectPointer else { return }
-        if capturesInkStrokes {
+        if isStrokeActive || capturesInkStrokes {
+            let shouldCommit = isStrokeActive && capturesInkStrokes
+            isStrokeActive = false
             let pts = metalRenderer?.strokePoints ?? []
             metalRenderer?.strokePoints.removeAll(keepingCapacity: true)
             metalRenderer?.predictedPoints.removeAll(keepingCapacity: true)
             metalRenderer?.forceClear()
-            delegate?.pencilDidCommitStroke(points: pts)
+            if shouldCommit {
+                delegate?.pencilDidCommitStroke(points: pts)
+            }
         } else if isDrilling {
             isDrilling = false
             let pt = touch.preciseLocation(in: self)
@@ -113,7 +128,10 @@ final class PencilOverlayView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        isStrokeActive = false
         isDrilling = false
+        metalRenderer?.strokePoints.removeAll(keepingCapacity: true)
+        metalRenderer?.predictedPoints.removeAll(keepingCapacity: true)
         metalRenderer?.forceClear()
     }
 }
