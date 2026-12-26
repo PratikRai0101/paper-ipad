@@ -5,11 +5,14 @@ import Foundation
 final class ProjectStore {
     private let fm = FileManager.default
     private let rootDir: URL
+    private let defaults: UserDefaults
 
-    init() {
-        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
-        self.rootDir = docs.appendingPathComponent("PaperProjects", isDirectory: true)
-        try? fm.createDirectory(at: rootDir, withIntermediateDirectories: true)
+    /// `rootDir` and `defaults` are only passed by tests, so they never touch the user's real documents.
+    init(rootDir: URL? = nil, defaults: UserDefaults = .standard) {
+        self.rootDir = rootDir ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("PaperProjects", isDirectory: true)
+        self.defaults = defaults
+        try? fm.createDirectory(at: self.rootDir, withIntermediateDirectories: true)
     }
 
     /// Validates and sanitizes a project folder name.
@@ -120,7 +123,7 @@ final class ProjectStore {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             try Data(stateJSON.utf8).write(to: stateURL, options: .atomic)
             try Data(fullHTML.utf8).write(to: htmlURL, options: .atomic)
-            UserDefaults.standard.set(safeFolder, forKey: "paper.lastProject")
+            defaults.set(safeFolder, forKey: "paper.lastProject")
             return nil
         } catch {
             return "Could not save \"\(projectName)\": \(error.localizedDescription)"
@@ -149,7 +152,7 @@ final class ProjectStore {
         guard fm.fileExists(atPath: oldDir.path) else { return nil }
         do {
             try fm.moveItem(at: oldDir, to: newDir)
-            UserDefaults.standard.set(safeNew, forKey: "paper.lastProject")
+            defaults.set(safeNew, forKey: "paper.lastProject")
             return nil
         } catch {
             return "Could not rename project: \(error.localizedDescription)"
@@ -166,13 +169,60 @@ final class ProjectStore {
               let str = String(data: data, encoding: .utf8) else {
             return nil
         }
-        UserDefaults.standard.set(safeFolder, forKey: "paper.lastProject")
+        defaults.set(safeFolder, forKey: "paper.lastProject")
         return str
     }
 
-    func loadLastProjectState() -> String? {
-        guard let last = UserDefaults.standard.string(forKey: "paper.lastProject") else { return nil }
-        return loadProjectState(named: last)
+    struct LoadedProject {
+        let stateJSON: String
+        /// The name edits must be saved under so they land in the folder this state was read from.
+        let name: String
+    }
+
+    enum LoadResult {
+        case loaded(LoadedProject)
+        case missing
+        /// A project file exists but can't be read. Callers must not create a new project over it.
+        case unreadable
+    }
+
+    func loadProject(named projectName: String) -> LoadResult {
+        guard let folder = sanitizedFolderName(projectName),
+              let dir = existingProjectDir(named: projectName) else {
+            return .missing
+        }
+        guard fm.fileExists(atPath: dir.appendingPathComponent("project.paper.json").path) else { return .missing }
+        guard let state = loadProjectState(named: projectName) else { return .unreadable }
+        return .loaded(LoadedProject(stateJSON: state, name: displayName(inState: state, folder: folder)))
+    }
+
+    /// The project to show at launch: the last one used or, if it was deleted or renamed in Files, the most recent one left.
+    /// Returns `.missing` only when there are no projects at all.
+    func loadProjectForLaunch() -> LoadResult {
+        if let last = defaults.string(forKey: "paper.lastProject") {
+            let result = loadProject(named: last)
+            if case .missing = result {} else { return result }
+        }
+        let folders = (try? fm.contentsOfDirectory(at: rootDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        let newest = folders
+            .compactMap { dir -> (name: String, date: Date)? in
+                let file = dir.appendingPathComponent("project.paper.json")
+                guard let date = (try? fm.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date else { return nil }
+                return (dir.lastPathComponent, date)
+            }
+            .max { $0.date < $1.date }
+        guard let newest else { return .missing }
+        // A folder whose name we can't address (e.g. renamed in Files to use an emoji) still counts as an existing project
+        if case .loaded(let project) = loadProject(named: newest.name) { return .loaded(project) }
+        return .unreadable
+    }
+
+    /// Keeps a richer title such as "Login / Signup" when it maps to this folder. Otherwise the folder name wins:
+    /// a folder copied or renamed in Files still carries the original's name inside its JSON.
+    private func displayName(inState stateJSON: String, folder: String) -> String {
+        let parsed = (try? JSONSerialization.jsonObject(with: Data(stateJSON.utf8))) as? [String: Any]
+        guard let stored = parsed?["name"] as? String, sanitizedFolderName(stored) == folder else { return folder }
+        return stored
     }
 
     func deleteProject(named projectName: String) {

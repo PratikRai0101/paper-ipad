@@ -388,9 +388,6 @@
       <!-- M2 Apple Pencil 2 Floating Hover Tooltip (opacity-only, never display:none so taps never drop) -->
       <div class="pencil-tooltip" id="pencilTooltip"></div>
 
-      <!-- Brief Action Toast (Paste / Empty Clipboard / Photo Import / Layout Flip) -->
-      <div class="paper-toast" id="paperToast"></div>
-
       <!-- Add Token Popover (1:1 Paper add-tokens.png) -->
       <div class="add-token-popover hidden" id="addTokenPopover">
         <button data-newtok="color">Color</button>
@@ -792,6 +789,9 @@
       </div>
     </div>
   </div>
+
+  <!-- Brief Action Toast. Outside the editor so it also shows on Projects Home -->
+  <div class="paper-toast" id="paperToast" role="status"></div>
 
   <script type="module" src="./src/main.js"></script>
 </body>

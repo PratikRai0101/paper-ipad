@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, escapeJsxText, isSafeUrl, rgbToOklch, rgbToHex, serializeCode } from '../WebEngine/src/codegen.js';
+import { escapeHtml, escapeJsxText, isSafeUrl, rgbToOklch, rgbToHex, roundedOr, serializeCode } from '../WebEngine/src/codegen.js';
 
 test('escapeHtml neutralizes XSS payloads in artboard names and data-label attributes', () => {
   const payload = `<img src=x onerror="alert(1)">" ' &`;
@@ -118,4 +118,12 @@ test('rgbToHex handles rgb, rgba, and transparent values cleanly', () => {
   assert.equal(rgbToHex('rgb(129, 172, 236)'), '#81ACEC');
   assert.equal(rgbToHex('rgba(0, 0, 0, 0)'), null);
   assert.equal(rgbToHex('transparent'), null);
+});
+
+test('roundedOr keeps a stored 0 and falls back on missing or invalid values', () => {
+  assert.equal(roundedOr('0', 132), 0);
+  assert.equal(roundedOr('97.6', 132), 98);
+  assert.equal(roundedOr(undefined, 132), 132);
+  assert.equal(roundedOr('', 132), 132);
+  assert.equal(roundedOr('1} onError={x', 132), 132);
 });
