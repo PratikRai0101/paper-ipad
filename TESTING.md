@@ -60,6 +60,9 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 
 ## 7. Auto-Save & Apple Files Persistence
 - Every edit auto-saves after ~450ms to `Documents/PaperProjects/<ProjectName>/` as both `index.html` (plain HTML you can inspect in the **Apple Files** app under *On My iPad → Paper*) and `project.paper.json`.
+- Rename a project and tap **Home** straight away: there must be one project, under the new name, with your edits.
+- Agent edits made while you are on **Projects Home** are saved to the project you last had open. If no project is open, the agent is told so instead of losing the edit.
+- A project copied in Apple Files opens and saves under its own folder name. A damaged project shows a message and its files are left unchanged.
 - Force-quit and reopen Paper — your artboards, edits, pages, and theme automatically restore where you left off.
 
 ## 8. Live Mac-to-iPad Paper MCP Streaming (Any MCP Agent)
@@ -75,3 +78,11 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
    PAPER_MCP_TOKEN=<SESSION_TOKEN> claude mcp add paper-ipad -- node "$(pwd)/scripts/paper-ipad-mcp.mjs" <YOUR_IPAD_IP> <SESSION_TOKEN>
    ```
    Your agent can then call `paper_get_tree`, `paper_get_selection`, `paper_write_html`, `paper_update_styles`, and `paper_apply_shader` live against your iPad canvas over Wi-Fi.
+
+## 9. Automated Tests (also run in CI on every push)
+```bash
+node --test tests/engine.test.mjs         # Export and sanitizing helpers
+node --test tests/project-flow.test.mjs   # Save, rename, Home, agent edits, shader steering and SVG pasting in headless Chrome
+swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests && /tmp/paperpad-swift-tests
+```
+The Chrome tests need Node 22+ and Google Chrome (or `CHROME_PATH`), and nothing from npm. Real Pencil hover and tilt still need a check on the iPad.

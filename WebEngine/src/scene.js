@@ -29,6 +29,68 @@ export function nextId(prefix = 'node') {
   return `${prefix}-${uidCounter}`;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const idPrefix = `svg${[...crypto.getRandomValues(new Uint32Array(2))].map((n) => n.toString(36)).join('')}`;
+let idCounter = 0;
+
+/**
+ * Gives every SVG id under `root` a fresh, collision-free name and rewrites the references to it, so gradients,
+ * clips, masks, filters and <use> keep working while pasted ids can never shadow the app's own elements.
+ * Each outer <svg> is its own scope, because separate exports often reuse ids such as "a" or "paint0_linear".
+ */
+export function remapSvgIds(root) {
+  const elements = [root, ...root.querySelectorAll('*')];
+  const isSvg = (el) => el.namespaceURI === SVG_NS;
+  const scopes = new Map();
+  const firstInDocument = new Map();
+  const scopeOf = (el) => {
+    let top = el;
+    while (top !== root && top.parentElement?.closest('svg')) top = top.parentElement.closest('svg');
+    if (!scopes.has(top)) scopes.set(top, new Map());
+    return scopes.get(top);
+  };
+  for (const el of elements.filter(isSvg)) {
+    const id = el.getAttribute('id');
+    if (id == null) continue;
+    const scope = scopeOf(el);
+    idCounter += 1;
+    const fresh = `${idPrefix}-${idCounter}`;
+    if (!scope.has(id)) scope.set(id, fresh);
+    if (!firstInDocument.has(id)) firstInDocument.set(id, fresh);
+    el.setAttribute('id', fresh);
+  }
+  if (!firstInDocument.size) return;
+
+  // HTML can point into an SVG too, e.g. style="clip-path:url(#clip)"
+  for (const el of elements) {
+    if (!el.attributes) continue; // The fragment itself
+    const scope = scopeOf(el);
+    const resolve = (id) => {
+      const known = (key) => scope.get(key) ?? firstInDocument.get(key);
+      if (known(id)) return known(id);
+      try { return known(decodeURIComponent(id)); } catch { return undefined; }
+    };
+    for (const attr of [...el.attributes]) {
+      const name = attr.name.toLowerCase();
+      let value = attr.value;
+      if (name === 'id') continue;
+      if (isSvg(el) && (name === 'href' || name === 'xlink:href')) {
+        const target = value.trim();
+        const fresh = target.startsWith('#') && resolve(target.slice(1));
+        if (fresh) value = `#${fresh}`;
+      } else if (name === 'aria-labelledby' || name === 'aria-describedby') {
+        value = value.split(/\s+/).map((id) => resolve(id) ?? id).join(' ');
+      } else if (/url\(/i.test(value)) {
+        value = value.replace(/url\(\s*(["']?)#([^"')]+)\1\s*\)/gi, (match, _quote, id) => {
+          const fresh = resolve(id.trim());
+          return fresh ? `url(#${fresh})` : match;
+        });
+      }
+      if (value !== attr.value) attr.value = value;
+    }
+  }
+}
+
 export class PaperScene {
   constructor(worldEl, shaderEngine, onChange) {
     this.worldEl = worldEl;
@@ -38,6 +100,8 @@ export class PaperScene {
     this.selectedEl = null;
     this.undoStack = [];
     this.redoStack = [];
+    this.beforeSerialize = null; // Lets live gestures write their latest values into the DOM first
+    this.beforeHistoryStep = null; // Lets an unfinished gesture become its own undo step first
     this.applyTokenVars();
   }
 
@@ -78,13 +142,20 @@ export class PaperScene {
     uidCounter = maxSeen + 1;
   }
 
+  /** The canvas as HTML, including the current values of any gesture still in progress */
+  serialize() {
+    this.beforeSerialize?.();
+    return this.worldEl.innerHTML;
+  }
+
   snapshot() {
-    this.undoStack.push(this.worldEl.innerHTML);
+    this.undoStack.push(this.serialize());
     if (this.undoStack.length > 40) this.undoStack.shift();
     this.redoStack.length = 0;
   }
 
   undo() {
+    this.beforeHistoryStep?.();
     if (!this.undoStack.length) return false;
     this.redoStack.push(this.worldEl.innerHTML);
     this.worldEl.innerHTML = this.undoStack.pop();
@@ -98,6 +169,7 @@ export class PaperScene {
 
   redo() {
     if (!this.redoStack.length) return false;
+    this.beforeHistoryStep?.({ discard: true }); // Committing a new step here would wipe the redo stack
     this.undoStack.push(this.worldEl.innerHTML);
     this.worldEl.innerHTML = this.redoStack.pop();
     this.shaderEngine.pruneDisconnected();
@@ -355,7 +427,7 @@ export class PaperScene {
     return node;
   }
 
-  /** Strips scripts, styles, SVG SMIL, embeds, event handlers, untrusted IDs/shader attrs, and unsafe URL schemes */
+  /** Strips scripts, styles, SVG SMIL, embeds, event handlers, untrusted IDs/shader attrs, and unsafe URL schemes. SVG ids are renamed, not dropped. */
   sanitizeHtml(rawHtml) {
     const tpl = document.createElement('template');
     tpl.innerHTML = String(rawHtml || '');
@@ -368,13 +440,15 @@ export class PaperScene {
     while ((node = walker.nextNode())) {
       for (const attr of [...node.attributes]) {
         const name = attr.name.toLowerCase();
-        if (name.startsWith('on') || blockedAttrs.has(name)) {
+        const isSvgId = name === 'id' && node.namespaceURI === SVG_NS;
+        if (name.startsWith('on') || (blockedAttrs.has(name) && !isSvgId)) {
           node.removeAttribute(attr.name);
         } else if (urlAttrs.has(name) && !isSafeUrl(attr.value)) {
           node.removeAttribute(attr.name);
         }
       }
     }
+    remapSvgIds(tpl.content);
     return tpl.innerHTML;
   }
 
@@ -528,6 +602,7 @@ export class PaperScene {
       for (const ch of node.children) reassign(ch);
     };
     reassign(clone);
+    remapSvgIds(clone);
 
     if (clone.classList.contains('paper-artboard')) {
       const left = (parseFloat(sel.style.left) || 0) + 28;

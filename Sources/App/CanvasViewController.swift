@@ -381,6 +381,18 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         }
     }
 
+    /// Interprets the result of a `window.__paperBridge.mcp*` call: `true` on success, or a string saying why nothing changed.
+    private func finishMCPWrite(result: Any?, error: Error?, sound: MicroAudioEngine.ClickKind, fallback: String, completion: (Bool, String) -> Void) {
+        if let error {
+            completion(false, "Canvas error: \(error.localizedDescription)")
+        } else if (result as? Bool) == true {
+            audioEngine.play(sound)
+            completion(true, "ok")
+        } else {
+            completion(false, (result as? String) ?? fallback)
+        }
+    }
+
     private func startMCPServer() {
         mcpServer.onStateChanged = { [weak self] isLive, url in
             guard let self else { return }
@@ -395,16 +407,9 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 completion(false, "Canvas not ready")
                 return
             }
-            let js = "window.__paperBridge ? (window.__paperBridge.mcpUpsertHtml(\(self.jsString(id)), \(self.jsString(name)), \(self.jsString(html))), true) : false"
+            let js = "window.__paperBridge ? window.__paperBridge.mcpUpsertHtml(\(self.jsString(id)), \(self.jsString(name)), \(self.jsString(html))) : false"
             self.webView.evaluateJavaScript(js) { result, error in
-                if let error {
-                    completion(false, "Failed to render HTML: \(error.localizedDescription)")
-                } else if (result as? Bool) == true {
-                    self.audioEngine.play(.commit)
-                    completion(true, "ok")
-                } else {
-                    completion(false, "WebEngine bridge unavailable")
-                }
+                self.finishMCPWrite(result: result, error: error, sound: .commit, fallback: "WebEngine bridge unavailable", completion: completion)
             }
         }
         mcpServer.onUpdateStyles = { [weak self] nodeId, stylesJSON, completion in
@@ -413,14 +418,8 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 return
             }
             let js = "window.__paperBridge ? window.__paperBridge.mcpUpdateStyles(\(self.jsString(nodeId)), \(stylesJSON)) : false"
-            self.webView.evaluateJavaScript(js) { result, _ in
-                let ok = (result as? Bool) ?? false
-                if ok {
-                    self.audioEngine.play(.snap)
-                    completion(true, "ok")
-                } else {
-                    completion(false, "Node not found: \(nodeId)")
-                }
+            self.webView.evaluateJavaScript(js) { result, error in
+                self.finishMCPWrite(result: result, error: error, sound: .snap, fallback: "Node not found: \(nodeId)", completion: completion)
             }
         }
         mcpServer.onApplyShader = { [weak self] nodeId, shader, angle, tilt, completion in
@@ -429,14 +428,8 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 return
             }
             let js = "window.__paperBridge ? window.__paperBridge.mcpApplyShader(\(self.jsString(nodeId)), \(self.jsString(shader)), \(angle), \(tilt)) : false"
-            self.webView.evaluateJavaScript(js) { result, _ in
-                let ok = (result as? Bool) ?? false
-                if ok {
-                    self.audioEngine.play(.commit)
-                    completion(true, "ok")
-                } else {
-                    completion(false, "Node not found: \(nodeId)")
-                }
+            self.webView.evaluateJavaScript(js) { result, error in
+                self.finishMCPWrite(result: result, error: error, sound: .commit, fallback: "Node not found: \(nodeId)", completion: completion)
             }
         }
         mcpServer.onGetTree = { [weak self] completion in
@@ -509,10 +502,12 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             isWebReady = true
             let metricsJS = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(jsString(mcpEndpointURL)), \(jsString(mcpServer.sessionToken)), \(mcpServer.isListening ? "true" : "false"));"
             webView.evaluateJavaScript(metricsJS, completionHandler: nil)
-            if let savedJSON = projectStore.loadLastProjectState() {
-                let restoreJS = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(savedJSON)));"
-                webView.evaluateJavaScript(restoreJS, completionHandler: nil)
-            } else {
+            switch projectStore.loadProjectForLaunch() {
+            case .loaded(let project):
+                restoreInCanvas(project)
+            case .unreadable:
+                reportUnreadableProject()
+            case .missing:
                 webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.enableAutoSave();", completionHandler: nil)
             }
         case "microAudio":
@@ -591,7 +586,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 }
             }
         case "captureThumbnailAndGoHome":
-            let name = (body["name"] as? String) ?? "Barley"
+            let name = (body["name"] as? String) ?? ""
             if let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
                 if let err = projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML) {
@@ -612,10 +607,12 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             webView.evaluateJavaScript(js, completionHandler: nil)
         case "openProject":
             if let name = body["name"] as? String {
-                if let saved = projectStore.loadProjectState(named: name) {
-                    let js = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(saved)));"
-                    webView.evaluateJavaScript(js, completionHandler: nil)
-                } else {
+                switch projectStore.loadProject(named: name) {
+                case .loaded(let project):
+                    restoreInCanvas(project)
+                case .unreadable:
+                    reportUnreadableProject(name)
+                case .missing:
                     let js = "window.__paperBridge && window.__paperBridge.openNewProject(\(jsString(name)));"
                     webView.evaluateJavaScript(js, completionHandler: nil)
                 }
@@ -751,6 +748,16 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     func canvasDidThreeFingerRedo() {
         audioEngine.play(.snap)
         webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.redo();", completionHandler: nil)
+    }
+
+    private func restoreInCanvas(_ project: ProjectStore.LoadedProject) {
+        let js = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(project.stateJSON)), \(jsString(project.name)));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func reportUnreadableProject(_ name: String = "your last project") {
+        let message = "Could not read \(name). Its files were left unchanged."
+        webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.openProjectFailed(\(jsString(message)));", completionHandler: nil)
     }
 
     private func captureCanvasThumbnail(projectName: String, rectDict: [String: Double]?, completion: (() -> Void)?) {

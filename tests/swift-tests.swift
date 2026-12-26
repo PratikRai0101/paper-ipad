@@ -2,7 +2,7 @@ import Foundation
 
 /// Checked-in Swift test suite for PaperPad's native storage & embedded HTTP/MCP server.
 /// Compiled & executed directly in CI on macOS:
-///   swiftc Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests
+///   swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests
 ///   /tmp/paperpad-swift-tests
 
 func expect(_ condition: Bool, _ message: String) {
@@ -12,19 +12,28 @@ func expect(_ condition: Bool, _ message: String) {
     }
 }
 
-func runProjectStoreTests() {
-    let store = ProjectStore()
+/// Preferences that live only in memory, so tests leave nothing behind.
+final class MemoryDefaults: UserDefaults {
+    private var values: [String: Any] = [:]
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func string(forKey key: String) -> String? { values[key] as? String }
+}
+
+/// Runs `body` with a store in its own temporary folder with its own preferences, never the real Documents/PaperProjects.
+func withTemporaryStore(_ body: (ProjectStore, URL, UserDefaults) -> Void) {
+    let id = "paperpad-tests-\(UUID().uuidString)"
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(id, isDirectory: true)
+    let defaults = MemoryDefaults()
+    defer { try? FileManager.default.removeItem(at: root) }
+    body(ProjectStore(rootDir: root, defaults: defaults), root, defaults)
+}
+
+func runProjectStoreTests(_ store: ProjectStore) {
     let suffix = String(UUID().uuidString.prefix(6))
     let pA = "CITestA-\(suffix)"
     let pB = "CITestB-\(suffix)"
     let pC = "CITestC-\(suffix)"
     let legacySlash = "Login / Signup \(suffix)"
-    defer {
-        store.deleteProject(named: pA)
-        store.deleteProject(named: pB)
-        store.deleteProject(named: pC)
-        store.deleteProject(named: legacySlash)
-    }
 
     // 1. Save A & B cleanly
     expect(store.save(projectName: pA, stateJSON: "{\"name\":\"A\"}", plainHTML: "<div>A</div>") == nil, "Save A should succeed")
@@ -60,6 +69,61 @@ func runProjectStoreTests() {
     expect(store.loadProjectState(named: pC) == nil, "Deleted project must not come back via thumbnail save")
 
     print("✓ ProjectStore Swift tests passed (collision, traversal, legacy '/', rename, thumbnail guard)")
+}
+
+func describe(_ result: ProjectStore.LoadResult) -> String {
+    switch result {
+    case .loaded(let project): return "loaded \(project.name)"
+    case .missing: return "missing"
+    case .unreadable: return "unreadable"
+    }
+}
+
+func runProjectLoadTests() {
+    let fm = FileManager.default
+    func write(_ text: String, _ root: URL, _ folder: String, age: TimeInterval = 0) {
+        let dir = root.appendingPathComponent(folder, isDirectory: true)
+        let file = dir.appendingPathComponent("project.paper.json")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try! Data(text.utf8).write(to: file)
+        try! fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: file.path)
+    }
+
+    // 1. A project is saved back under a name that maps to the folder it was read from
+    withTemporaryStore { store, root, _ in
+        expect(describe(store.loadProjectForLaunch()) == "missing", "No projects at all must be 'missing'")
+        expect(describe(store.loadProject(named: "Nope")) == "missing", "An unknown project must be 'missing'")
+
+        _ = store.save(projectName: "Login / Signup", stateJSON: #"{"name":"Login / Signup"}"#, plainHTML: "")
+        expect(describe(store.loadProject(named: "Login - Signup")) == "loaded Login / Signup", "The title with '/' must be kept")
+
+        write(#"{"name":"Login / Signup"}"#, root, "Login - Signup 2")
+        expect(describe(store.loadProject(named: "Login - Signup 2")) == "loaded Login - Signup 2", "A folder copied in Files must use its own name")
+        write("not json", root, "Broken")
+        expect(describe(store.loadProject(named: "Broken")) == "loaded Broken", "Invalid JSON is passed on for the canvas to refuse")
+    }
+
+    // 2. A file that exists but can't be read must never look like a new project
+    withTemporaryStore { store, root, _ in
+        let dir = root.appendingPathComponent("Barley", isDirectory: true)
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try! Data([0xFF, 0xFE, 0x00, 0xD8]).write(to: dir.appendingPathComponent("project.paper.json"))
+        expect(describe(store.loadProject(named: "Barley")) == "unreadable", "Non-UTF-8 state must be 'unreadable'")
+        expect(describe(store.loadProjectForLaunch()) == "unreadable", "Launch must not treat an unreadable project as 'missing'")
+    }
+
+    // 3. Launch opens the last project, or the newest one left if that is gone
+    withTemporaryStore { store, root, defaults in
+        write(#"{"name":"Old"}"#, root, "Old", age: 500)
+        write(#"{"name":"New"}"#, root, "New", age: 100)
+        expect(describe(store.loadProjectForLaunch()) == "loaded New", "Without a last project, launch must open the newest")
+        defaults.set("Old", forKey: "paper.lastProject")
+        expect(describe(store.loadProjectForLaunch()) == "loaded Old", "Launch must open the last project")
+        defaults.set("Deleted in Files", forKey: "paper.lastProject")
+        expect(describe(store.loadProjectForLaunch()) == "loaded New", "A stale last project must fall back to the newest")
+    }
+
+    print("✓ ProjectStore load tests passed (copied folders, unreadable files, launch fallback)")
 }
 
 func runLocalMCPServerTests() {
@@ -149,7 +213,8 @@ func runLocalMCPServerTests() {
 enum PaperPadSwiftTests {
     static func main() {
         DispatchQueue.global(qos: .userInitiated).async {
-            runProjectStoreTests()
+            withTemporaryStore { store, _, _ in runProjectStoreTests(store) }
+            runProjectLoadTests()
             runLocalMCPServerTests()
             exit(0)
         }

@@ -42,6 +42,12 @@ export function isSafeUrl(rawVal) {
   return false;
 }
 
+/** Reads a numeric data attribute. Unlike `Number(x) || fallback`, a stored 0 stays 0. */
+export function roundedOr(raw, fallback) {
+  const n = raw == null || raw === '' ? NaN : Number(raw);
+  return Number.isFinite(n) ? Math.round(n) : fallback;
+}
+
 export function rgbToHex(rgbStr) {
   if (!rgbStr || rgbStr === 'transparent' || rgbStr === 'rgba(0, 0, 0, 0)') return null;
   const m = rgbStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
@@ -147,8 +153,8 @@ function serializeJsxNode(el, depth = 0) {
     return `${pad}<${tag}${attrStr} />`;
   }
 
-  const safeAng = Math.round(Number(el.dataset?.shaderAngle) || 132);
-  const safeTilt = Math.round(Number(el.dataset?.shaderTilt) || 58);
+  const safeAng = roundedOr(el.dataset?.shaderAngle, 132);
+  const safeTilt = roundedOr(el.dataset?.shaderTilt, 58);
   const shaderLine = el.dataset?.shader
     ? `${pad}  <PaperShader type="${escapeHtml(el.dataset.shader)}" angle={${safeAng}} tilt={${safeTilt}} />`
     : '';

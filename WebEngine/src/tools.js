@@ -9,7 +9,7 @@
  */
 
 import { nextId } from './scene.js';
-import { escapeHtml, rgbToOklchLabel } from './codegen.js';
+import { escapeHtml, rgbToOklchLabel, roundedOr } from './codegen.js';
 
 export const RADIAL_ACTIONS = [
   { id: 'select', label: 'Select' },
@@ -47,6 +47,8 @@ export class PencilTools {
     this.lassoTarget = null;
     this.lastSnapAngle = null;
     this.lastAngleAudioTs = 0;
+    this._steering = null;
+    this._steeringBlocked = false;
   }
 
   emitAudio(kind, step = 0) {
@@ -54,6 +56,7 @@ export class PencilTools {
   }
 
   setTool(tool) {
+    if (tool !== 'shader') this.finishSteering();
     this.activeTool = tool;
     if (tool !== 'select' && this.multiSelected.length) {
       this.multiSelected = [];
@@ -83,14 +86,8 @@ export class PencilTools {
       this.hoverState.target = null;
       this._lastHoverRenderKey = '';
       this._lastHoverTarget = null;
-      if (this._activeHoverShader && this._activeHoverShader.isConnected) {
-        const aInp = document.getElementById('inpShaderAngle');
-        const tInp = document.getElementById('inpShaderTilt');
-        if (aInp && this._activeHoverShader.dataset.shaderAngle) aInp.value = this._activeHoverShader.dataset.shaderAngle;
-        if (tInp && this._activeHoverShader.dataset.shaderTilt) tInp.value = this._activeHoverShader.dataset.shaderTilt;
-        this.app.onSceneMutated?.();
-      }
-      this._activeHoverShader = null;
+      this.finishSteering({ passingBy: this.#isOverControl(clientX, clientY) });
+      this._steeringBlocked = false;
       tipEl?.classList.remove('visible');
       if (wasActive) this.renderOverlay();
       return;
@@ -161,23 +158,32 @@ export class PencilTools {
       const insideCanvas = clientX >= sr.left && clientX <= sr.right && clientY >= sr.top && clientY <= sr.bottom;
       if (insideCanvas) {
         if (tipEl && tipEl.classList.contains('visible')) tipEl.classList.remove('visible');
-        if (phase === 'began' || !this._activeHoverShader || !this._activeHoverShader.isConnected) {
+        if (phase === 'began') this._steeringBlocked = false;
+        if (this._steeringBlocked) return;
+        if (phase === 'began' || !this.#steerableCanvas(this._steering?.el)) {
+          this.finishSteering();
+          // A hover that starts on a floating button is about to tap it, not to steer the shader underneath
+          if (this.#isOverControl(clientX, clientY)) {
+            this._steeringBlocked = phase === 'began';
+            return;
+          }
           const hitSh = this.#hitNode(clientX, clientY)?.closest('[data-shader]');
-          this._activeHoverShader = hitSh
+          this.#beginSteering(hitSh
             || this.app.scene.selectedEl?.closest('[data-shader]')
-            || this.app.worldEl.querySelector('[data-shader]');
+            || this.app.worldEl.querySelector('[data-shader]'));
         }
-        if (this._activeHoverShader) {
+        if (this._steering) {
           this.hoverState = {
             x: clientX, y: clientY, z: this.smoothZ,
             alt: altitudeDeg, az: azimuthDeg,
-            active: true, target: this._activeHoverShader
+            active: true, target: this._steering.el
           };
-          this.applyTiltAzimuthScrub(this._activeHoverShader, azimuthDeg, altitudeDeg, true);
+          this.applyTiltAzimuthScrub(this._steering.el, azimuthDeg, altitudeDeg, true);
         }
         return;
       }
-      this._activeHoverShader = null;
+      this.finishSteering({ passingBy: true });
+      this._steeringBlocked = false;
     }
 
     // Check for any UI icon button with [data-tip] under the hovered Apple Pencil 2 nib
@@ -375,25 +381,113 @@ export class PencilTools {
       this.app.shaderEngine.update(canvas, { angle: deg, tilt: tiltNorm, instant: lightweight });
 
       if (lightweight) {
+        // The DOM gets the final value once, when the gesture ends (or earlier if something serializes the canvas)
+        if (this._steering?.el === targetEl) this._steering.latest = { angle: String(Math.round(deg) % 360), tilt: String(tiltPct) };
         // Throttle non-essential DOM text/input readout updates to 5Hz (200ms) so WebKit never stalls painting mid-tilt!
         const now = performance.now();
         if (!this._lastShaderHudTs || (now - this._lastShaderHudTs) > 200) {
           this._lastShaderHudTs = now;
-          targetEl.dataset.shaderAngle = String(Math.round(deg));
-          targetEl.dataset.shaderTilt = String(tiltPct);
           const chip = targetEl.querySelector(':scope > span[data-shader-chip="true"]');
           if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}° · tilt ${tiltPct}%`;
           const hudPill = document.getElementById('shaderTiltHud');
           if (hudPill) hudPill.textContent = `Hover & tilt Pencil 2 · ${Math.round(deg)}° · tilt ${tiltPct}%`;
         }
       } else {
-        targetEl.dataset.shaderAngle = String(Math.round(deg));
-        targetEl.dataset.shaderTilt = String(tiltPct);
-        const chip = targetEl.querySelector(':scope > span[data-shader-chip="true"]');
-        if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}° · tilt ${tiltPct}%`;
+        this.#writeSteering(targetEl, { angle: String(Math.round(deg) % 360), tilt: String(tiltPct) });
         this.app.syncInspectorValues();
       }
     }
+  }
+
+  // Hover steering is one gesture = one undo step. While it runs only WebGL uniforms change; these methods own the DOM side.
+
+  #steerableCanvas(el) {
+    return el?.isConnected && el.dataset.shader ? el.querySelector(':scope > canvas.paper-gl-canvas') : null;
+  }
+
+  #beginSteering(el) {
+    if (!this.#steerableCanvas(el)) return;
+    const chip = el.querySelector(':scope > span[data-shader-chip="true"]');
+    this._steering = {
+      el,
+      startedAt: performance.now(),
+      start: { angle: el.dataset.shaderAngle, tilt: el.dataset.shaderTilt, chipText: chip?.textContent },
+      latest: null
+    };
+  }
+
+  #writeSteering(el, { angle, tilt, chipText }) {
+    const set = (key, value) => {
+      if (value == null) delete el.dataset[key];
+      else if (el.dataset[key] !== value) el.dataset[key] = value;
+    };
+    set('shaderAngle', angle);
+    set('shaderTilt', tilt);
+    const chip = el.querySelector(':scope > span[data-shader-chip="true"]');
+    if (chip) chip.textContent = chipText ?? `${el.dataset.shader} · ${angle}° · tilt ${tilt}%`;
+  }
+
+  /** Writes the live angle/tilt into the DOM without ending the gesture, so a save mid-tilt stores what is on screen */
+  syncSteering() {
+    const s = this._steering;
+    if (s?.latest && this.#steerableCanvas(s.el)) this.#writeSteering(s.el, s.latest);
+  }
+
+  /** Puts the shader back where the gesture found it */
+  #revertSteering({ el, start }) {
+    this.#writeSteering(el, start);
+    this.app.shaderEngine.update(this.#steerableCanvas(el), {
+      angle: Number(start.angle ?? 132),
+      tilt: Number(start.tilt ?? 58) / 100,
+      instant: true
+    });
+  }
+
+  /**
+   * Ends the gesture: saves the final value and records one undo step. A brief hover that was only `passingBy` on its
+   * way to a control is reverted instead, otherwise tapping Undo with the Pencil would keep undoing its own approach.
+   */
+  finishSteering({ passingBy = false } = {}) {
+    const s = this._steering;
+    this._steering = null;
+    if (!s?.latest || !this.#steerableCanvas(s.el)) return;
+    if (passingBy && performance.now() - s.startedAt < 800) {
+      this.#revertSteering(s);
+      return;
+    }
+    if (s.latest.angle === s.start.angle && s.latest.tilt === s.start.tilt) {
+      this.#writeSteering(s.el, s.start);
+      return;
+    }
+    this.#writeSteering(s.el, s.start);
+    this.app.scene.snapshot();
+    this.#writeSteering(s.el, s.latest);
+    this.app.onSceneMutated();
+  }
+
+  /** Undo/redo mid-gesture: settle it first, then ignore the still-hovering Pencil until it hovers afresh */
+  interruptSteering({ discard = false } = {}) {
+    const s = this._steering;
+    if (!s) return;
+    if (discard) {
+      this._steering = null;
+      if (s.latest && this.#steerableCanvas(s.el)) this.#revertSteering(s);
+    } else {
+      this.finishSteering();
+    }
+    this._steeringBlocked = true;
+  }
+
+  /** Drops the gesture without touching the canvas (it is about to be replaced by another project) */
+  cancelSteering() {
+    this._steering = null;
+    this._steeringBlocked = false;
+  }
+
+  #isOverControl(clientX, clientY) {
+    const top = document.elementFromPoint(clientX, clientY);
+    return Boolean(top) && !this.app.worldEl.contains(top)
+      && Boolean(top.closest('button, a, input, select, textarea, [role="button"], .thumb-rail, .canvas-top-pills'));
   }
 
   /** 4. Double-Tap Spring Radial Palette (True Modal + Customizable 6-Slot Ring) */
@@ -1016,8 +1110,8 @@ export class PencilTools {
     if (this.activeTool === 'shader' && sel && sel.dataset.shader) {
       const r = sel.getBoundingClientRect();
       const x = r.left - sr.left, y = r.top - sr.top;
-      const deg = Math.round(Number(sel.dataset.shaderAngle) || 132);
-      const tilt = Math.round(Number(sel.dataset.shaderTilt) || 58);
+      const deg = roundedOr(sel.dataset.shaderAngle, 132);
+      const tilt = roundedOr(sel.dataset.shaderTilt, 58);
       hudMarkup += `<div class="xray-pill blue" id="shaderTiltHud" style="left:${x}px;top:${Math.max(8, y - 26)}px;">Hover &amp; tilt Pencil 2 · ${deg}° · tilt ${tilt}%</div>`;
     }
 

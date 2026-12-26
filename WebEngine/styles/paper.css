@@ -1241,7 +1241,7 @@ button, input, select { font-family: inherit; }
 
 /* Brief Bottom Action Toast */
 .paper-toast {
-  position: absolute;
+  position: fixed;
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%) translateY(10px);
@@ -1256,7 +1256,7 @@ button, input, select { font-family: inherit; }
   pointer-events: none;
   opacity: 0;
   transition: opacity 150ms ease, transform 150ms ease;
-  z-index: 45;
+  z-index: 200;
   white-space: nowrap;
 }
 .paper-toast.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
@@ -1417,7 +1417,7 @@ button, input, select { font-family: inherit; }
 .canvas-stage.capturing-thumb .overlay-hud,
 .canvas-stage.capturing-thumb .thumb-rail,
 .canvas-stage.capturing-thumb .canvas-top-pills,
-.canvas-stage.capturing-thumb .paper-toast,
+body:has(.canvas-stage.capturing-thumb) .paper-toast,
 .canvas-stage.capturing-thumb .multi-select-bar,
 .canvas-stage.capturing-thumb .feedback-popover,
 .canvas-stage.capturing-thumb .export-popover,
