@@ -122,7 +122,7 @@ For OpenCode, place the same `url` and `headers` block under a top-level `"mcp"`
 | `paper_update_styles` | Applies inline CSS property updates to an explicit `nodeId` |
 | `paper_apply_shader` | Attaches any of the eight WebGL2 shaders with custom angle and tilt to an explicit `nodeId` |
 
-The embedded server validates `Host` and `Origin` headers to block DNS rebinding, enforces Bearer authentication and body limits before buffering payloads, and strips scripts, styles, inline handlers, and unsafe URLs before HTML reaches the canvas.
+The embedded server validates `Host` and `Origin` headers to block DNS rebinding, enforces Bearer authentication and body limits before buffering payloads, and strips `<script>` and `<style>` tags, inline event handlers, and unsafe URLs before HTML reaches the canvas, while keeping inline CSS on the artboard.
 
 To run a quick smoke test from your Mac:
 
