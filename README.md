@@ -1,86 +1,102 @@
-# Paper for iPad (`PaperPad`)
+<div align="center">
+  <img src="Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" width="128" alt="Paper for iPad app icon: two overlapping cream sheets on a soft blue square" />
 
-An independent, unofficial iPadOS prototype exploring what **Paper** ([paper.design](https://paper.design)) could feel like natively on **iPad Pro 12.9" (M2) + Apple Pencil 2** (with conditional iPadOS 17.5+ Apple Pencil Pro Squeeze & `UICanvasFeedbackGenerator` support).
+  <h1>Paper for iPad</h1>
 
-**Live Browser Preview (zero-dependency `WebEngine/` + Desktop Pencil 2 Simulator):**
-👉 **[https://pratikrai0101.github.io/paper-ipad/](https://pratikrai0101.github.io/paper-ipad/)**
+  <p><strong>Design in real HTML, CSS, and WebGL2 with an Apple Pencil.</strong></p>
+  <p>
+    An unofficial iPadOS prototype inspired by <a href="https://paper.design">Paper</a>.<br />
+    Built for iPad Pro (M2) and Apple Pencil 2, with a 120 Hz Metal overlay and an on-device MCP server.
+  </p>
 
----
+  <p>
+    <a href="https://pratikrai0101.github.io/paper-ipad/">Live preview</a> ·
+    <a href="#see-it-in-action">See it in action</a> ·
+    <a href="#connect-a-coding-agent-mcp">Connect an agent</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="#build-and-run">Build</a>
+  </p>
 
-## Screenshots
+  <p>
+    <a href="#requirements"><img src="https://img.shields.io/badge/iPadOS-17%2B-1C1C1E?logo=apple&amp;logoColor=white" alt="iPadOS 17 or later" /></a>
+    <a href="#architecture"><img src="https://img.shields.io/badge/Swift-5.9-4C8EEF?logo=swift&amp;logoColor=white" alt="Swift 5.9" /></a>
+    <a href="#architecture"><img src="https://img.shields.io/badge/Shaders-WebGL2-2B3A55" alt="WebGL2 shaders" /></a>
+    <a href="#architecture"><img src="https://img.shields.io/badge/JS_deps-0-2E6F40" alt="Zero JavaScript dependencies" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1C1C1E" alt="MIT License" /></a>
+  </p>
+</div>
 
-### 1:1 Paper Desktop 4-Column Layout on iPadOS (Light Mode)
-Real HTML/CSS Flexbox artboards, Component Props & Slots (`PlantCard`), OKLCH Selection Colors, Responsive Breakpoint Reflow (`Desktop | Tablet | Mobile`), and live WebGL2 shaders running offline via `paper-app://`.
+> [!NOTE]
+> **Unofficial prototype.** This is an independent engineering exploration inspired by [Paper](https://paper.design) and is not affiliated with or endorsed by Paper. You can try the zero-dependency canvas in any browser at [pratikrai0101.github.io/paper-ipad](https://pratikrai0101.github.io/paper-ipad/) using the built-in Pencil 2 simulator.
 
-![Paper for iPad — Light Mode Editor](docs/screenshots/editor-light.png)
+## Why Paper for iPad?
 
-### 8 Live Zero-Dependency WebGL2 Shaders (Dark Mode — Shader Kit)
-`FlutedGlass`, `LiquidMetal`, `MeshGradient`, `HalftoneDither`, `GrainGradient`, `HalftoneCMYK`, `GodRays`, and `PaperTexture` written in raw GLSL 300 es — steered live by Apple Pencil 2 altitude tilt & azimuth rotation with custom speed, color tint controls, and offscreen viewport culling.
+Paper skips the usual handoff between vector artboards and production code by making the canvas real HTML, CSS Flexbox, and WebGL shaders. Paper runs on the web and macOS, not as a native iPad app.
 
-![Paper for iPad — Dark Mode 8-Shader Kit](docs/screenshots/shader-kit-dark.png)
+Running a web design tool directly in iPadOS Safari hits real platform limits. `WKWebView` caps `requestAnimationFrame` at 60 Hz and does not cleanly expose Apple Pencil's 240 Hz coalesced ink, 3D electromagnetic hover height (`zOffset`), or stationary tip force (`UITouch.force`) to JavaScript.
 
-### Authenticated On-Device Paper MCP (Streamable HTTP · JSON-RPC 2.0)
-An embedded Swift `Network.framework` (`NWListener`) server runs directly on port `4318` on the iPad with per-session Bearer token authentication, Host/Origin DNS-rebinding checks, and DOM HTML sanitization. Coding agents (**Claude Code, Cursor, T3 Code, Codex, OpenCode, Pi, Windsurf, Zed**) connect over local Wi-Fi to inspect what your Pencil is selecting/hovering (`paper_get_selection`) and stream live HTML, styles, or shaders directly onto the canvas.
+This prototype splits the work into three layers. Real HTML, CSS, and WebGL2 stay inside an offline `WKWebView` served over a custom `paper-app://` scheme, while a 120 Hz ProMotion Metal overlay and a thin Swift hardware layer handle Pencil input, file storage, and a local MCP server.
 
-![Paper for iPad — Universal MCP Streamable HTTP](docs/screenshots/universal-mcp.png)
+## See it in action
 
----
+<p align="center">
+  <a href="https://pratikrai0101.github.io/paper-ipad/">
+    <img src="docs/screenshots/editor-light.png" width="1000" alt="Paper for iPad in Light Mode showing the four-column Paper layout, Barley artboard, PlantCard component, live FlutedGlass shader, and OKLCH color inspector" />
+  </a>
+  <br />
+  <sub><strong>Real HTML and CSS on an iPad canvas.</strong> Four-column Paper layout, Flexbox artboards, component props and slots, OKLCH selection colors, and responsive breakpoints. Click to open the live preview.</sub>
+</p>
 
-## Why Three-Plane Architecture?
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/shader-kit-dark.png" alt="Dark Mode Shader Kit showing eight live WebGL2 shaders including FlutedGlass, LiquidMetal, MeshGradient, and HalftoneCMYK" /></td>
+    <td width="50%"><img src="docs/screenshots/universal-mcp.png" alt="Connect MCP popover showing the iPad LAN endpoint, per-session Bearer token, and JSON configuration for coding agents" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Eight zero-dependency WebGL2 shaders</strong><br /><sub>Steered live with Apple Pencil 2 tilt and rotation in Dark Mode</sub></td>
+    <td align="center"><strong>On-device Paper MCP over local Wi-Fi</strong><br /><sub>Authenticated Streamable HTTP server running on port 4318</sub></td>
+  </tr>
+</table>
 
-On iPadOS, `WKWebView` caps `requestAnimationFrame` at 60Hz and does not expose full 240Hz coalesced/predicted Apple Pencil ink, 3D electromagnetic hover depth (`zOffset`), or stationary `UITouch.force` updates cleanly to JavaScript.
+<p align="center"><sub>Captured on iPadOS. Open the <a href="https://pratikrai0101.github.io/paper-ipad/">live browser preview</a> to test the canvas and shaders without Xcode.</sub></p>
 
-`PaperPad` separates responsibilities across **three planes** so the canvas stays **100% real HTML/CSS + WebGL2** while Pencil feedback runs at **locked 120Hz ProMotion**:
+## What it does
 
+### Real HTML and CSS on the canvas
+
+- Edits live DOM artboards with Flexbox direction, alignment, gap, padding, radius, opacity, shadow, blur, and typography controls
+- Supports component props and slots (`PlantCard`) plus editable theme tokens for color, radius, and spacing
+- Switches artboards between Desktop, Tablet, and Mobile widths using CSS `@container` queries
+- Displays accurate CSS Color 4 OKLCH values for selection colors
+- Exports full JSX + Tailwind, standalone `.html`, raw CSS, and MCP JSON from the code drawer
+- Saves every project locally under `Documents/PaperProjects/` as plain `index.html` and `project.paper.json`, visible in the Apple Files app
+
+### Built for Apple Pencil 2
+
+- Hovering 2 to 12 mm above the glass fades in element outlines, padding bands, and Flexbox gaps before contact
+- Tilting and twisting the Pencil steers shader rib density, refraction, and light angles across a continuous 360° range
+- Double-tapping the Pencil opens a modal 6-slot radial wheel (customizable across 11 tools and actions) that confirms on tap or a second mid-air double-tap
+- Pressing firmer peels through nested DOM layers (`Artboard → Container → Row → Leaf`) via a passive 240 Hz force observer without blocking normal taps
+- Sketching boxes, vertical or horizontal slashes, circles, pills, and wavy lines turns ink strokes into Flexbox containers, column splits, avatars, buttons, and text blocks
+- Supports Apple Pencil Pro squeeze and `UICanvasFeedbackGenerator` alignment haptics on iPadOS 17.5+ hardware, with optional native iOS click feedback on M2 iPad Pro
+
+### Live shaders and local-first files
+
+- Ships eight raw GLSL 300 es shaders: `FlutedGlass`, `LiquidMetal`, `MeshGradient`, `HalftoneDither`, `GrainGradient`, `HalftoneCMYK`, `GodRays`, and `PaperTexture`
+- Controls shader animation speed and color tint live, culls off-screen canvases with `IntersectionObserver`, and recovers from WebGL context loss
+- Imports photos through `PHPickerViewController`, pastes sanitized HTML and SVG from the clipboard (preserving SVG IDs for gradients, clips, and masks), and shares frameless PNG snapshots or `.html` files through the system Share Sheet
+- Captures real `WKWebView` canvas thumbnails for saved projects on Projects Home
+
+## Connect a coding agent (MCP)
+
+When Paper for iPad is running on your iPad or Simulator, tap **MCP live** in the bottom-left footer to view the LAN URL and per-session Bearer token:
+
+```text
+Endpoint:  http://<YOUR_IPAD_LAN_IP>:4318/mcp
+Header:    Authorization: Bearer <SESSION_TOKEN>
 ```
-┌──────────────────────────────────────────────────────────────────────┐
-│  Plane 3 — Native iPadOS Hardware & Local MCP (Swift)                │
-│  • UIHoverGestureRecognizer (zOffset 0–12mm, altitude, azimuth)      │
-│  • PassivePencilForceObserver (240Hz UITouch.force, zero blocking)   │
-│  • UIPencilInteraction (Pencil 2 Double-Tap + iPadOS 17.5+ Squeeze)  │
-│  • Coalesced 2-finger Pan/Pinch & palm-rejected 2/3-finger Undo/Redo │
-│  • Conditional iPadOS 17.5+ UICanvasFeedbackGenerator (Pencil Pro /  │
-│    M4 Magic Keyboard haptics) + optional native iOS picker detents   │
-│  • Embedded NWListener MCP Server (:4318, Bearer auth + Host guard)  │
-│  • Plain .html persistence + WKWebView canvas thumbnails on disk     │
-├──────────────────────────────────────────────────────────────────────┤
-│  Plane 2 — 120Hz ProMotion Metal Overlay (MTKView + CADisplayLink)   │
-│  • preferredFramesPerSecond = 120 & CAFrameRateRange(80..120Hz)      │
-│  • Dynamic MTLBuffer (zero 4KB cap) for 240Hz coalesced + predicted  │
-│    Pencil ink ribbons & 120Hz Force-to-Drill pressure halo           │
-├──────────────────────────────────────────────────────────────────────┤
-│  Plane 1 — Zero-Dependency WebEngine (WKWebView via paper-app://)    │
-│  • Pure HTML/CSS Flexbox DOM + CSS @container responsive reflow      │
-│  • 8 raw GLSL 300 es WebGL2 shaders (circular lerp + viewport cull)  │
-│  • Geometric Sketch-to-DOM classifier (boxes, flex splits, circles,  │
-│    pills, text squiggles, cell-nested drops)                         │
-│  • Live JSX + Tailwind / Source .html / Raw CSS / MCP code drawer    │
-└──────────────────────────────────────────────────────────────────────┘
-```
 
----
-
-## Apple Pencil 2 & Bimanual iPad Interactions
-
-- **3D Z-Depth Hover ("CSS X-Ray"):** Hovering Apple Pencil 2 between 2–12mm smoothly reveals element outlines, Flexbox padding/gap bands, and OKLCH color readouts before glass contact.
-- **Azimuth + Tilt Shader Steering:** Select the Shader tool and tilt/twist Apple Pencil 2 above any WebGL2 shader for continuous 360° optical refraction and rib-density control (with optional 45° magnetic notches when **Lock** is toggled on the thumb rail).
-- **Mid-Air Double-Tap Radial Wheel:** Double-tap Pencil 2 to open a modal customizable 6-slot Radial Wheel (`Select`, `Sketch`, `Shader`, `Undo`, `Redo`, `MCP` — customizable across 11 actions). Sweep over a slice to highlight the wedge and either tap glass or double-tap mid-air to switch without touching the screen.
-- **Force-to-Drill & Modal Layer Stack:** Press firmer with Apple Pencil 2 (240Hz passive `UITouch.force` observer) or hold still (~460ms) on any nested stack to peel through `Artboard → Container → Row → Leaf`; selected inner layers stay sticky inside their bounding box and include a floating **`✥ Move`** grip.
-- **Geometric Sketch-to-DOM:** Draw boxes (Flex artboards/cards), vertical/horizontal slashes (2→3→4-column/row Flexbox splits), circles (avatars), wavy squiggles (text), or wide closed pills (buttons) directly into artboards or flex columns.
-- **Native iPadOS Integrations:** `PHPickerViewController` photo import, sanitized `UIPasteboard` HTML/SVG/text paste, frameless selected-artboard PNG & `.html` Share Sheet (`UIActivityViewController`), and multi-project persistence in Apple Files (`Documents/PaperProjects/`).
-
----
-
-## Connect Coding Agents (Authenticated Local Paper MCP)
-
-Once running on your iPad (or Simulator), tap **`MCP live`** (bottom-left) to view your LAN endpoint and per-session Bearer token:
-
-```
-URL:   http://<YOUR_IPAD_LAN_IP>:4318/mcp
-Auth:  Authorization: Bearer <SESSION_TOKEN>
-```
-
-**Claude Code / Cursor / Windsurf / Pi (`mcpServers` schema):**
+Add the server to Claude Code, Cursor, Windsurf, Pi, or T3 Code:
 
 ```json
 {
@@ -96,43 +112,97 @@ Auth:  Authorization: Bearer <SESSION_TOKEN>
 }
 ```
 
-*(For OpenCode, use `"type": "remote"` with the same `url` and `headers` block under a top-level `"mcp"` key.)*
+For OpenCode, place the same `url` and `headers` block under a top-level `"mcp"` key with `"type": "remote"`. For stdio-only clients, use the bundled bridge at [scripts/paper-ipad-mcp.mjs](scripts/paper-ipad-mcp.mjs).
 
-Exposed MCP JSON-RPC 2.0 tools:
-- `paper_get_tree` — returns the live DOM hierarchy, tags, dimensions, component flags, and active shaders.
-- `paper_get_selection` — returns the exact node currently selected, force-drilled, or hovered by Apple Pencil 2, including computed CSS styles and live 3D hover telemetry (`zMm`, `tiltDeg`, `azimuthDeg`).
-- `paper_write_html` — streams a sanitized HTML/CSS artboard directly onto the iPad canvas (`<script>`, embeds, inline `on*` handlers, and `javascript:` URLs are stripped before insertion).
-- `paper_update_styles` — mutates live CSS properties on any node by `nodeId`.
-- `paper_apply_shader` — attaches any of the 8 WebGL2 shaders with custom angle/tilt live on the iPad.
+| Tool | What it does |
+| --- | --- |
+| `paper_get_tree` | Returns the live DOM hierarchy, tags, dimensions, components, and active shaders |
+| `paper_get_selection` | Returns the currently selected, force-drilled, or hovered node, computed styles, and live Pencil hover telemetry |
+| `paper_write_html` | Inserts or updates a sanitized HTML/CSS artboard on the canvas |
+| `paper_update_styles` | Applies inline CSS property updates to an explicit `nodeId` |
+| `paper_apply_shader` | Attaches any of the eight WebGL2 shaders with custom angle and tilt to an explicit `nodeId` |
 
-Or test from any terminal with the bundled script:
+The embedded server validates `Host` and `Origin` headers to block DNS rebinding, enforces Bearer authentication and body limits before buffering payloads, and strips scripts, styles, inline handlers, and unsafe URLs before HTML reaches the canvas.
+
+To run a quick smoke test from your Mac:
 
 ```bash
-./scripts/test-mcp-push.sh http://<YOUR_IPAD_LAN_IP>:4318/mcp <SESSION_TOKEN>
+./scripts/test-mcp-push.sh <YOUR_IPAD_LAN_IP> <SESSION_TOKEN>
 ```
 
----
+## Architecture
 
-## Build & Run Locally
+```text
+Apple Pencil 2 / Touch / Wi-Fi LAN
+  │
+  ├─ Plane 3 · Native Swift (Sources/App, Sources/MCP, Sources/Storage)
+  │    UIHoverGestureRecognizer · PassivePencilForceObserver · UIPencilInteraction
+  │    NWListener MCP server (:4318) · ProjectStore (plain .html + thumbnails)
+  │
+  ├─ Plane 2 · 120 Hz Metal Overlay (Sources/Rendering, Sources/Input)
+  │    MTKView + CADisplayLink (80–120 Hz) · dynamic MTLBuffer
+  │    240 Hz coalesced/predicted ink ribbons · Force-to-Drill halo
+  │
+  └─ Plane 1 · Zero-Dependency WebEngine (WebEngine/ via paper-app://)
+       HTML/CSS Flexbox DOM · CSS @container breakpoints
+       8 raw GLSL 300 es WebGL2 shaders · Sketch-to-DOM · Code serializer
+```
 
-Requires Xcode 16+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`PaperPad.xcodeproj` is generated from `project.yml` and intentionally excluded via `.gitignore`):
+| Layer | Frameworks and role |
+| --- | --- |
+| Native shell | UIKit, `UIHoverGestureRecognizer`, `UIPencilInteraction`, `PHPickerViewController`, `UICanvasFeedbackGenerator` |
+| 120 Hz ink overlay | MetalKit (`MTKView`), `CADisplayLink`, custom vertex and fragment shaders in `OverlayShaders.metal` |
+| Local MCP server | `Network.framework` (`NWListener`) speaking HTTP/1.1 + MCP Streamable HTTP (JSON-RPC 2.0) |
+| Offline canvas engine | `WKWebView` + `WKURLSchemeHandler` (`paper-app://`), vanilla ES modules, zero npm packages |
+| Storage | Local files in `Documents/PaperProjects/<Project>/` (`index.html`, `project.paper.json`, `thumbnail.jpg`) |
+
+## Build and run
+
+### Requirements
+
+- macOS with Xcode 16 or later
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`PaperPad.xcodeproj` is generated from [project.yml](project.yml) and gitignored)
+- iPadOS 17 or later (iPad Simulator or physical iPad)
 
 ```bash
+git clone https://github.com/PratikRai0101/paper-ipad.git
+cd paper-ipad
 xcodegen generate
 open PaperPad.xcodeproj
 ```
 
-Or run the standalone zero-dependency web engine directly in any browser:
+Select the **PaperPad** scheme in Xcode, pick an iPad Simulator or your connected iPad, and press `⌘R`.
+
+To run only the zero-dependency web engine in a desktop browser:
 
 ```bash
 python3 -m http.server 8080 --directory WebEngine
 # open http://localhost:8080
 ```
 
----
+## Tests
 
-## Credits & Disclaimer
+CI runs all three suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-15`):
 
-- **Design & Product Inspiration:** [Paper](https://paper.design) by Stephen Haney, Vlad Moroz, and the Paper team — the 4-column layout, HTML/CSS-native canvas philosophy, Paper Shaders aesthetic, and Paper MCP workflow are directly inspired by their work.
-- **Unofficial Prototype:** This repository is an independent engineering exploration built by [Pratik Rai](https://github.com/PratikRai0101) to study 120Hz ProMotion Metal overlays, Apple Pencil 2 hover/tilt ergonomics, and on-device MCP on iPadOS. It is not affiliated with, endorsed by, or an official product of Paper.
-- **License:** [MIT](LICENSE)
+```bash
+# Codegen, OKLCH, URL sanitizer, and JSX unit tests
+node --test tests/engine.test.mjs
+
+# End-to-end save, rename, agent-edit, shader, and SVG flows in headless Chrome
+node --test tests/project-flow.test.mjs
+
+# Native ProjectStore and live LocalMCPServer HTTP/1.1 tests (macOS)
+swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests
+/tmp/paperpad-swift-tests
+```
+
+For a step-by-step physical iPad and Apple Pencil 2 walkthrough, see [TESTING.md](TESTING.md).
+
+## Credits
+
+- **Inspiration:** [Paper](https://paper.design) by Stephen Haney, Vlad Moroz, and the Paper team. The four-column workspace, HTML/CSS-native canvas, shader aesthetic, and MCP workflow are inspired by their product.
+- **Author:** Built by [Pratik Rai](https://github.com/PratikRai0101) as an independent iPadOS engineering study.
+
+## License
+
+Available under the [MIT License](LICENSE).
