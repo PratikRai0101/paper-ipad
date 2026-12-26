@@ -1867,14 +1867,14 @@ class PaperApp {
       if (!this.scene.selectedEl) return;
       snapShaderOnce(this.scene.selectedEl);
       const tiltPct = Number(document.getElementById('inpShaderTilt').value || 58);
-      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(e.target.value), 90 - (tiltPct / 100) * 70);
+      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(e.target.value), 90 - (tiltPct / 100) * 80);
       this.#scheduleAutoSave();
     });
     document.getElementById('inpShaderTilt').addEventListener('input', (e) => {
       if (!this.scene.selectedEl) return;
       snapShaderOnce(this.scene.selectedEl);
       const tiltPct = Number(e.target.value);
-      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(document.getElementById('inpShaderAngle').value || 132), 90 - (tiltPct / 100) * 70);
+      this.tools.applyTiltAzimuthScrub(this.scene.selectedEl, Number(document.getElementById('inpShaderAngle').value || 132), 90 - (tiltPct / 100) * 80);
       this.#scheduleAutoSave();
     });
     // Custom Shader Speed (0.0x paused -> 2.5x turbo) & Color Tint Swatches

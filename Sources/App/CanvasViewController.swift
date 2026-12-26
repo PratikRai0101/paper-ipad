@@ -101,6 +101,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private var isWebReady = false
     private var lastHoverPoint: CGPoint = CGPoint(x: 540, y: 380)
     private var lastHoverDispatchTime: CFTimeInterval = 0
+    private var lastValidAzimuthDeg: CGFloat = 132.0
     private var isHoverJSInFlight: Bool = false
     private var pendingHover: (point: CGPoint, zOffset: CGFloat, altitudeDeg: CGFloat, azimuthDeg: CGFloat, phase: String)?
     private var lastForceDispatchTime: CFTimeInterval = 0
@@ -312,23 +313,27 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         default: phase = "ended"
         }
 
-        // Coalesced 120Hz hover delivery: if WKWebView IPC is busy, keep the LATEST sample and flush
-        // immediately on completion (eliminates 120ms stutter stalls while never piling up a JS queue).
+        // Coalesced zero-drop hover delivery:
+        // Only defer to `pendingHover` when a JS call is ACTUALLY in flight — never orphan samples on a timer gate!
+        // Also guard Apple Pencil 2's upright singularity (>78°): hold the last valid azimuth so holding the
+        // Pencil near-vertical never snaps u_angle to 0°.
         let zOffset = gr.zOffset
         let altitudeDeg = gr.altitudeAngle * 180.0 / .pi
-        let azimuthRad = gr.azimuthAngle(in: view)
-        let azimuthDeg = azimuthRad * 180.0 / .pi
+        let rawAzimuthDeg = gr.azimuthAngle(in: view) * 180.0 / .pi
+        let azimuthDeg: CGFloat
+        if altitudeDeg <= 78.0 {
+            azimuthDeg = rawAzimuthDeg
+            lastValidAzimuthDeg = rawAzimuthDeg
+        } else {
+            azimuthDeg = lastValidAzimuthDeg
+        }
 
-        let now = CACurrentMediaTime()
-        if phase == "moved" {
-            let dt = now - lastHoverDispatchTime
-            if isHoverJSInFlight || dt < 0.008 {
-                pendingHover = (pt, zOffset, altitudeDeg, azimuthDeg, phase)
-                return
-            }
+        if phase == "moved" && isHoverJSInFlight {
+            pendingHover = (pt, zOffset, altitudeDeg, azimuthDeg, phase)
+            return
         }
         pendingHover = nil
-        lastHoverDispatchTime = now
+        lastHoverDispatchTime = CACurrentMediaTime()
         pencilDidHover(point: pt, zOffset: zOffset, altitudeDeg: altitudeDeg, azimuthDeg: azimuthDeg, phase: phase)
     }
 

@@ -82,6 +82,15 @@ export class PencilTools {
       this.hoverState.active = false;
       this.hoverState.target = null;
       this._lastHoverRenderKey = '';
+      this._lastHoverTarget = null;
+      if (this._activeHoverShader && this._activeHoverShader.isConnected) {
+        const aInp = document.getElementById('inpShaderAngle');
+        const tInp = document.getElementById('inpShaderTilt');
+        if (aInp && this._activeHoverShader.dataset.shaderAngle) aInp.value = this._activeHoverShader.dataset.shaderAngle;
+        if (tInp && this._activeHoverShader.dataset.shaderTilt) tInp.value = this._activeHoverShader.dataset.shaderTilt;
+        this.app.onSceneMutated?.();
+      }
+      this._activeHoverShader = null;
       tipEl?.classList.remove('visible');
       if (wasActive) this.renderOverlay();
       return;
@@ -356,28 +365,24 @@ export class PencilTools {
       this.lastSnapAngle = null;
     }
 
-    // Map Apple Pencil altitude (90° upright -> 0.05, 18° flat -> 1.0) so tilting flatter visibly drives the shader
-    const tiltNorm = Math.max(0.05, Math.min(1.0, (90 - altitudeDeg) / 70));
+    // Map full Apple Pencil 2 altitude range (90° upright -> 0.04, 10° flat -> 1.0) with no early flat plateau
+    const tiltNorm = Math.max(0.04, Math.min(1.0, (90 - altitudeDeg) / 80));
     const tiltPct = Math.round(tiltNorm * 100);
 
     const canvas = targetEl.querySelector(':scope > canvas.paper-gl-canvas');
     if (canvas && targetEl.dataset.shader) {
       // Feed WebGL2 uniforms immediately (zero DOM mutation!)
-      this.app.shaderEngine.update(canvas, { angle: deg, tilt: tiltNorm });
+      this.app.shaderEngine.update(canvas, { angle: deg, tilt: tiltNorm, instant: lightweight });
 
       if (lightweight) {
-        // Throttle non-essential DOM text/input readout updates to 10Hz (100ms) so WebGL2 NEVER stutters!
+        // Throttle non-essential DOM text/input readout updates to 5Hz (200ms) so WebKit never stalls painting mid-tilt!
         const now = performance.now();
-        if (!this._lastShaderHudTs || (now - this._lastShaderHudTs) > 100) {
+        if (!this._lastShaderHudTs || (now - this._lastShaderHudTs) > 200) {
           this._lastShaderHudTs = now;
           targetEl.dataset.shaderAngle = String(Math.round(deg));
           targetEl.dataset.shaderTilt = String(tiltPct);
           const chip = targetEl.querySelector(':scope > span[data-shader-chip="true"]');
           if (chip) chip.textContent = `${targetEl.dataset.shader} · ${Math.round(deg)}° · tilt ${tiltPct}%`;
-          const aInp = document.getElementById('inpShaderAngle');
-          const tInp = document.getElementById('inpShaderTilt');
-          if (aInp) aInp.value = Math.round(deg);
-          if (tInp) tInp.value = tiltPct;
           const hudPill = document.getElementById('shaderTiltHud');
           if (hudPill) hudPill.textContent = `Hover & tilt Pencil 2 · ${Math.round(deg)}° · tilt ${tiltPct}%`;
         }

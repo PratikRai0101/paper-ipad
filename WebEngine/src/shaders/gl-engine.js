@@ -40,10 +40,10 @@ void main() {
   vec2 sampleUvR = clamp(sampleUv + dir * 0.022 * u_tilt, 0.0, 1.0);
   vec2 sampleUvB = clamp(sampleUv - dir * 0.022 * u_tilt, 0.0, 1.0);
 
-  // Rich Display-P3-inspired underlying color fields
+  // Rich Display-P3-inspired underlying color fields (integer rad multipliers -> seamless 0°/360° wrap!)
   float t = u_time * 0.28;
-  vec2 p1 = vec2(0.30 + 0.10 * sin(t + rad * 0.5), 0.44 + 0.08 * cos(t * 1.2));
-  vec2 p2 = vec2(0.72 + 0.08 * cos(t * 0.9 - rad * 0.5), 0.56 + 0.08 * sin(t * 1.1));
+  vec2 p1 = vec2(0.30 + 0.10 * sin(t + rad), 0.44 + 0.08 * cos(t * 1.2 + rad));
+  vec2 p2 = vec2(0.72 + 0.08 * cos(t * 0.9 - rad), 0.56 + 0.08 * sin(t * 1.1 - rad));
   vec2 p3 = vec2(0.50 + 0.08 * sin(t * 1.4), 0.22 + 0.18 * u_tilt);
 
   float g1 = exp(-dot((sampleUvR - p1) * vec2(2.6, 2.1), (sampleUvR - p1) * vec2(2.6, 2.1)));
@@ -111,7 +111,7 @@ void main() {
 
   vec2 w = uv + vec2(
     sin(uv.y * mix(3.2, 6.5, u_tilt) + t + rad) * warp,
-    cos(uv.x * mix(3.2, 6.2, u_tilt) - t * 0.9 - rad * 0.6) * warp
+    cos(uv.x * mix(3.2, 6.2, u_tilt) - t * 0.9 - rad) * warp
   );
 
   float a = exp(-dot(w - vec2(0.24, 0.28), w - vec2(0.24, 0.28)) * 3.8);
