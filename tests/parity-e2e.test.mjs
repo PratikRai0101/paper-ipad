@@ -95,6 +95,8 @@ flow('the server config lists every canonical tool and the legacy aliases', asyn
   await fails(p, 'no_such_tool', {}, /unknown/i);
   const bad = await p.run(() => window.__paperBridge.mcpCallTool('s1', 'get_basic_info', '{oops'));
   assert.equal(bad.isError, true);
+  assert.match(await p.run(() => window.__paperBridge.mcpValidateTool('export', '{}')), /nodes/);
+  assert.equal(await p.run(() => window.__paperBridge.mcpValidateTool('get_basic_info', '{}')), null);
 });
 
 flow('agents can read the canvas', async (p) => {
@@ -512,21 +514,21 @@ flow('fills can be stacked, recolored, removed and exported as code', async (p) 
 });
 
 flow('theme tokens can be renamed, deleted and brought back', async (p) => {
-  await restyle(p, 'box', { backgroundColor: 'var(--tok-primary)' });
-  await enter(p, '[data-tok-rename="--tok-primary"]', 'brand');
-  assert.equal(await value(p, '[data-tok-rename="--tok-primary"]'), 'brand');
-  await enter(p, '[data-tok-rename="--tok-primary"]', 'color-teal');
-  assert.equal(await value(p, '[data-tok-rename="--tok-primary"]'), 'brand', 'names stay unique');
+  await restyle(p, 'box', { backgroundColor: 'var(--color-primary)' });
+  await enter(p, '[data-tok-rename="--color-primary"]', '--brand');
+  assert.equal(await value(p, '[data-tok-rename="--color-primary"]'), '--brand');
+  await enter(p, '[data-tok-rename="--color-primary"]', '--color-teal');
+  assert.equal(await value(p, '[data-tok-rename="--color-primary"]'), '--brand', 'names stay unique');
   const steps = await depth(p);
-  await tap(p, '[data-tok-del="--tok-primary"]');
-  assert.equal(await query(p, '[data-tok-rename="--tok-primary"]'), null);
+  await tap(p, '[data-tok-del="--color-primary"]');
+  assert.equal(await query(p, '[data-tok-rename="--color-primary"]'), null);
   assert.equal(await query(p, node('box'), (el) => getComputedStyle(el).backgroundColor), 'rgb(103, 158, 238)');
   assert.equal(await depth(p), steps + 1);
   await undo(p);
-  assert.equal(await value(p, '[data-tok-rename="--tok-primary"]'), 'brand');
-  assert.match(await style(p, 'box', 'background-color'), /--tok-primary/);
+  assert.equal(await value(p, '[data-tok-rename="--color-primary"]'), '--brand');
+  assert.match(await style(p, 'box', 'background-color'), /--color-primary/);
   await redo(p);
-  assert.equal(await query(p, '[data-tok-rename="--tok-primary"]'), null);
+  assert.equal(await query(p, '[data-tok-rename="--color-primary"]'), null);
   await p.run(() => { for (let b; (b = document.querySelector('[data-tok-del]'));) b.click(); });
   await reopen(p);
   assert.equal(await query(p, '#tokenCountLbl', (el) => el.textContent), '0 tokens');
@@ -637,14 +639,14 @@ flow('a copied link leads to the project, page and selected layer', async (p) =>
   assert.equal(await p.run(() => window.copied), 'paper://open/Alpha?page=page1');
 });
 
-const addBrand = (p) => ok(p, 'create_tokens', { tokens: [{ name: '--color-primary', type: 'color', value: '#ff0000' }] });
+const addBrand = (p) => ok(p, 'create_tokens', { tokens: [{ name: '--brand-primary', type: 'color', value: '#ff0000' }] });
 
 flow('sharing a project as HTML sends its tokens as CSS', async (p) => {
   await addBrand(p);
   await p.run(() => document.getElementById('btnShareHtml').click());
   await p.waitFor(() => window.__host.log.some((m) => m.type === 'shareHTML'));
   const sent = await p.run(() => window.__host.log.find((m) => m.type === 'shareHTML'));
-  assert.match(sent.tokensCSS, /:root[\s\S]*--color-primary: #ff0000;/i);
+  assert.match(sent.tokensCSS, /:root[\s\S]*--brand-primary: #ff0000;/i);
   assert.match(sent.plainHTML, /Hello/);
 });
 
@@ -658,6 +660,311 @@ flow('the HTML file the web preview downloads stands on its own, tokens included
   await p.run(() => document.getElementById('btnShareHtml').click());
   await p.waitFor(() => window.shared);
   const html = await p.run(() => window.shared.text());
-  assert.match(html, /<style id="paper-tokens">[^<]*--color-primary: #ff0000;/i);
+  assert.match(html, /<style id="paper-tokens">[^<]*--brand-primary: #ff0000;/i);
   assert.match(html, /<article class="paper-artboard"/);
+}, { native: false });
+
+flow('Paper Desktop result shapes are complete', async (p) => {
+  const basic = await ok(p, 'get_basic_info');
+  assert.equal(basic.fileName, 'Alpha');
+  assert.equal(basic.pageId, 'page1');
+  assert.equal(basic.pageName, 'Page 1');
+  assert.equal(basic.rootNodeId, 'page1');
+  assert.equal(basic.url, 'paper://open/Alpha?page=page1');
+  assert.equal(basic.artboardCount, 1);
+  assert.ok(basic.nodeCount >= 3);
+  assert.equal(basic.artboards[0].id, 'ab');
+  assert.equal(basic.artboards[0].childCount, 2);
+  assert.deepEqual(basic.pages.map((item) => [item.type, item.id, item.isActive ?? null]), [
+    ['page', 'page1', true], ['page', 'page3', false]
+  ]);
+  assert.ok(Array.isArray(basic.tokens.items));
+
+  const { nodes, notFound } = await ok(p, 'get_node_info', { nodeIds: ['box', 'text', 'missing'] });
+  assert.deepEqual(notFound, ['missing']);
+  assert.equal(nodes[0].id, 'box');
+  assert.equal(nodes[0].component, 'Frame');
+  assert.equal(nodes[0].artboardId, 'ab');
+  assert.equal(typeof nodes[0].worldX, 'number');
+  assert.equal(nodes[1].id, 'text');
+  assert.equal(nodes[1].component, 'Text');
+  assert.equal(nodes[1].textContent, 'Hello');
+
+  const found = await ok(p, 'find_nodes', { name: 'Box', filters: [{ styleName: 'backgroundColor', styleValue: '#FF0000' }] });
+  assert.equal(found.count, 1);
+  assert.equal(found.total, 1);
+  assert.equal(found.nodes[0].id, 'box');
+  assert.deepEqual(found.nodes[0].matched, [{ styleName: 'backgroundColor', styleValue: '#FF0000' }]);
+  assert.match(found.nodes[0].location, /Page 1/);
+  assert.equal(found.nodes[0].artboardId, 'ab');
+  assert.equal((await ok(p, 'find_nodes', { name: 'Box' })).nodes[0].matched.length, 0);
+
+  const summary = await ok(p, 'get_tree_summary', { nodeIds: ['ab', 'page1'], depth: 1 });
+  assert.match(summary.summaries[0].summary, /Frame(?: <div>)? "Card" \(ab\)/);
+  assert.match(summary.summaries[0].summary, /Box/);
+  assert.match(summary.summaries[1].summary, /Page 1/);
+
+  const computed = await ok(p, 'get_computed_styles', { nodeIds: ['box', 'text', 'gone'] });
+  assert.equal(computed.styles.box.backgroundColor, '#FF0000');
+  assert.equal(computed.styles.gone, null);
+
+  await select(p, 'text');
+  const selection = await ok(p, 'get_selection');
+  assert.equal(selection.selectedNodes[0].id, 'text');
+  assert.equal(selection.count, 1);
+
+  const addedTokens = await ok(p, 'create_tokens', { tokens: [{ name: '--color-primary', type: 'color', value: '#ff0000' }, { name: '--color-test', type: 'color', value: '#00ff00' }] });
+  assert.deepEqual(addedTokens.tokens.map((token) => token.result), ['error', 'created']);
+  const tokens = await ok(p, 'get_tokens');
+  assert.ok(tokens.tokens.some((token) => token.name === '--color-test'));
+
+  const exported = await call(p, 'export', { nodes: { ab: [{ format: 'svg', scale: '1x' }] } });
+  const exportSummary = JSON.parse(exported.content[0].text);
+  assert.equal(exportSummary.exports[0].nodeId, 'ab');
+  assert.equal(exportSummary.exports[0].filePath, exportSummary.files[0].fileName);
+
+  const fonts = await ok(p, 'get_font_family_info', { familyNames: ['Inter', 'Totally Missing Font 123'] });
+  assert.equal(fonts.offline, true);
+  assert.deepEqual(fonts.googleFonts, []);
+  assert.match(fonts.errors.join(' '), /not available/i);
+});
+
+flow('comment results match Paper Desktop', async (p) => {
+  await p.run(() => {
+    const pin = window.__paperApp.scene.addCommentPin(10, 10, document.querySelector('[data-node-id="box"]'));
+    pin.querySelector('textarea').value = 'Please adjust spacing on this card';
+    pin.querySelector('[data-save-comment]').click();
+  });
+  const listed = await ok(p, 'list_comment_threads');
+  assert.equal(listed.count, 1);
+  assert.equal(listed.offset, 0);
+  const thread = listed.commentThreads[0];
+  assert.ok(thread.commentThreadId);
+  assert.equal(thread.pageName, 'Page 1');
+  assert.equal(thread.nodeId, 'box');
+  assert.equal(thread.node.id, 'box');
+  assert.equal(thread.replyCount, 0);
+  assert.equal(thread.authorDisplayName, 'You');
+  assert.equal(thread.firstMessagePreview.authorDisplayName, 'You');
+  assert.match(thread.firstMessagePreview.text, /Please adjust spacing/);
+  const detail = await ok(p, 'get_comment_thread', { commentThreadId: thread.commentThreadId });
+  assert.equal(detail.commentThreadId, thread.commentThreadId);
+  assert.equal(detail.messageCount, 1);
+  assert.equal(detail.messages[0].messageId, thread.firstMessagePreview.messageId);
+  assert.equal(detail.messages[0].authorDisplayName, 'You');
+  const authors = await ok(p, 'list_comment_thread_authors');
+  assert.equal(authors.count, 1);
+  assert.equal(authors.authors[0].threadsStarted, 1);
+  assert.ok(authors.authors[0].lastActivityAt);
+  const changed = await ok(p, 'set_comment_thread_status', { commentThreadId: thread.commentThreadId, status: 'resolved' });
+  assert.deepEqual([changed.commentThreadId, changed.status], [thread.commentThreadId, 'resolved']);
+});
+
+flow('deep links open a project page and select its layer', async (p) => {
+  const result = await p.run(() => window.__paperBridge.openDeepLink('page3', 'ab3'));
+  assert.deepEqual([result.page, result.selected], ['page3', 'ab3']);
+  assert.equal(await p.run(() => window.__paperApp.scene.selectedEl?.dataset.nodeId), 'ab3');
+  assert.equal(await p.run(() => document.getElementById('paperEditor').classList.contains('hidden')), false);
+});
+
+flow('all 31 shaders render visibly distinct images', async (p) => {
+  const report = await p.run(async () => {
+    const mod = await import('/src/shaders/gl-engine.js');
+    const engine = new mod.PaperShaderEngine();
+    const ids = mod.SHADER_TYPES;
+    const size = 64, frames = {};
+    let minStd = 1e9, minStdId = '';
+    for (const id of ids) {
+      const canvas = document.createElement('canvas');
+      canvas.style.width = `${size}px`; canvas.style.height = `${size}px`;
+      document.body.appendChild(canvas);
+      const entry = mod.SHADER_CATALOG.find((item) => item.id === id);
+      const inst = engine.register(canvas, { ...entry.defaults, type: id });
+      if (!inst || !inst.gl) return { error: `no WebGL2 for ${id}` };
+      inst.cssW = inst.cssH = size; inst.lastFrameMs = performance.now(); inst.phaseSec = 2;
+      inst.angle = entry.defaults.angle; inst.targetAngle = inst.angle;
+      inst.tilt = entry.defaults.tilt; inst.targetTilt = inst.tilt; inst.speed = 0;
+      engine.renderAll(performance.now());
+      const gl = inst.gl, w = canvas.width, h = canvas.height, px = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const N = 16, grid = [];
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        let r = 0, g = 0, b = 0, n = 0;
+        const x0 = Math.floor(x * w / N), x1 = Math.floor((x + 1) * w / N);
+        const y0 = Math.floor(y * h / N), y1 = Math.floor((y + 1) * h / N);
+        for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) {
+          const i = (yy * w + xx) * 4; r += px[i]; g += px[i + 1]; b += px[i + 2]; n++;
+        }
+        grid.push([r / n, g / n, b / n]);
+      }
+      const lum = grid.map((c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
+      const mean = lum.reduce((a, b) => a + b, 0) / lum.length;
+      const std = Math.sqrt(lum.reduce((a, b) => a + (b - mean) ** 2, 0) / lum.length) / 255;
+      if (std < minStd) { minStd = std; minStdId = id; }
+      frames[id] = grid;
+      engine.unregister(canvas);
+      canvas.remove();
+    }
+    let minDiff = 1e9, closest = '';
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+      const a = frames[ids[i]], b = frames[ids[j]];
+      let d = 0;
+      for (let k = 0; k < a.length; k++) for (let c = 0; c < 3; c++) d += Math.abs(a[k][c] - b[k][c]);
+      d /= a.length * 3 * 255;
+      if (d < minDiff) { minDiff = d; closest = `${ids[i]} vs ${ids[j]}`; }
+    }
+    return { count: ids.length, minStd, minStdId, minDiff, closest };
+  });
+  assert.equal(report.error, undefined, report.error);
+  assert.equal(report.count, 31);
+  assert.ok(report.minStd >= 0.015, `${report.minStdId} is too flat (${report.minStd})`);
+  assert.ok(report.minDiff >= 0.08, `${report.closest} look too similar (${report.minDiff})`);
+});
+
+// ─── Wave 4C audit regressions ───────────────────────────────────────────────
+
+flow('export arguments are validated before export runs and native tools validate through the bridge', async (p) => {
+  const config = await p.run(() => window.__paperBridge.mcpGetServerConfig());
+  const archive = config.tools.find((t) => t.name === 'archive_resources');
+  assert.equal(archive.annotations.destructiveHint, true);
+  assert.equal(archive.annotations.readOnlyHint, false);
+
+  const validate = (name, args) => p.run((n, a) => window.__paperBridge.mcpValidateTool(n, typeof a === 'string' ? a : JSON.stringify(a)), name, args);
+  const valid = [
+    ['list_resources', {}], ['create_folder', { name: 'Icons' }], ['create_file', { name: 'File' }],
+    ['rename_resource', { resourceId: 'r', name: 'New' }], ['move_resources', { resourceIds: ['r'], parentId: null }],
+    ['archive_resources', { resourceIds: ['r'] }], ['unarchive_resources', { resourceIds: ['r'] }],
+    ['open_file', { fileId: 'f' }], ['get_screenshot', { nodeId: 'box' }],
+    ['export_combined_pdf', { nodeIds: ['ab'] }], ['export', { nodes: { ab: [{ format: 'png', scale: '1x' }] } }]
+  ];
+  for (const [name, args] of valid) assert.equal(await validate(name, args), null, name);
+  const invalid = [
+    ['list_resources', { limit: 0 }], ['create_folder', { name: 3 }], ['create_file', { cloneFileId: 4 }],
+    ['rename_resource', { resourceId: 'r' }], ['move_resources', {}], ['archive_resources', { resourceIds: [] }],
+    ['unarchive_resources', {}], ['open_file', {}], ['get_screenshot', {}],
+    ['export_combined_pdf', { nodeIds: [] }], ['export', { nodes: { ab: [{ format: 'gif', scale: '1x' }] } }]
+  ];
+  for (const [name, args] of invalid) {
+    const problem = await validate(name, args);
+    assert.equal(typeof problem, 'string', name);
+    assert.ok(problem.length > 5, name);
+  }
+  assert.equal(await validate('get_screenshot', '{oops'), 'Arguments are not valid JSON.');
+  assert.equal(await validate('get_screenshot', []), 'Arguments must be a JSON object.');
+
+  const badExport = await call(p, 'export', { nodes: { ab: [{ format: 'gif', scale: '1x' }] } });
+  assert.equal(badExport.isError, true);
+  assert.match(textOf(badExport), /format|gif|one of/i);
+  assert.equal(badExport.content.some((part) => part.type === 'image'), false);
+});
+
+flow('paper:components imports draw registered components without leaking import text', async (p) => {
+  await ok(p, 'write_jsx_component', { jsx: 'function PriceTag({ label = "Hi" }) { return <span className="price">{label}</span>; }' });
+  const made = await ok(p, 'write_jsx', {
+    targetNodeId: 'page1', mode: 'insert-children',
+    jsx: 'import Tag from \'paper:components/price-tag\'\nimport Alias from "paper:components/price-tag";\n<div data-label="Imports"><Tag label="One" /><Alias label="Two" /></div>'
+  });
+  const root = node(made.nodeId);
+  assert.equal(await query(p, root, (el) => el.querySelectorAll('[data-component-ref="price-tag"]').length), 2);
+  assert.doesNotMatch(await query(p, root, (el) => el.textContent), /import|paper:components/);
+  assert.match(await query(p, root, (el) => el.textContent), /One/);
+  assert.match(await query(p, `${root} [data-component-ref="price-tag"]`, (el) => el.textContent), /One/);
+});
+
+flow('replacing an artboard preserves 0,0 and geometry while explicit replacement styles win', async (p) => {
+  await restyle(p, 'ab', { left: '0px', top: '0px', width: '380px', height: '420px', backgroundColor: 'rgb(17, 34, 51)' });
+  const single = await ok(p, 'write_jsx', { targetNodeId: 'ab', mode: 'replace', jsx: '<section><p>Replaced</p></section>' });
+  assert.deepEqual(
+    await p.run((id) => { const el = document.querySelector(`[data-node-id="${id}"]`); return [el.matches('.paper-artboard'), el.style.left, el.style.top, el.style.width, el.style.height, el.style.backgroundColor]; }, single.nodeId),
+    [true, '0px', '0px', '380px', '420px', 'rgb(17, 34, 51)']
+  );
+  await undo(p);
+  const explicit = await ok(p, 'write_jsx', { targetNodeId: 'ab', mode: 'replace', jsx: '<section style={{ width: 200, backgroundColor: "rgb(255, 0, 0)" }}><p>Explicit</p></section>' });
+  assert.deepEqual(
+    await p.run((id) => { const el = document.querySelector(`[data-node-id="${id}"]`); return [el.style.left, el.style.top, el.style.width, el.style.height, el.style.backgroundColor]; }, explicit.nodeId),
+    ['0px', '0px', '200px', '420px', 'rgb(255, 0, 0)']
+  );
+  await undo(p);
+  const multi = await ok(p, 'write_html', { targetNodeId: 'ab', mode: 'replace', html: '<p>One</p><p>Two</p>' });
+  assert.deepEqual(
+    await p.run((id) => { const el = document.querySelector(`[data-node-id="${id}"]`); return [el.matches('.paper-artboard'), el.style.left, el.style.top, el.style.width, el.style.height, el.style.backgroundColor, el.querySelectorAll('p').length]; }, multi.nodeId),
+    [true, '0px', '0px', '380px', '420px', 'rgb(17, 34, 51)', 2]
+  );
+});
+
+flow('get_jsx strips root placement for any root and Tailwind keeps it when asked', async (p) => {
+  await restyle(p, 'text', { position: 'absolute', left: '10px', top: '20px' });
+  const head = async (args) => textOf(await call(p, 'get_jsx', args)).split('\n')[0];
+  const inline = await head({ nodeId: 'text' });
+  assert.doesNotMatch(inline, /position|left|top/);
+  const inlineRoot = await head({ nodeId: 'text', includeRootPositioning: true });
+  assert.match(inlineRoot, /position:\s*"absolute"/);
+  assert.match(inlineRoot, /left:\s*"10px"/);
+  assert.match(inlineRoot, /top:\s*"20px"/);
+  const tw = await head({ nodeId: 'text', styles: 'tailwind' });
+  assert.match(tw, /className="[^"]*\brelative\b/);
+  assert.doesNotMatch(tw, /absolute|left-\[10px\]|top-\[20px\]/);
+  const twRoot = await head({ nodeId: 'text', styles: 'tailwind', includeRootPositioning: true });
+  assert.match(twRoot, /className="[^"]*absolute[^"]*left-\[10px\][^"]*top-\[20px\]/);
+  assert.doesNotMatch(twRoot, /className="[^"]*\brelative\b/);
+});
+
+flow('find_nodes matches mixed inline text and shorthand token styles', async (p) => {
+  await ok(p, 'create_tokens', { tokens: [{ name: '--brand', type: 'color', value: '#123456' }] });
+  const mixed = await ok(p, 'write_jsx', { targetNodeId: 'ab', mode: 'insert-children', jsx: '<p data-label="Mixed">Hello <b>world</b></p>' });
+  const withToken = await ok(p, 'write_jsx', { targetNodeId: 'ab', mode: 'insert-children', jsx: '<div data-label="TokenBox" style={{ border: "1px solid var(--brand)", background: "var(--brand)" }} />' });
+  const mixedFound = await ok(p, 'find_nodes', { name: 'Mixed', textValue: '*Hello*' });
+  assert.deepEqual(mixedFound.nodes.map((n) => n.nodeId), [mixed.nodeId]);
+  assert.equal((await ok(p, 'find_nodes', { textValue: '*Hello world*', nodeId: 'ab' })).nodes.some((n) => n.nodeId === mixed.nodeId), true);
+  for (const filter of [
+    { styleName: 'border*', styleValue: '--brand' },
+    { styleName: 'borderColor', styleValue: 'var(--brand)' },
+    { styleName: 'backgroundColor', styleValue: '--brand' }
+  ]) {
+    const found = await ok(p, 'find_nodes', { name: 'TokenBox', filters: [filter] });
+    assert.deepEqual(found.nodes.map((n) => n.nodeId), [withToken.nodeId], JSON.stringify(filter));
+  }
+});
+
+flow('slot on a non-instance is rejected and rich text is limited to inline text styles', async (p) => {
+  await fails(p, 'write_jsx', { jsx: '<b>x</b>', targetNodeId: 'box', mode: 'insert-children', slot: 'footer' }, /Slot "footer" not found: target box is not a component instance\./);
+  await ok(p, 'set_text_content', { updates: [{
+    nodeId: 'box',
+    html: '<div><span style="color:red;position:fixed;width:999px;background-image:url(x);font-weight:700">Hi</span><img src="x"><svg><text>bad</text></svg><article><p style="opacity:0.5;display:flex">Para</p><b>Bold</b></article></div>'
+  }] });
+  const html = await query(p, node('box'), (el) => el.innerHTML);
+  assert.doesNotMatch(html, /<div|<aside|<article|<img|<svg|position|width|background-image|url\(|display|<p[^>]*style="[^"]*flex/);
+  assert.match(html, /<span style="color: red; font-weight: 700;">Hi<\/span>/);
+  assert.match(html, /<p style="opacity: 0.5;">Para<\/p>/);
+  assert.match(html, /<b>Bold<\/b>/);
+  assert.equal(await query(p, node('box'), (el) => el.textContent), 'HiParaBold');
+});
+
+flow('get_children and get_tree_summary error when none of the requested nodes exist', async (p) => {
+  await fails(p, 'get_children', { nodeIds: ['gone', 'nope'] }, /not found/i);
+  await fails(p, 'get_tree_summary', { nodeIds: ['gone'] }, /not found/i);
+  const mixed = await ok(p, 'get_children', { nodeIds: ['ab', 'gone'] });
+  assert.deepEqual([mixed.parents.length, mixed.notFound], [1, ['gone']]);
+});
+
+flow('openDeepLink takes project, page and node and web startup routes query params', async (p) => {
+  const result = await p.run(() => window.__paperBridge.openDeepLink('Alpha', 'page3', 'ab3'));
+  assert.deepEqual([result.project, result.page, result.selected], ['Alpha', 'page3', 'ab3']);
+  assert.equal(await p.run(() => window.__paperApp.scene.selectedEl?.dataset.nodeId), 'ab3');
+});
+
+flow('web startup applies ?project, ?page and ?node links', async (p) => {
+  const state = projectJSON();
+  await p.run((value) => {
+    localStorage.setItem('paperpad.lastProject', value);
+    localStorage.setItem('paperpad.project:alpha', value);
+  }, state);
+  const origin = await p.run(() => location.origin);
+  await p.send('Page.navigate', { url: `${origin}/?project=Alpha&page=page3&node=ab3` });
+  await sleep(300);
+  await p.waitFor(() => Boolean(window.__paperApp && window.__paperBridge && window.__paperApp._allowAutoSave));
+  assert.deepEqual(
+    await p.run(() => [window.__paperApp._lastSavedDocName, window.__paperApp.activePage, window.__paperApp.scene.selectedEl?.dataset.nodeId]),
+    ['Alpha', 'page3', 'ab3']
+  );
 }, { native: false });

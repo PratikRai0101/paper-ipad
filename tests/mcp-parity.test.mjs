@@ -1170,16 +1170,24 @@ test('mcp dispatcher adds, changes and arranges pages, and is strict about the o
 test('mcp dispatcher creates, aliases, renames and deletes tokens', () => {
   const { doc, adapter } = makeFakeAdapter();
   const { ok, fails } = client(adapter);
-  const { created } = ok('create_tokens', {
+  const createdResult = ok('create_tokens', {
     tokens: [{ type: 'color', name: '--color-primary', value: '#ff0000', description: 'Brand' }, { type: 'color', name: '--color-link', value: 'var(--color-primary)' }]
   });
+  assert.deepEqual(createdResult.tokens, [
+    { name: '--color-primary', result: 'created' },
+    { name: '--color-link', result: 'created' }
+  ]);
+  assert.equal(createdResult.count, 2);
+  const { created } = createdResult;
   assert.equal(created[0].cssVar, '--color-primary');
   const token = (name) => doc.getTokens().find((t) => t.name === name);
   assert.equal(token('--color-link').value.toLowerCase(), '#ff0000');
   assert.match(ok('get_tokens', { format: 'css' }), /--color-primary: #ff0000;/i);
   assert.match(ok('get_tokens', { format: 'tailwind', types: ['color'] }), /@theme[\s\S]*--color-primary: #ff0000;/i);
-  assert.deepEqual(ok('get_tokens', { namePattern: '*link' }).map((t) => t.name), ['--color-link']);
-  ok('set_tokens', { tokens: [{ name: '--color-primary', value: '#00ff00', newName: '--color-brand' }] });
+  assert.deepEqual(ok('get_tokens', { namePattern: '*link' }).tokens.map((t) => t.name), ['--color-link']);
+  const renamed = ok('set_tokens', { tokens: [{ name: '--color-primary', value: '#00ff00', newName: '--color-brand' }] });
+  assert.deepEqual(renamed.tokens, [{ name: '--color-brand', result: 'updated' }]);
+  assert.equal(renamed.count, 1);
   assert.equal(token('--color-primary'), undefined);
   assert.equal(token('--color-link').value, '#00ff00');
   const before = JSON.stringify(doc.getTokens());
@@ -1187,7 +1195,9 @@ test('mcp dispatcher creates, aliases, renames and deletes tokens', () => {
   fails('set_tokens', { tokens: [{ name: '--color-brand' }] }, /changes nothing/);
   fails('create_tokens', { tokens: [] }, /tokens/);
   assert.equal(JSON.stringify(doc.getTokens()), before);
-  assert.deepEqual(ok('set_tokens', { tokens: [{ name: '--color-link', delete: true }] }).deleted, ['--color-link']);
+  const deletedResult = ok('set_tokens', { tokens: [{ name: '--color-link', delete: true }] });
+  assert.deepEqual(deletedResult.deleted, ['--color-link']);
+  assert.deepEqual(deletedResult.tokens, [{ name: '--color-link', result: 'deleted' }]);
   assert.deepEqual(doc.getTokens().map((t) => t.name), ['--color-brand']);
 });
 
@@ -1629,4 +1639,100 @@ test('a divider page never holds layers', () => {
   assert.equal(doc.createPage({ name: 'Line', divider: true, html: '<p>x</p>' }).html, '');
   doc.updatePages([{ id: page.id, divider: false, html: '<p>back</p>' }]);
   assert.equal(doc.getPage(page.id).html, '<p>back</p>');
+});
+
+/* ─────────────────────────── Wave 4C audit regressions ─────────────────────────── */
+
+test('paper:components imports are stripped and resolve component aliases', () => {
+  const components = {
+    PriceTag: { id: 'price-tag', name: 'PriceTag', jsx: '<span className="price">{label}</span>' },
+    Fancy: { id: 'fancy-id', name: 'Fancy Card', jsx: '<article className="fancy">Fancy</article>' }
+  };
+  const source = [
+    "import PTag from 'paper:components/price-tag'",
+    'import FancyAlias from "paper:components/fancy-card";',
+    '<div data-label="Imported"><PTag label="Hi" /><FancyAlias /></div>'
+  ].join('\n');
+
+  const ast = parseJsxToAst(source);
+  assert.equal(ast.children.length, 1);
+  assert.equal(ast.children[0].type, 'element');
+  assert.equal(ast.children[0].name, 'div');
+  assert.equal(JSON.stringify(ast).includes('paper:components'), false);
+  assert.deepEqual(ast.imports, { PTag: 'price-tag', FancyAlias: 'fancy-card' });
+
+  const html = jsxToSafeHtml(source, { components });
+  assert.equal(html.includes('import '), false);
+  assert.equal(html.includes('paper:components'), false);
+  assert.match(html, /data-component-ref="price-tag"/);
+  assert.match(html, /data-component-ref="fancy-id"/);
+  assert.match(html, />Hi</);
+
+  // An AST parsed separately keeps the aliases for jsxToSafeHtml.
+  const fromAst = jsxToSafeHtml(parseJsxToAst(source), { components });
+  assert.match(fromAst, /data-component-ref="price-tag"/);
+  assert.match(fromAst, /data-component-ref="fancy-id"/);
+  assert.doesNotMatch(fromAst, /import|paper:components/);
+});
+
+test('archive_resources is destructive and all-missing child/tree calls return errors', () => {
+  const hint = CANONICAL_TOOLS.find((t) => t.name === 'archive_resources').annotations;
+  assert.equal(hint.readOnlyHint, false);
+  assert.equal(hint.destructiveHint, true);
+  assert.equal(hint.openWorldHint, false);
+
+  const { adapter } = makeFakeAdapter();
+  const tools = client(adapter);
+  tools.fails('get_children', { nodeIds: ['missing', 'nope'] }, /not found/i);
+  tools.fails('get_tree_summary', { nodeIds: ['missing', 'nope'] }, /not found/i);
+  const mixedKids = tools.ok('get_children', { nodeIds: ['ab1', 'missing'] });
+  assert.deepEqual([mixedKids.parents.length, mixedKids.notFound], [1, ['missing']]);
+  const mixedTree = tools.ok('get_tree_summary', { nodeIds: ['ab1', 'missing'] });
+  assert.deepEqual([mixedTree.summaries.length, mixedTree.notFound], [1, ['missing']]);
+
+  const doc = new PaperDocument();
+  doc.setPageHtml('page1', '<p data-node-id="n1">Hello</p>');
+  const fallback = client({ document: doc });
+  fallback.fails('get_children', { nodeIds: ['gone'] }, /not found/i);
+  fallback.fails('get_tree_summary', { nodeIds: ['gone'] }, /not found/i);
+});
+
+test('document fallback indexes mixed inline text and matches shorthand token styles', () => {
+  const doc = new PaperDocument();
+  doc.setPageHtml('page1', `<article data-node-id="ab" style="width:390px;height:200px">
+    <p data-node-id="lead">Hello <b data-node-id="bold">world</b></p>
+    <div data-node-id="box" style="border: 1px solid var(--brand); background: var(--brand)"></div>
+  </article>`);
+  const tools = client({ document: doc });
+  assert.deepEqual(tools.ok('find_nodes', { textValue: '*Hello*' }).nodes.map((n) => n.nodeId), ['lead']);
+  assert.deepEqual(tools.ok('find_nodes', { filters: [{ styleName: 'border*', styleValue: '--brand' }] }).nodes.map((n) => n.nodeId), ['box']);
+  assert.deepEqual(tools.ok('find_nodes', { filters: [{ styleName: 'borderColor', styleValue: 'var(--brand)' }] }).nodes.map((n) => n.nodeId), ['box']);
+  assert.deepEqual(tools.ok('find_nodes', { filters: [{ styleName: 'backgroundColor', styleValue: '--brand' }] }).nodes.map((n) => n.nodeId), ['box']);
+});
+
+test('document fallback set_text_content keeps only inline text tags and text styles', () => {
+  const doc = new PaperDocument();
+  doc.setPageHtml('page1', '<p data-node-id="text" style="font-size:20px">Old</p>');
+  const tools = client({ document: doc });
+  tools.ok('set_text_content', { updates: [{
+    nodeId: 'text',
+    html: '<div><span style="color:red;position:fixed;width:99px;background-image:url(x);font-weight:700">Hi</span><img src="x"><svg><text>bad</text></svg><article><b>Bold</b></article></div>'
+  }] });
+  const markup = doc.getPage('page1').html;
+  assert.match(markup, /<span style="color: red; font-weight: 700;"[^>]*>Hi<\/span>/);
+  assert.match(markup, /<b[^>]*>Bold<\/b>/);
+  assert.doesNotMatch(markup, /<div|<article|<img|<svg|position|width|background-image|url\(/);
+  assert.match(markup, /Hi<\/span><b[^>]*>Bold<\/b>/);
+});
+
+test('replacing an artboard in the document fallback keeps 0,0 and geometry', () => {
+  const doc = new PaperDocument();
+  doc.setPageHtml('page1', '<article class="paper-artboard" data-node-id="ab" data-label="Card" style="left: 0px; top: 0px; width: 380px; height: 420px; background-color: rgb(240, 240, 240);"><p data-node-id="p">Hi</p></article>');
+  const tools = client({ document: doc });
+  const single = tools.ok('write_jsx', { jsx: '<section><b>Replaced</b></section>', targetNodeId: 'ab', mode: 'replace' });
+  const styles = tools.ok('get_computed_styles', { nodeIds: [single.nodeId] }).nodes[0].styles;
+  assert.deepEqual([styles.left, styles.top, styles.width, styles.height, styles.backgroundColor], ['0px', '0px', '380px', '420px', 'rgb(240, 240, 240)']);
+  const multi = tools.ok('write_html', { html: '<p>One</p><p>Two</p>', targetNodeId: single.nodeId, mode: 'replace' });
+  const multiStyles = tools.ok('get_computed_styles', { nodeIds: [multi.nodeId] }).nodes[0].styles;
+  assert.deepEqual([multiStyles.left, multiStyles.top, multiStyles.width, multiStyles.height, multiStyles.backgroundColor], ['0px', '0px', '380px', '420px', 'rgb(240, 240, 240)']);
 });
