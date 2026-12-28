@@ -7,7 +7,7 @@
  */
 
 import { SHADER_CATALOG } from './shaders/gl-engine.js';
-import { escapeHtml, isSafeUrl } from './codegen.js';
+import { escapeHtml, isSafeSrcset, isSafeUrl } from './codegen.js';
 
 export const DEFAULT_TOKENS = [
   { group: 'Color', name: 'color-background', cssVar: '--tok-bg', value: '#FFFFFF', type: 'color' },
@@ -135,7 +135,7 @@ function cleanHtml(rawHtml, policy) {
         const isSvgId = name === 'id' && node.namespaceURI === SVG_NS;
         if (name.startsWith('on') || (policy.attrs.has(name) && !isSvgId)) {
           node.removeAttribute(attr.name);
-        } else if (URL_ATTRS.has(name) && !isSafeUrl(attr.value)) {
+        } else if ((URL_ATTRS.has(name) && !isSafeUrl(attr.value)) || (name === 'srcset' && !isSafeSrcset(attr.value))) {
           node.removeAttribute(attr.name);
         }
       }

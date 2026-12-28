@@ -14,7 +14,8 @@
  * destructured props/defaults, and JSX return body without executing any code.
  */
 
-import { escapeHtml, isSafeUrl } from './codegen.js';
+import { escapeHtml, isSafeSrcset, isSafeUrl } from './codegen.js';
+import { shaderDefaults } from './shaders/gl-engine.js';
 
 export const SHADER_TAGS = Object.freeze({
   FlutedGlass: 'fluted-glass',
@@ -1141,6 +1142,10 @@ function resolveAttr(attr, ctx) {
   return attr.value;
 }
 
+/** Names from a spread can be any string, so one with a space or quote in it could become a different attribute once parsed */
+const isAttrName = (name) => /^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(name);
+const isBlockedAttr = (lower) => lower.startsWith('on') || lower === 'srcdoc' || lower === 'dangerouslysetinnerhtml';
+
 function mapAttrName(name, inSvg) {
   if (inSvg) {
     if (name === 'className') return 'class';
@@ -1165,10 +1170,9 @@ function collectStandardAttrs(el, ctx, opts = {}) {
   const styleParts = [];
 
   const addSimple = (rawName, value) => {
-    if (!rawName || value === undefined || value === null) return;
-    if (/^on/i.test(rawName)) return;
+    if (!isAttrName(rawName) || value === undefined || value === null) return;
     const lowerRaw = rawName.toLowerCase();
-    if (lowerRaw === 'srcdoc' || lowerRaw === 'dangerouslysetinnerhtml' || lowerRaw === 'key' || lowerRaw === 'ref') return;
+    if (isBlockedAttr(lowerRaw) || lowerRaw === 'key' || lowerRaw === 'ref') return;
     if (lowerRaw === 'slot' && omitSlotAttr) return;
     if (rawName === 'className' || rawName === 'class') {
       if (value === true || value === false || typeof value === 'object') return;
@@ -1180,10 +1184,12 @@ function collectStandardAttrs(el, ctx, opts = {}) {
       for (const entry of resolveStyleEntries(value)) styleParts.push(entry);
       return;
     }
+    const mappedName = mapAttrName(rawName, inSvg);
+    const lowerName = mappedName.toLowerCase();
+    if (!isAttrName(mappedName) || isBlockedAttr(lowerName) || lowerName === 'style') return; // Styles only get in above
     if (typeof value === 'boolean') {
-      const mapped = mapAttrName(rawName, inSvg);
-      if (BOOLEAN_ATTRS.has(mapped.toLowerCase())) {
-        if (value) out.push({ name: mapped, value: true });
+      if (BOOLEAN_ATTRS.has(lowerName)) {
+        if (value) out.push({ name: mappedName, value: true });
         return;
       }
       value = value ? 'true' : 'false';
@@ -1192,12 +1198,8 @@ function collectStandardAttrs(el, ctx, opts = {}) {
     } else {
       value = String(value);
     }
-    const mappedName = mapAttrName(rawName, inSvg);
-    if (URL_ATTRS.has(mappedName.toLowerCase()) && !isSafeUrl(value)) return;
-    if (mappedName.toLowerCase() === 'srcset') {
-      const candidates = value.split(',').map((s) => s.trim()).filter(Boolean);
-      if (candidates.some((c) => !isSafeUrl(c.split(/\s+/)[0]))) return;
-    }
+    if (URL_ATTRS.has(lowerName) && !isSafeUrl(value)) return;
+    if (lowerName === 'srcset' && !isSafeSrcset(value)) return;
     out.push({ name: mappedName, value });
   };
 
@@ -1356,7 +1358,7 @@ function renderShaderElement(el, shaderId, ctx, opts = {}) {
   for (const attr of el.attributes || []) {
     if (!attr || attr.spread) continue;
     const rawName = String(attr.name || '');
-    if (/^on/i.test(rawName)) continue;
+    if (!isAttrName(rawName) || /^on/i.test(rawName)) continue;
     if (['angle', 'tilt', 'speed', 'tint', 'intensity', 'type'].includes(rawName)) continue;
     const value = attr.expression
       ? evaluateStatic(attr.raw || '', { props: ctx.props || {}, locals: ctx.locals || {}, lenient: Boolean(ctx.lenient) })
@@ -1387,8 +1389,9 @@ function renderShaderElement(el, shaderId, ctx, opts = {}) {
     const n = typeof value === 'number' ? value : Number(value);
     return Number.isFinite(n) ? n : fallback;
   };
-  const angle = numberOr(getProp('angle'), 132);
-  const tilt = numberOr(getProp('tilt'), 58);
+  const defaults = shaderDefaults(shaderId);
+  const angle = numberOr(getProp('angle'), defaults.angle);
+  const tilt = numberOr(getProp('tilt'), defaults.tilt);
   const speedRaw = getProp('speed');
   const speed = speedRaw == null ? null : numberOr(speedRaw, null);
   const tint = getProp('tint');
@@ -1506,9 +1509,11 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
   }
 
   const propsJson = JSON.stringify(mergedProps);
+  const ownPropsJson = JSON.stringify(props); // Without the defaults, so a changed default never replaces a prop that was passed
   const componentExtra = [
     { name: 'data-component-ref', value: componentId },
-    { name: 'data-props', value: propsJson, singleQuote: true }
+    { name: 'data-props', value: propsJson, singleQuote: true },
+    { name: 'data-own-props', value: ownPropsJson, singleQuote: true }
   ];
 
   const templateCtx = {
@@ -1539,7 +1544,7 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
     }
   }
 
-  return `<div data-component-ref="${escapeHtml(componentId)}" data-props='${escapeSingleQuotedAttr(propsJson)}'>${renderNodes(children, templateCtx, {})}</div>`;
+  return `<div data-component-ref="${escapeHtml(componentId)}" data-props='${escapeSingleQuotedAttr(propsJson)}' data-own-props='${escapeSingleQuotedAttr(ownPropsJson)}'>${renderNodes(children, templateCtx, {})}</div>`;
 }
 
 function renderElementNode(el, ctx, opts = {}) {

@@ -6,127 +6,112 @@
  * iPad's WKWebView as well as in Node tests.
  */
 
+import { shaderDefaults } from './shaders/gl-engine.js';
+
 const SHADER_GUIDES = [
   {
     name: 'FlutedGlass',
     id: 'fluted-glass',
     summary: 'Ribbed optical glass with prismatic refraction guided by the Pencil angle and tilt.',
-    behavior: 'Dense vertical ribs bend an underlying warm/cobalt/cream color field. Higher tilt increases rib count and refraction; angle rotates the rib direction across a full 360°.',
-    defaults: { angle: 132, tilt: 58 }
+    behavior: 'Dense vertical ribs bend an underlying warm/cobalt/cream color field. Higher tilt increases rib count and refraction; angle rotates the rib direction across a full 360°.'
   },
   {
     name: 'LiquidMetal',
     id: 'liquid-metal',
     summary: 'Brushed titanium-mercury chrome with a directional specular highlight.',
-    behavior: 'An angle-steered light vector sweeps across a warped metallic surface. Tilt sharpens the highlight and deepens the dark reflections.',
-    defaults: { angle: 42, tilt: 64 }
+    behavior: 'An angle-steered light vector sweeps across a warped metallic surface. Tilt sharpens the highlight and deepens the dark reflections.'
   },
   {
     name: 'MeshGradient',
     id: 'mesh-gradient',
     summary: 'Wide-gamut warped color mesh with soft blended color fields.',
-    behavior: 'Several smoothly moving color centers blend in display-like gamut. Angle shifts the mesh orientation and tilt widens the warp.',
-    defaults: { angle: 110, tilt: 48 }
+    behavior: 'Several smoothly moving color centers blend in display-like gamut. Angle shifts the mesh orientation and tilt widens the warp.'
   },
   {
     name: 'HalftoneDither',
     id: 'halftone-dither',
     summary: 'Ordered Bayer 4×4 dither and dot matrix shading.',
-    behavior: 'A 4×4 Bayer threshold matrix converts smooth gradients into crisp print-like dots. Angle rotates the dot grid; tilt changes cell density and contrast.',
-    defaults: { angle: 90, tilt: 52 }
+    behavior: 'A 4×4 Bayer threshold matrix converts smooth gradients into crisp print-like dots. Angle rotates the dot grid; tilt changes cell density and contrast.'
   },
   {
     name: 'GrainGradient',
     id: 'grain-gradient',
     summary: 'Analog film grain wash layered over a soft gradient.',
-    behavior: 'Fine procedural grain breaks up an organic gradient so surfaces feel like tinted paper or film. Angle steers the gradient; tilt controls grain presence.',
-    defaults: { angle: 35, tilt: 50 }
+    behavior: 'Fine procedural grain breaks up an organic gradient so surfaces feel like tinted paper or film. Angle steers the gradient; tilt controls grain presence.'
   },
   {
     name: 'HalftoneCMYK',
     id: 'halftone-cmyk',
     summary: 'Retro four-plate CMYK print dots with offset screens.',
-    behavior: 'Cyan, magenta, yellow and key dots are offset at screen angles and overprint like risograph or comic print. Angle rotates the plate screens; tilt grows dot size.',
-    defaults: { angle: 24, tilt: 42 }
+    behavior: 'Cyan, magenta, yellow and key dots are offset at screen angles and overprint like risograph or comic print. Angle rotates the plate screens; tilt grows dot size.'
   },
   {
     name: 'GodRays',
     id: 'god-rays',
     summary: 'Volumetric light shafts radiating through haze.',
-    behavior: 'Soft crepuscular beams fan out from a glowing origin, with drifting dust. Angle aims the light direction; tilt widens the shaft spread.',
-    defaults: { angle: 125, tilt: 55 }
+    behavior: 'Soft crepuscular beams fan out from a glowing origin, with drifting dust. Angle aims the light direction; tilt widens the shaft spread.'
   },
   {
     name: 'PaperTexture',
     id: 'paper-texture',
     summary: 'Deckled paper fiber with raking light relief.',
-    behavior: 'Layered fiber noise and a subtle relief normal create warm cotton-paper texture. Angle sets the raking light direction; tilt strengthens the embossed grain.',
-    defaults: { angle: 140, tilt: 60 }
+    behavior: 'Layered fiber noise and a subtle relief normal create warm cotton-paper texture. Angle sets the raking light direction; tilt strengthens the embossed grain.'
   },
   {
     name: 'DotOrbit',
     id: 'dot-orbit',
     summary: 'Concentric orbiting dots arranged along elliptical rings.',
-    behavior: 'Dots circle and pulse along nested orbital paths, producing a kinetic halftone tapestry. Angle rotates the orbit plane; tilt changes orbital eccentricity.',
-    defaults: { angle: 60, tilt: 50 }
+    behavior: 'Dots circle and pulse along nested orbital paths, producing a kinetic halftone tapestry. Angle rotates the orbit plane; tilt changes orbital eccentricity.'
   },
   {
     name: 'DotGrid',
     id: 'dot-grid',
     summary: 'Crisp architectural dot grid with smooth wave modulation.',
-    behavior: 'A regular dot lattice ripples with subtle size and brightness waves. Angle rotates the grid; tilt controls dot scale and contrast.',
-    defaults: { angle: 0, tilt: 50 }
+    behavior: 'A regular dot lattice ripples with subtle size and brightness waves. Angle rotates the grid; tilt controls dot scale and contrast.'
   },
   {
     name: 'Warp',
     id: 'warp',
     summary: 'Liquid domain-warped color ribbons.',
-    behavior: 'Nested sine and noise warps twist color bands into fluid, silky forms. Angle turns the warp field; tilt boosts turbulence and displacement.',
-    defaults: { angle: 45, tilt: 55 }
+    behavior: 'Nested sine and noise warps twist color bands into fluid, silky forms. Angle turns the warp field; tilt boosts turbulence and displacement.'
   },
   {
     name: 'Spiral',
     id: 'spiral',
     summary: 'Hypnotic logarithmic spiral bands.',
-    behavior: 'Alternating arms of color rotate around the center with soft optical falloff. Angle spins the arms; tilt tightens the spiral pitch.',
-    defaults: { angle: 30, tilt: 50 }
+    behavior: 'Alternating arms of color rotate around the center with soft optical falloff. Angle spins the arms; tilt tightens the spiral pitch.'
   },
   {
     name: 'Water',
     id: 'water',
     summary: 'Rippling water caustics and specular reflections.',
-    behavior: 'Layered wave normals create moving caustic highlights on a deep water surface. Angle steers the incoming light; tilt raises wave amplitude.',
-    defaults: { angle: 90, tilt: 48 }
+    behavior: 'Layered wave normals create moving caustic highlights on a deep water surface. Angle steers the incoming light; tilt raises wave amplitude.'
   },
   {
     name: 'PerlinNoise',
     id: 'perlin-noise',
     summary: 'Classic smooth Perlin noise clouds.',
-    behavior: 'Multi-octave gradient noise gives soft organic cloud bands. Angle shifts light across the noise field; tilt scales noise frequency.',
-    defaults: { angle: 45, tilt: 50 }
+    behavior: 'Multi-octave gradient noise gives soft organic cloud bands. Angle shifts light across the noise field; tilt scales noise frequency.'
   },
   {
     name: 'Voronoi',
     id: 'voronoi',
     summary: 'Cellular Voronoi stained-glass cells.',
-    behavior: 'Nearest-seed Voronoi cells with bright borders and gently shifting centers. Angle rotates lighting across cell edges; tilt changes cell density.',
-    defaults: { angle: 75, tilt: 50 }
+    behavior: 'Nearest-seed Voronoi cells with bright borders and gently shifting centers. Angle rotates lighting across cell edges; tilt changes cell density.'
   },
   {
     name: 'NeuroNoise',
     id: 'neuro-noise',
     summary: 'Electric neural filaments traced through dark noise.',
-    behavior: 'Warped gradient noise is contoured into glowing axon-like filaments. Angle aims the field; tilt increases filament sharpness and activity.',
-    defaults: { angle: 60, tilt: 55 }
+    behavior: 'Warped gradient noise is contoured into glowing axon-like filaments. Angle aims the field; tilt increases filament sharpness and activity.'
   },
   {
     name: 'Metaballs',
     id: 'metaballs',
     summary: 'Blobby merging liquid metaballs with glossy shading.',
-    behavior: 'Soft-body distance fields merge and separate like liquid droplets. Angle moves the light; tilt changes metaball surface tension and glow.',
-    defaults: { angle: 80, tilt: 52 }
+    behavior: 'Soft-body distance fields merge and separate like liquid droplets. Angle moves the light; tilt changes metaball surface tension and glow.'
   }
-];
+].map((guide) => ({ ...guide, defaults: shaderDefaults(guide.id) }));
 
 const SHADER_BY_NAME = new Map(SHADER_GUIDES.map((s) => [s.name, s]));
 const SHADER_BY_LOWER = new Map();
@@ -136,8 +121,8 @@ for (const s of SHADER_GUIDES) {
 }
 
 const COMMON_SHADER_PROPS = {
-  angle: { type: 'number', default: 132, description: 'Direction in degrees (0–360). Steers ribs, light vectors, grids or orbit planes.' },
-  tilt: { type: 'number', default: 58, description: 'Tilt strength (0–100). Controls density, refraction, dot size, relief or turbulence.' },
+  angle: { type: 'number', description: 'Direction in degrees (0–360). Steers ribs, light vectors, grids or orbit planes.' },
+  tilt: { type: 'number', description: 'Tilt strength (0–100). Controls density, refraction, dot size, relief or turbulence.' },
   speed: { type: 'number', default: 1, description: 'Animation speed multiplier. 0 freezes the shader; 1 is normal live motion.' },
   tint: { type: 'string', default: null, description: 'Optional hex color tint (for example "#81ACEC") blended into the shader.' }
 };
@@ -341,7 +326,7 @@ Turn an existing canvas subtree into a reusable component without breaking its l
 
 1. Inspect the node with \`get_node_info\` / \`get_jsx\` (or the code drawer's JSX view) to capture its structure and styles.
 2. Choose a PascalCase component name and identify repeated content as props (for example \`title\`, \`subtitle\`) and replaceable regions as named slots.
-3. Write the template with \`write_jsx_component({ jsx })\`, using \`style={{ ... }}\` and JSX-safe markup only.
+3. Write the template with \`write_jsx_component({ name, jsx })\` (\`name\` is required unless \`jsx\` is a whole component function), using \`style={{ ... }}\` and JSX-safe markup only.
 4. Replace the original node with an instance via \`write_jsx\` (for example \`<MyCard title="Hi" />\`), or update the component template in place with \`update_props\`.
 5. Verify with \`get_jsx_component\` and \`get_node_info\`, then call \`finish_working_on_nodes\`.
 
