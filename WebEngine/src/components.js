@@ -8,7 +8,7 @@ import { nextId, remapSvgIds } from './scene.js';
 import { SHADER_CATALOG, SHADER_TYPES } from './shaders/gl-engine.js';
 
 const APP_CLASSES = ['paper-artboard', 'mcp-working', 'comment-pin', 'ab-label', 'animating-bp'];
-const ROOT_PLACEMENT = ['left', 'top', 'position', 'z-index'];
+const ROOT_PLACEMENT = ['left', 'top', 'right', 'bottom', 'position', 'z-index'];
 const COMPARED_ATTRS = ['src', 'href', 'alt', 'placeholder', 'value', 'data-props', 'data-own-props', 'data-shader', 'data-shader-angle', 'data-shader-tilt', 'data-shader-speed', 'data-shader-tint', 'data-shader-intensity', 'data-shader-scale'];
 
 export const INSTANCE = '[data-component-ref]';
@@ -336,7 +336,7 @@ export function layerToJsx(el, { doc = null, scene = null, template = false, pro
       const jsxName = /^(data|aria)-/.test(name) ? name : name === 'for' ? 'htmlFor' : /[-:]/.test(name) ? camel(name) : name;
       attrs.push(/["&{}<>\n]/.test(value) ? `${jsxName}={${JSON.stringify(value)}}` : `${jsxName}="${value}"`);
     }
-    const style = cssObject(el, depth === 0 && !includeRootPositioning && (template || el.classList.contains('paper-artboard')) ? ROOT_PLACEMENT : []);
+    const style = cssObject(el, depth === 0 && !includeRootPositioning ? ROOT_PLACEMENT : []);
     if (style.length) attrs.push(`style={{ ${style.join(', ')} }}`);
   }
 

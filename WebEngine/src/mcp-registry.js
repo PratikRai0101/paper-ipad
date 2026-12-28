@@ -179,7 +179,12 @@ export const CANONICAL_TOOLS = [
   tool('set_text_content', 'Set text content', REPLACE,
     'Replace the text of nodes. Inline tags such as <b> are kept.',
     inFile({
-      updates: A('One entry per node.', strict({ nodeId: S('Text node to change.'), html: S('New text, as HTML.') }, ['nodeId', 'html']))
+      updates: A('One entry per node.', {
+        anyOf: [
+          strict({ nodeId: S('Text node to change.'), html: S('New text, as HTML.') }, ['nodeId', 'html']),
+          strict({ nodeId: S('Text node to change.'), textContent: S('New plain text content.') }, ['nodeId', 'textContent'])
+        ]
+      })
     }, ['updates'])),
   tool('rename_nodes', 'Rename nodes', EDIT,
     'Rename layers.',
@@ -391,7 +396,7 @@ export const CANONICAL_TOOLS = [
       resourceIds: resourceIds('Files and folders to move.'),
       parentId: { type: ['string', 'null'], description: 'Folder to move them to, or null for the top level.' }
     }, ['resourceIds', 'parentId'])),
-  tool('archive_resources', 'Archive resources', EDIT,
+  tool('archive_resources', 'Archive resources', REPLACE,
     'Archive files and folders. unarchive_resources brings them back.',
     strict({ resourceIds: resourceIds('Files and folders to archive.') }, ['resourceIds'])),
   tool('unarchive_resources', 'Unarchive resources', EDIT,
@@ -481,7 +486,7 @@ export function validateArgs(schema, value, path = '', root = schema, depth = 0)
 
   if (!matchesType(spec, value)) return `${subject} must be of type ${typesOf(spec).join(' or ')}.`;
   if (has(spec, 'const') && value !== spec.const) return `${subject} must be ${JSON.stringify(spec.const)}.`;
-  if (spec.enum && !spec.enum.includes(value)) return `${subject} must be one of: ${spec.enum.join(', ')}.`;
+  if (spec.enum && !spec.enum.includes(value)) return `${subject} must be one of: ${spec.enum.join(', ')} (got ${JSON.stringify(value)}).`;
 
   for (const key of ['anyOf', 'oneOf']) {
     if (!spec[key]) continue;
@@ -568,7 +573,9 @@ function findReservedId(args) {
 
 /** What is wrong with the arguments of a call, or null */
 export function validateToolCall(name, rawArgs) {
-  const { inputSchema } = TOOL_BY_NAME.get(name);
+  const tool = TOOL_BY_NAME.get(name);
+  if (!tool) return `Unknown tool: ${name}`;
+  const { inputSchema } = tool;
   let args = rawArgs ?? {};
   if (!isPlainObject(args)) return 'Arguments must be a JSON object.';
   if (LEGACY_NAMES.has(name)) args = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== null));
@@ -782,6 +789,78 @@ function applyCss(style, declarations) {
   return style;
 }
 
+const INLINE_TEXT_TAGS = new Set(['b', 'strong', 'em', 'i', 'span', 'a', 'code', 'small', 'mark', 'br']);
+const RICH_TEXT_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'span', 'a', 'code', 'small', 'sub', 'sup', 'mark', 'br', 'p']);
+const RICH_TEXT_DROP = new Set([
+  'img', 'svg', 'canvas', 'video', 'audio', 'iframe', 'object', 'embed', 'picture', 'source', 'input',
+  'textarea', 'select', 'button', 'form', 'template', 'script', 'style', 'link', 'meta', 'hr'
+]);
+const RICH_TEXT_STYLES = new Set([
+  'color', 'font', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant',
+  'letter-spacing', 'line-height', 'text-transform', 'text-decoration', 'text-decoration-color',
+  'text-decoration-style', 'text-underline-offset', 'background-clip', '-webkit-background-clip',
+  '-webkit-text-fill-color', '-webkit-text-stroke', '-webkit-text-stroke-width', '-webkit-text-stroke-color',
+  'white-space', 'opacity'
+]);
+
+/** Strips block tags and non-text CSS from rich HTML sent to set_text_content, without a DOM. */
+function sanitizeRichTextHtml(html) {
+  const source = String(html ?? '');
+  const root = parseMarkup(source);
+  const filterStyle = (raw) => {
+    const kept = [];
+    for (const decl of splitTopLevel(raw || '', ';')) {
+      const colon = decl.indexOf(':');
+      if (colon <= 0) continue;
+      const prop = decl.slice(0, colon).trim().toLowerCase();
+      const value = decl.slice(colon + 1).trim();
+      if (!value || !RICH_TEXT_STYLES.has(prop)) continue;
+      if (/url\s*\(|expression\s*\(|javascript:|vbscript:|@import|-moz-binding|behavior\s*:/i.test(value)) continue;
+      kept.push(`${prop}: ${value}`);
+    }
+    return kept.length ? `${kept.join('; ')};` : null;
+  };
+  const childrenHtml = (container) => {
+    let out = '';
+    let cursor = container.openEnd;
+    for (const child of container.children) {
+      out += source.slice(cursor, child.start);
+      out += nodeHtml(child);
+      cursor = child.end;
+    }
+    out += source.slice(cursor, container.closeStart);
+    return out;
+  };
+  const nodeHtml = (node) => {
+    if (RICH_TEXT_DROP.has(node.tag)) return '';
+    const inner = childrenHtml(node);
+    if (!RICH_TEXT_TAGS.has(node.tag)) return inner;
+    const attrs = [];
+    if (node.tag === 'a') {
+      for (const name of ['href', 'target', 'rel']) {
+        const value = attr(node, name);
+        if (value != null) attrs.push(`${name}="${escapeHtml(value)}"`);
+      }
+    }
+    const style = filterStyle(attr(node, 'style'));
+    if (style) attrs.push(`style="${escapeHtml(style)}"`);
+    const joined = attrs.length ? ` ${attrs.join(' ')}` : '';
+    if (VOID_TAGS.has(node.tag)) return `<${node.tag}${joined} />`;
+    return `<${node.tag}${joined}>${inner}</${node.tag}>`;
+  };
+  return childrenHtml(root);
+}
+
+function hasDirectTextNode(html, node) {
+  let cursor = node.openEnd;
+  const isText = (chunk) => Boolean(decodeHtml(String(chunk).replace(/<!--[\s\S]*?-->/g, '')).trim());
+  for (const child of node.children) {
+    if (isText(html.slice(cursor, child.start))) return true;
+    cursor = child.end;
+  }
+  return isText(html.slice(cursor, node.closeStart));
+}
+
 const pxOf = (value) => (/^-?[\d.]+(?:px)?$/.test(value ?? '') ? parseFloat(value) : null);
 
 /** Layers of a document that has no canvas: reads and edits the markup of its pages */
@@ -852,7 +931,11 @@ class MarkupLayers {
     const kids = layersOf(node);
     const style = readStyle(attr(node, 'style'));
     const label = attr(node, 'data-label') || comp?.name || node.tag;
-    const text = kids.length || CHILDLESS_TAGS.has(node.tag) ? '' : plainText(page.html.slice(node.openEnd, node.closeStart));
+    const innerHtml = page.html.slice(node.openEnd, node.closeStart);
+    const contentChildren = node.children.filter((child) => !isChrome(child));
+    const mixedInlineText = kids.length > 0 && hasDirectTextNode(page.html, node) && contentChildren.length > 0
+      && contentChildren.every((child) => INLINE_TEXT_TAGS.has(child.tag));
+    const text = CHILDLESS_TAGS.has(node.tag) || (kids.length && !mixedInlineText) ? '' : plainText(innerHtml);
     const shader = attr(node, 'data-shader');
     let parent = node.parent;
     while (parent.parent && !nodeIdOf(parent)) parent = parent.parent;
@@ -863,7 +946,7 @@ class MarkupLayers {
     return {
       nodeId: nodeIdOf(node), name: label, label, type, tag: node.tag, pageId: page.id, parentId: nodeIdOf(parent) || page.id,
       ...size,
-      ...(text && { text: text.slice(0, 200) }),
+      ...(text && { text: text.slice(0, 200), textContent: text.slice(0, 200) }),
       ...(shader && { shader }),
       ...(comp && { componentId: comp.id, component: comp.name, props: this.instanceProps(node, 'data-props') }),
       childCount: kids.length, childIds: kids.map(nodeIdOf)
@@ -901,9 +984,27 @@ class MarkupLayers {
       if (textValue && !(info.text && wildcardMatch(textValue, info.text))) return false;
       if (componentId && info.componentId !== componentId && info.component !== componentId) return false;
       const style = [...readStyle(attr(item.node, 'style'))];
-      return filters.every(({ styleName, styleValue }) => style.some(([prop, value]) => (
-        (!styleName || wildcardMatch(styleName, prop) || wildcardMatch(styleName, camel(prop)))
-        && (!styleValue || wildcardMatch(styleValue, value) || (styleValue.startsWith('--') && value.includes(`var(${styleValue})`))))));
+      const nameMatch = (styleName, prop) => {
+        if (!styleName) return true;
+        if (wildcardMatch(styleName, prop) || wildcardMatch(styleName, camel(prop))) return true;
+        const wanted = kebab(styleName);
+        if (!styleName.includes('*') && wanted.startsWith(`${prop}-`)) return true;
+        return false;
+      };
+      const tokenOf = (styleValue) => {
+        const raw = String(styleValue ?? '').trim();
+        const match = raw.match(/^var\(\s*(--[\w-]+)\s*\)$/);
+        return match ? match[1] : raw;
+      };
+      return filters.every(({ styleName, styleValue }) => {
+        const token = styleValue != null && tokenOf(styleValue).startsWith('--') ? tokenOf(styleValue) : null;
+        return style.some(([prop, value]) => {
+          if (!nameMatch(styleName, prop)) return false;
+          if (!styleValue) return true;
+          if (token) return value.includes(token) || value.includes(`var(${token})`);
+          return wildcardMatch(styleValue, value);
+        });
+      });
     }).map(({ info }) => info);
   }
 
@@ -944,9 +1045,10 @@ class MarkupLayers {
   setText(nodeId, html) {
     const found = this.find(nodeId);
     if (CHILDLESS_TAGS.has(found.node.tag)) throw new Error(`${nodeId} is a <${found.node.tag}>, which has no text.`);
-    const markup = /<[a-z!/]/i.test(html);
+    const source = html == null ? '' : String(html);
+    const markup = /<[a-z!/]/i.test(source);
     if (layersOf(found.node).length && !markup) throw new Error(`${nodeId} contains other layers. Set the text of the layer inside it: ${layersOf(found.node).map(nodeIdOf).join(', ')}`);
-    const content = markup ? this.withIds(jsxToSafeHtml(html)).html : escapeHtml(html);
+    const content = markup ? this.withIds(sanitizeRichTextHtml(jsxToSafeHtml(source))).html : escapeHtml(source);
     this.splice(found.page, found.node.openEnd, found.node.closeStart, this.chromeOf(found) + content);
     return { nodeId, text: plainText(content) };
   }
@@ -970,7 +1072,7 @@ class MarkupLayers {
     const { page, node } = target;
     if (CHILDLESS_TAGS.has(node.tag)) throw new Error(`A <${node.tag}> can't hold other layers.`);
     if (!attr(node, 'data-component-ref')) {
-      if (slot) throw new Error(`${nodeIdOf(node)} is not a component instance, so it has no slot "${slot}".`);
+      if (slot) throw new Error(`Slot "${slot}" not found: target ${nodeIdOf(node)} is not a component instance.`);
       return target;
     }
     const slots = [...descendants(node)].filter((item) => attr(item, 'data-slot'));
@@ -1033,8 +1135,15 @@ class MarkupLayers {
       // An artboard's place is taken by another artboard, at the same spot
       const style = readStyle(attr(node, 'style'));
       const single = ids.length === 1 && parseMarkup(html).children.length === 1;
-      if (single) html = this.fitted(html, page, { onPage: true, name: attr(node, 'data-label') });
-      else html = `${openingTag(node, {})}${html}</${node.name}>`;
+      if (single) {
+        html = this.fitted(html, page, { onPage: true, name: attr(node, 'data-label') });
+        const [board] = parseMarkup(html).children;
+        const kept = readStyle(attr(board, 'style'));
+        for (const prop of ['width', 'height', 'min-height', 'background-color', 'background']) {
+          if (style.get(prop) && !kept.get(prop)) kept.set(prop, style.get(prop));
+        }
+        html = openingTag(board, { style: writeStyle(kept) }) + html.slice(board.openEnd);
+      } else html = `${openingTag(node, {})}${html}</${node.name}>`;
       const [board] = parseMarkup(html).children;
       const next = applyCss(readStyle(attr(board, 'style')), ['left', 'top'].map((prop) => [prop, style.get(prop) ?? null]));
       html = openingTag(board, { style: writeStyle(next) }) + html.slice(board.openEnd);
@@ -1299,20 +1408,54 @@ export function createMcpDispatcher(adapter = {}) {
     return `mcp-${n}`;
   }
 
-  function buildBasicInfo(doc, state) {
+  function paperTokenSummary(token) {
+    return {
+      name: token.name,
+      type: token.type,
+      value: token.value,
+      ...(token.description ? { description: token.description } : {})
+    };
+  }
+
+  function paperPages(doc) {
+    return (doc.pages || []).map((page) => (
+      page.divider
+        ? { type: 'divider', id: page.id }
+        : {
+            type: 'page', id: page.id, name: page.title, icon: page.icon ?? null,
+            isActive: page.id === doc.activePageId, title: page.title, divider: false
+          }
+    ));
+  }
+
+  function buildBasicInfo(doc, state, pageId = null) {
+    const active = pageId && doc.getPage(pageId) && !doc.getPage(pageId).divider ? pageId : doc.activePageId;
+    const activePage = doc.getPage(active);
+    const components = doc.listComponents ? doc.listComponents() : [];
+    const tokenItems = (doc.tokens || []).map(paperTokenSummary);
+    const url = `paper://open/${encodeURIComponent(doc.name || 'Untitled')}?page=${encodeURIComponent(active || 'page1')}`;
     const info = {
       ok: true,
       app: 'Paper for iPad',
       name: doc.name,
+      fileName: doc.name,
       theme: doc.theme,
       activePage: doc.activePageId,
-      pages: (doc.pages || []).map(pageSummary),
+      activePageId: doc.activePageId,
+      pageId: active,
+      pageName: activePage ? activePage.title : null,
+      rootNodeId: active,
+      url,
+      pages: paperPages(doc),
+      tokens: { items: tokenItems },
+      tokensCount: tokenItems.length,
       counts: {
         pages: (doc.pages || []).length,
         tokens: (doc.tokens || []).length,
         components: doc.components ? doc.components.size : 0,
         commentThreads: doc.commentThreads ? doc.commentThreads.size : 0
       },
+      ...(components.length ? { guides: ['components/using'] } : {}),
       workingNodes: [...state.workingNodes]
     };
     if (adapter) {
@@ -1372,17 +1515,40 @@ export function createMcpDispatcher(adapter = {}) {
     /* ── Inspection ─────────────────────────────────────────────────── */
 
     if (name === 'get_basic_info') {
-      const base = buildBasicInfo(doc, state);
+      const base = buildBasicInfo(doc, state, args.pageId);
       const hook = getHook(adapter, ['getBasicInfo']);
+      let merged;
       if (!hook) {
         const page = layers.page(args.pageId);
         const artboards = layersOf(layers.root(page)).filter(isBoard).map((node) => layers.describe({ page, node }));
-        return okResult({ ...base, pageId: page.id, artboards, components: doc.listComponents().map(({ id, name: title, slots }) => ({ id, name: title, slots })) });
+        merged = { ...base, pageId: page.id, rootNodeId: page.id, artboards, components: doc.listComponents().map(({ id, name: title, slots }) => ({ id, name: title, slots })) };
+      } else {
+        const result = invokeHook(hook, args, sessionId);
+        const failure = mutationFailure(result);
+        if (failure) return fail(failure);
+        merged = isPlainObject(result) ? { ...base, ...result } : (result ?? base);
       }
-      const result = invokeHook(hook, args, sessionId);
-      const failure = mutationFailure(result);
-      if (failure) return fail(failure);
-      return okResult(isPlainObject(result) ? { ...base, ...result, workingNodes: [...state.workingNodes] } : result ?? base);
+      if (!isPlainObject(merged)) return okResult(merged);
+      // Make sure every Paper Desktop field is present even when an adapter returned a partial object.
+      const artboards = Array.isArray(merged.artboards) ? merged.artboards : [];
+      const components = Array.isArray(merged.components) ? merged.components : (doc.listComponents ? doc.listComponents().map(({ id, name }) => ({ id, name })) : []);
+      const normalized = {
+        ...base,
+        ...merged,
+        fileName: merged.fileName ?? merged.name ?? doc.name,
+        pageName: merged.pageName ?? (doc.getPage(merged.pageId || base.pageId)?.title ?? null),
+        rootNodeId: merged.rootNodeId ?? merged.pageId ?? base.pageId,
+        url: merged.url ?? base.url,
+        nodeCount: merged.nodeCount ?? (Array.isArray(merged.nodes) ? merged.nodes.length : (artboards.reduce((n, a) => n + 1 + (Number(a.childCount) || 0), 0) + 1)),
+        artboardCount: merged.artboardCount ?? artboards.length,
+        artboards,
+        pages: Array.isArray(merged.pages) && merged.pages.length ? merged.pages : base.pages,
+        tokens: isPlainObject(merged.tokens) ? merged.tokens : { items: (doc.tokens || []).map(paperTokenSummary) },
+        components,
+        ...(components.length ? { guides: merged.guides ?? ['components/using'] } : {}),
+        workingNodes: [...state.workingNodes]
+      };
+      return okResult(normalized);
     }
 
     if (name === 'get_node_info') {
@@ -1391,8 +1557,17 @@ export function createMcpDispatcher(adapter = {}) {
       });
     }
 
+    const rejectAllMissing = (key) => (result) => {
+      if (isPlainObject(result) && Array.isArray(result[key]) && result[key].length === 0
+        && Array.isArray(result.notFound) && result.notFound.length > 0) {
+        throw new Error(`Node not found: ${result.notFound.join(', ')}`);
+      }
+      return undefined;
+    };
+
     if (name === 'get_children') {
       return viaHook(['getChildren', 'get_children'], args, {
+        done: rejectAllMissing('parents'),
         fallback: () => readEach(args.nodeIds, 'parents', (id) => {
           const target = layers.target(id);
           return target && { nodeId: id, pageId: target.page.id, children: layersOf(target.node).map((node) => layers.describe({ page: target.page, node })) };
@@ -1403,6 +1578,7 @@ export function createMcpDispatcher(adapter = {}) {
     if (name === 'get_tree_summary') {
       const depth = Math.max(0, Math.min(10, args.depth ?? 3));
       return viaHook(['getTreeSummary', 'get_tree_summary'], args, {
+        done: rejectAllMissing('summaries'),
         fallback: () => readEach(args.nodeIds, 'summaries', (id) => { const target = layers.target(id); return target && layers.summary(target, depth); })
       });
     }
@@ -1428,9 +1604,38 @@ export function createMcpDispatcher(adapter = {}) {
     }
 
     if (name === 'get_computed_styles') {
-      return viaHook(['getComputedStyles', 'get_computed_styles', 'getStyles'], args, {
-        fallback: () => readEach(args.nodeIds, 'nodes', (id) => { const found = layers.lookup(id); return found && { nodeId: id, styles: layers.styles(found) }; })
+      const styleResult = viaHook(['getComputedStyles', 'get_computed_styles', 'getStyles'], args, {
+        fallback: () => {
+          const found = [];
+          const notFound = [];
+          const styles = {};
+          for (const id of uniqueIds(args.nodeIds)) {
+            const target = layers.lookup(id);
+            if (target) {
+              const entry = { nodeId: id, styles: layers.styles(target) };
+              found.push(entry);
+              styles[id] = entry.styles;
+            } else {
+              notFound.push(id);
+              styles[id] = null;
+            }
+          }
+          return { ok: true, nodes: found, notFound, styles };
+        }
       });
+      if (!styleResult.isError) {
+        try {
+          const parsed = JSON.parse(styleResult.content?.[0]?.text ?? '');
+          if (isPlainObject(parsed) && !isPlainObject(parsed.styles) && Array.isArray(parsed.nodes)) {
+            const styles = {};
+            const nodesById = new Map(parsed.nodes.map((node) => [node.nodeId, node.styles]));
+            for (const id of uniqueIds(args.nodeIds)) styles[id] = nodesById.get(id) ?? null;
+            parsed.styles = styles;
+            styleResult.content[0].text = JSON.stringify(parsed, null, 2);
+          }
+        } catch { /* non-JSON text stays untouched */ }
+      }
+      return styleResult;
     }
 
     if (name === 'get_fill_image') {
@@ -1500,7 +1705,10 @@ export function createMcpDispatcher(adapter = {}) {
       return viaHook(['setTextContent', 'set_text_content', 'setText'], args, {
         edits: true,
         done: () => touch(args.updates.map((update) => update.nodeId)),
-        fallback: () => ({ ok: true, updated: args.updates.map(({ nodeId, html }) => layers.setText(nodeId, html)) })
+        fallback: () => ({
+          ok: true,
+          updated: args.updates.map((update) => layers.setText(update.nodeId, update.html !== undefined ? update.html : update.textContent))
+        })
       });
     }
 
@@ -1735,14 +1943,35 @@ export function createMcpDispatcher(adapter = {}) {
 
     /* ── Tokens ─────────────────────────────────────────────────────── */
 
-    if (name === 'get_tokens') return okResult(doc.getTokens({ format: args.format || 'json', types: args.types, namePattern: args.namePattern }));
+    if (name === 'get_tokens') {
+      const format = args.format || 'json';
+      const result = doc.getTokens({ format, types: args.types, namePattern: args.namePattern });
+      if (format !== 'json') return okResult(result);
+      const items = (Array.isArray(result) ? result : []).map((token) => ({
+        name: token.name,
+        type: token.type,
+        value: token.value,
+        ...(token.description ? { description: token.description } : {})
+      }));
+      return okResult({ ok: true, tokens: items });
+    }
 
     if (name === 'create_tokens') {
       const blank = args.tokens.findIndex((token) => typeof token.value === 'string' && !token.value.trim());
       if (blank !== -1) return fail(`Argument "tokens[${blank}].value" must not be empty.`);
-      const created = doc.createTokens(args.tokens);
+      const created = [];
+      const results = [];
+      for (const token of args.tokens) {
+        try {
+          const [made] = doc.createTokens([token]);
+          created.push(made);
+          results.push({ name: made.name, result: 'created' });
+        } catch (err) {
+          results.push({ result: 'error', message: err?.message ?? String(err) });
+        }
+      }
       tell(tokenChanges, { action: 'create', tokens: created });
-      return okResult({ ok: true, created, tokens: doc.getTokens({ format: 'json' }) });
+      return okResult({ ok: true, tokens: results, count: results.length, created, allTokens: doc.getTokens({ format: 'json' }) });
     }
 
     if (name === 'set_tokens') {
@@ -1755,23 +1984,46 @@ export function createMcpDispatcher(adapter = {}) {
         if (token.newName) known.add(token.newName);
       }
       const result = doc.setTokens(args.tokens);
+      const results = args.tokens.map((token) => (
+        token.delete
+          ? { name: token.name, result: 'deleted' }
+          : { name: token.newName || token.name, result: 'updated' }
+      ));
       tell(tokenChanges, { action: 'set', updates: args.tokens });
-      return okResult({ ok: true, ...result });
+      return okResult({ ok: true, ...result, tokens: results, count: results.length, allTokens: result.tokens });
     }
 
     /* ── Comments ───────────────────────────────────────────────────── */
 
-    if (name === 'list_comment_threads') return okResult(doc.listCommentThreads(args));
+    if (name === 'list_comment_threads') {
+      const page = doc.listCommentThreadsPage(args);
+      const previewLength = args.previewLength ?? 240;
+      const commentThreads = page.threads.map((thread) => doc.commentThreadSummary(thread, previewLength));
+      return okResult({
+        ok: true,
+        commentThreads,
+        threads: commentThreads,
+        count: page.count,
+        offset: page.offset,
+        ...(page.truncated ? {
+          truncated: true,
+          truncatedMessage: `Showing ${commentThreads.length} of ${page.count} matching comment threads. Increase offset to see more.`
+        } : {})
+      });
+    }
 
-    if (name === 'list_comment_thread_authors') return okResult(doc.listCommentThreadAuthors(args));
+    if (name === 'list_comment_thread_authors') {
+      const authors = doc.listCommentThreadAuthors(args);
+      return okResult({ ok: true, authors, count: authors.length });
+    }
 
     if (name === 'get_comment_thread' || name === 'set_comment_thread_status') {
       const id = args.commentThreadId.trim();
       const thread = doc.getCommentThread(id);
       if (!thread) return fail(`Comment thread not found: ${id}`);
-      if (name === 'get_comment_thread') return okResult(thread);
+      if (name === 'get_comment_thread') return okResult(doc.commentThreadDetail(thread));
       doc.setCommentThreadStatus(id, args.status);
-      return okResult({ ok: true, commentThreadId: thread.id, status: thread.status, thread });
+      return okResult({ ok: true, commentThreadId: thread.id, status: thread.status });
     }
 
     /* ── Resources ──────────────────────────────────────────────────── */

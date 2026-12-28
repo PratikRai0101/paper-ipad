@@ -182,7 +182,12 @@ function shorthand(values) {
  * Everything needed to redraw a layer, as [CSS property, value] pairs. Shared by the Tailwind, CSS and MCP output so they agree.
  * Text styles are only listed where they differ from the parent, because children inherit them.
  */
-export function styleDeclarations(el, isRoot) {
+export function styleDeclarations(el, isRoot, options = {}) {
+  if (isRoot && typeof isRoot === 'object') {
+    options = isRoot;
+    isRoot = true;
+  }
+  const { includeRootPositioning = false } = options || {};
   const cs = getComputedStyle(el);
   const inline = el.style;
   const authored = (prop) => inline?.getPropertyValue?.(prop) || '';
@@ -192,8 +197,13 @@ export function styleDeclarations(el, isRoot) {
   };
 
   // A root's own place on the canvas means nothing in someone's code. It only has to anchor its children.
-  if (isRoot) add('position', cs.position && cs.position !== 'static' ? 'relative' : null);
-  else {
+  if (isRoot) {
+    if (includeRootPositioning) {
+      add('position', cs.position, 'static');
+      for (const side of ['left', 'top', 'right', 'bottom']) add(side, authored(side), 'auto');
+      add('z-index', cs.zIndex, 'auto');
+    } else add('position', cs.position && cs.position !== 'static' ? 'relative' : null);
+  } else {
     add('position', cs.position, 'static');
     for (const side of ['left', 'top', 'right', 'bottom']) add(side, authored(side), 'auto');
     add('z-index', cs.zIndex, 'auto');
@@ -325,10 +335,10 @@ function tailwindClasses([prop, value]) {
 export const camel = (prop) => prop.replace(/^-/, '').replace(/[-:]([a-z])/g, (_, c) => c.toUpperCase());
 
 /** Image URLs are too long and too fragile for class names, so they go in the style prop with anything else that can't be one */
-function jsxStyling(el, isRoot) {
+function jsxStyling(el, isRoot, options = {}) {
   const classes = [];
   const style = [];
-  for (const decl of styleDeclarations(el, isRoot)) {
+  for (const decl of styleDeclarations(el, isRoot, options)) {
     if (/url\(|[<>`{}]/.test(decl[1])) style.push(`${camel(decl[0])}: ${JSON.stringify(decl[1])}`);
     else classes.push(...tailwindClasses(decl));
   }
@@ -368,11 +378,11 @@ function htmlAttributes(el) {
 
 const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'meta', 'link', 'source', 'area', 'base', 'col', 'embed', 'param', 'track', 'wbr']);
 
-function serializeJsxNode(el, depth = 0) {
+function serializeJsxNode(el, depth = 0, options = {}) {
   const pad = '  '.repeat(depth);
   const isSvg = el.namespaceURI === SVG_NS;
   const tag = isSvg ? el.localName : el.tagName.toLowerCase();
-  const attrs = isSvg ? svgAttributes(el) : [...jsxStyling(el, depth === 0), ...htmlAttributes(el)];
+  const attrs = isSvg ? svgAttributes(el) : [...jsxStyling(el, depth === 0, options), ...htmlAttributes(el)];
   const attrStr = attrs.length ? ` ${attrs.join(' ')}` : '';
 
   if (VOID_TAGS.has(tag)) {
@@ -410,7 +420,7 @@ function serializeJsxNode(el, depth = 0) {
         parts.push(`${pad}  ${prefix}${escapeJsxText(core)}${suffix}`);
       }
     } else if (node.nodeType === 1) {
-      parts.push(serializeJsxNode(node, depth + 1));
+      parts.push(serializeJsxNode(node, depth + 1, options));
     }
   }
 
@@ -423,7 +433,7 @@ function serializeJsxNode(el, depth = 0) {
   return `${pad}<${tag}${attrStr}>\n${parts.join('\n')}\n${pad}</${tag}>`;
 }
 
-export function serializeCode(el, mode = 'tailwind') {
+export function serializeCode(el, mode = 'tailwind', options = {}) {
   if (!el) return '// Select any frame, component, or shader on the canvas.';
   const cs = getComputedStyle(el);
   const tag = el.tagName.toLowerCase();
@@ -433,7 +443,7 @@ export function serializeCode(el, mode = 'tailwind') {
     return [
       `/* ${label.replace(/\*\//g, '')} */`,
       `.${(el.dataset.nodeId || 'node').replace(/[^a-z0-9-_]/gi, '')} {`,
-      ...styleDeclarations(el, true).map(([prop, value]) => `  ${prop}: ${value};`),
+      ...styleDeclarations(el, true, options).map(([prop, value]) => `  ${prop}: ${value};`),
       cssColor(cs.backgroundColor) ? `  /* Fill in OKLCH: ${rgbToOklchLabel(cs.backgroundColor)} */` : null,
       `}`
     ].filter(Boolean).join('\n');
@@ -447,7 +457,7 @@ export function serializeCode(el, mode = 'tailwind') {
       component: el.dataset.component === 'true',
       shader: el.dataset.shader || null,
       rect: { width: el.offsetWidth, height: el.offsetHeight },
-      styles: Object.fromEntries(styleDeclarations(el, true).map(([prop, value]) => [camel(prop), value]))
+      styles: Object.fromEntries(styleDeclarations(el, true, options).map(([prop, value]) => [camel(prop), value]))
     }, null, 2);
   }
 
@@ -471,5 +481,5 @@ export function serializeCode(el, mode = 'tailwind') {
     return `<!doctype html>\n<!-- Plain .html source for ${label.replace(/--/g, '')} -->\n${baseStyle}\n${source}`;
   }
 
-  return serializeJsxNode(el, 0);
+  return serializeJsxNode(el, 0, options);
 }

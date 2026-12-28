@@ -186,6 +186,45 @@ function slugify(value) {
     .toLowerCase() || 'component';
 }
 
+/** Paper Desktop writes `import Card from 'paper:components/card'` above JSX. Those lines are not layers. */
+const LEADING_JS_TRIVIA = /^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
+
+function stripPaperComponentImports(source) {
+  const original = String(source ?? '');
+  let rest = original;
+  const aliases = {};
+  let found = false;
+  for (;;) {
+    const trivia = rest.match(LEADING_JS_TRIVIA)?.[0] ?? '';
+    const afterTrivia = rest.slice(trivia.length);
+    const match = afterTrivia.match(/^import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])paper:components\/([^'"]+)\2\s*;*/);
+    if (!match) break;
+    aliases[match[1]] = match[3].trim();
+    rest = afterTrivia.slice(match[0].length);
+    found = true;
+  }
+  if (!found) return { source: original, aliases };
+  return { source: rest.replace(LEADING_JS_TRIVIA, ''), aliases };
+}
+
+/** Binds imported names to the registered component with that id, or that slugified name. */
+function applyPaperComponentImports(components, aliases) {
+  if (!components || !aliases) return components;
+  const defs = [...new Set(components.values())];
+  for (const [alias, rawTarget] of Object.entries(aliases)) {
+    if (!/^[A-Za-z_$][\w$]*$/.test(alias)) continue;
+    const target = String(rawTarget ?? '').trim();
+    if (!target) continue;
+    const lower = target.toLowerCase();
+    const def = defs.find((item) => String(item.id || '').toLowerCase() === lower || slugify(item.name) === lower)
+      || lookupComponent(components, target);
+    if (!def) continue;
+    components.set(alias, def);
+    components.set(alias.toLowerCase(), def);
+  }
+  return components;
+}
+
 /* ─────────────────────────── JSX / HTML parser ─────────────────────────── */
 
 function skipWs(src, i) {
@@ -495,7 +534,11 @@ function parseNodesInternal(source, options = {}) {
  * @returns {{ type: 'root', children: Array<object> }}
  */
 export function parseJsxToAst(source, options = {}) {
-  return parseNodesInternal(source, options);
+  const { source: stripped, aliases } = stripPaperComponentImports(source);
+  const ast = parseNodesInternal(stripped, options);
+  const merged = { ...(options.imports && typeof options.imports === 'object' ? options.imports : {}), ...aliases };
+  if (Object.keys(merged).length) ast.imports = merged;
+  return ast;
 }
 
 /* ─────────────────────────── static expression evaluator ─────────────────────────── */
@@ -2132,6 +2175,9 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
     : (template.declarations || []);
   const templateCtx = {
     ...ctx,
+    components: template.ast?.imports && Object.keys(template.ast.imports).length
+      ? applyPaperComponentImports(new Map(ctx.components || []), template.ast.imports)
+      : ctx.components,
     props: mergedProps,
     locals: ctx.locals || {},
     depth: (ctx.depth || 0) + 1,
@@ -2158,6 +2204,9 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
   });
   templateCtx.locals = moduleLocals;
 
+  const templateComponents = template.ast?.imports && Object.keys(template.ast.imports).length
+    ? applyPaperComponentImports(new Map(ctx.components || []), template.ast.imports)
+    : ctx.components;
   const children = template.ast.children || [];
   const meaningful = children.filter((node) => !(node.type === 'text' && !String(node.value ?? '').trim()));
 
@@ -2167,7 +2216,7 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
     const rootLower = rootName.toLowerCase();
     const isSlotTag = rootLower === 'slot' || rootName === 'Slot';
     const isShaderTag = Boolean(SHADER_TAGS[rootName]) || rootName === 'PaperShader';
-    const isComponentTag = !isShaderTag && Boolean(lookupComponent(ctx.components, rootName));
+    const isComponentTag = !isShaderTag && Boolean(lookupComponent(templateComponents, rootName));
     const isUnknownUpper = !isShaderTag && !isComponentTag && /^[A-Z]/.test(rootName);
     if (!isSlotTag && !isShaderTag && !isComponentTag && !isUnknownUpper && !BLOCKED_TAGS.has(rootLower)) {
       return renderElementNode(root, templateCtx, { ...opts, extraAttrs: componentExtra });
@@ -2277,8 +2326,11 @@ function renderNodes(nodes, ctx, opts = {}) {
 export function jsxToSafeHtml(input, options = {}) {
   const ast = typeof input === 'string' ? parseJsxToAst(input) : input;
   if (!ast || typeof ast !== 'object') throw new JsxParseError('Expected JSX source or AST');
+  const components = normalizeComponentsCollection(options.components);
+  const imports = { ...(options.imports && typeof options.imports === 'object' ? options.imports : {}), ...(ast.imports && typeof ast.imports === 'object' ? ast.imports : {}) };
+  if (Object.keys(imports).length) applyPaperComponentImports(components, imports);
   const ctx = {
-    components: normalizeComponentsCollection(options.components),
+    components,
     props: options.props && typeof options.props === 'object' ? options.props : {},
     locals: options.locals && typeof options.locals === 'object' ? options.locals : {},
     vars: options.vars && typeof options.vars === 'object' ? options.vars : {},

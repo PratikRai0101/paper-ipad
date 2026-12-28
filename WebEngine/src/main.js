@@ -13,7 +13,7 @@ import { PaperDocument } from './document.js';
 import { rasterize } from './exporter.js';
 import { describeFill, fillLayers, formatShadow, gradientLayer, hexOf, keepAlpha, parseShadow, recolorFill, solidLayer } from './fills.js';
 import { McpAdapter, isAppVariable } from './mcp-adapter.js';
-import { getServerConfig } from './mcp-registry.js';
+import { getServerConfig, validateToolCall } from './mcp-registry.js';
 
 /** Folder a project name maps to on disk. Mirrors ProjectStore.sanitizedFolderName() so names can be compared like files. */
 function projectKey(name) {
@@ -68,6 +68,7 @@ class PaperApp {
     this._pendingRename = null;
     this._renameWaiters = [];
     this._opening = null;
+    this._pendingDeepLink = null;
     this.isNativeHost = Boolean(window.webkit?.messageHandlers?.paperNative);
     // Pages, components and comment threads live here. Layers live in the DOM and tokens in the scene; syncDocument() copies them over.
     this.document = new PaperDocument({ pages: DEFAULT_PAGES });
@@ -121,7 +122,98 @@ class PaperApp {
     } else {
       this.#restoreLocalFallback();
       this._allowAutoSave = true;
+      this.#applyUrlLink();
     }
+  }
+
+  /** Public target for paper:// deep links and ?project=…&page=…&node=… web links. */
+  openDeepLink(projectName = null, pageId = null, nodeId = null) {
+    let project = null;
+    let page = null;
+    let node = null;
+    if (arguments.length >= 3) {
+      project = projectName;
+      page = pageId;
+      node = nodeId;
+    } else if (arguments.length === 2) {
+      const first = projectName;
+      const looksLikePage = typeof first === 'string' && Boolean(this.document.getPage(first) || /^page\d+$/.test(first));
+      if (looksLikePage || first == null) { page = first; node = pageId; }
+      else { project = first; page = pageId; }
+    } else {
+      page = projectName;
+    }
+    const projectText = typeof project === 'string' ? project.trim() : '';
+    const pageText = typeof page === 'string' ? page.trim() : '';
+    const nodeText = typeof node === 'string' ? node.trim() : '';
+    if (projectText && projectKey(projectText) !== projectKey(this._lastSavedDocName)) {
+      if (this.isNativeHost) {
+        this._pendingDeepLink = { project: projectText, pageId: pageText, nodeId: nodeText };
+        this.#openProject(projectText);
+        return { ok: true, project: this._lastSavedDocName, page: this.activePage, selected: null, pending: true };
+      }
+      try {
+        const candidates = [
+          localStorage.getItem(`paperpad.project:${projectKey(projectText)}`),
+          localStorage.getItem('paperpad.lastProject')
+        ].filter(Boolean);
+        for (const raw of candidates) {
+          let data = null;
+          try { data = JSON.parse(raw); } catch {}
+          if (data && projectKey(data.name ?? data.fileName ?? '') === projectKey(projectText) && this.restoreProjectState(raw, projectText)) break;
+        }
+      } catch {}
+    }
+    return this.#focusDeepLink(pageText, nodeText);
+  }
+
+  /** Switches to the linked page, selects the linked layer, and brings it into view. */
+  #focusDeepLink(pageId = null, nodeId = null) {
+    this.#showEditor();
+    const page = typeof pageId === 'string' ? pageId.trim() : '';
+    if (page) {
+      const targetPage = this.document.getPage(page);
+      if (targetPage && !targetPage.divider && targetPage.id !== this.activePage) this.switchPage(targetPage.id);
+    }
+    let target = null;
+    const node = typeof nodeId === 'string' ? nodeId.trim() : '';
+    if (node) {
+      const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(node) : node.replace(/"/g, '\\"');
+      target = this.worldEl.querySelector(`[data-node-id="${esc}"]`);
+    }
+    if (target) {
+      this.scene.select(target);
+      const sr = this.stageEl.getBoundingClientRect();
+      const r = target.getBoundingClientRect();
+      if (sr.width > 40 && sr.height > 40 && r.width > 0 && r.height > 0) {
+        const cx = (r.left + r.width / 2 - sr.left - this.camera.tx) / this.camera.scale;
+        const cy = (r.top + r.height / 2 - sr.top - this.camera.ty) / this.camera.scale;
+        this.camera.tx = Math.round(sr.width / 2 - cx * this.camera.scale);
+        this.camera.ty = Math.round(sr.height / 2 - cy * this.camera.scale);
+        this.applyCamera();
+      }
+    }
+    this.tools.renderOverlay();
+    return { ok: true, project: this._lastSavedDocName, page: this.activePage, selected: target?.dataset?.nodeId || null };
+  }
+
+  #applyPendingDeepLink() {
+    const pending = this._pendingDeepLink;
+    if (!pending) return;
+    this._pendingDeepLink = null;
+    if (pending.project && projectKey(pending.project) !== projectKey(this._lastSavedDocName)) return;
+    this.#focusDeepLink(pending.pageId, pending.nodeId);
+  }
+
+  #applyUrlLink() {
+    if (this.isNativeHost || typeof window === 'undefined') return;
+    let params;
+    try { params = new URLSearchParams(window.location.search); } catch { return; }
+    const project = params.get('project');
+    const page = params.get('page');
+    const node = params.get('node');
+    if (!project && !page && !node) return;
+    this.openDeepLink(project, page, node);
   }
 
   #canSave() {
@@ -272,7 +364,10 @@ class PaperApp {
     // The folder is being moved: saving under the old name would recreate it. #settleRename() saves instead.
     if (this._pendingRename) return null;
     const snap = this.#buildSnapshot();
-    try { localStorage.setItem('paperpad.lastProject', snap.stateJSON); } catch {}
+    try {
+      localStorage.setItem('paperpad.lastProject', snap.stateJSON);
+      localStorage.setItem(`paperpad.project:${projectKey(snap.name)}`, snap.stateJSON);
+    } catch {}
     const sr = withThumbnail && this.#isEditorVisible() ? this.stageEl.getBoundingClientRect() : null;
     const rect = sr && sr.width > 80 && sr.height > 80 ? { x: sr.left, y: sr.top, w: sr.width, h: sr.height } : null;
     window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'saveProject', ...snap, rect });
@@ -424,6 +519,7 @@ class PaperApp {
   /** Nothing was loaded, so whatever project the canvas already held stays current and the user goes back to Home. */
   #openFailed(message) {
     this.#finishOpening();
+    this._pendingDeepLink = null;
     // At launch the canvas only holds the built-in demo, which must never be saved over a real "Barley"
     if (!this._allowAutoSave) this._lastSavedDocName = null;
     this._allowAutoSave = true;
@@ -1395,7 +1491,7 @@ class PaperApp {
     drop.innerHTML = colorToks.map((t) => `
       <button class="td-item" data-apply-token="${escapeHtml(t.cssVar)}">
         <span class="td-sw" style="background:${escapeHtml(t.value)}"></span>
-        <span>${escapeHtml(t.name.replace('color-', ''))}</span>
+        <span>${escapeHtml(t.name.replace(/^--(color-)?/, ''))}</span>
       </button>
     `).join('');
     drop.querySelectorAll('.td-item').forEach((b) => {
@@ -3520,6 +3616,7 @@ class PaperApp {
         this.#seedProject(name, opening?.templateKey, opening?.shaderId);
         this.#focusShader(opening?.shaderId);
         this.#saveCurrentProjectNow();
+        this.#applyPendingDeepLink();
       },
       openProjectFailed: (message) => this.#openFailed(message),
       camera: (tx, ty, scale) => {
@@ -3567,8 +3664,10 @@ class PaperApp {
         }
         this._allowAutoSave = true;
         this.#focusShader(opening?.shaderId);
+        this.#applyPendingDeepLink();
       },
       enableAutoSave: () => { this._allowAutoSave = true; },
+      saveNow: () => { this.#saveCurrentProjectNow(); return true; },
       insertImage: (dataURL) => {
         this.scene.insertImageDataURL(dataURL);
         this.showToast('Photo imported onto canvas');
@@ -3620,8 +3719,21 @@ class PaperApp {
         return true;
       },
       mcpGetServerConfig: () => getServerConfig(),
+      mcpValidateTool: (name, argsJSON) => {
+        let args = argsJSON ?? {};
+        if (typeof args === 'string') {
+          try { args = args.trim() ? JSON.parse(args) : {}; } catch { return 'Arguments are not valid JSON.'; }
+        }
+        if (!args || typeof args !== 'object' || Array.isArray(args)) return 'Arguments must be a JSON object.';
+        try {
+          return validateToolCall(String(name), args);
+        } catch (err) {
+          return err?.message || String(err);
+        }
+      },
       /** `argsJSON` is a JSON string or an object. Returns an MCP result, or a Promise of one when an image has to be drawn. */
       mcpCallTool: (sessionId, name, argsJSON) => this.agent.callTool(sessionId, name, argsJSON),
+      openDeepLink: (...args) => this.openDeepLink(...args),
       mcpRemoveSession: (sessionId) => {
         this.agent.removeSession(sessionId);
         return true;
