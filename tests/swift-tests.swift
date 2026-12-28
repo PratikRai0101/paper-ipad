@@ -197,6 +197,24 @@ func runLocalMCPServerTests() {
     let jPing = (try? JSONSerialization.jsonObject(with: dPing) as? [String: Any]) ?? [:]
     expect((jPing["id"] as? Int) == 7 && jPing["result"] != nil, "JSON-RPC ping response malformed")
 
+    // 5b. Streamable HTTP clients open GET /mcp for an event stream and must be told there isn't one, not handed JSON
+    let (sStream, _) = httpRequest(path: "/mcp", headers: ["Accept": "text/event-stream"])
+    expect(sStream == 405, "GET /mcp for an event stream expected 405, got \(sStream)")
+    let (sInfo, dInfo) = httpRequest(path: "/mcp")
+    expect(sInfo == 200 && String(data: dInfo, encoding: .utf8)?.contains("paper-for-ipad") == true, "GET /mcp discovery must keep working")
+
+    // 5c. initialize answers with the client's protocol version when supported, otherwise the newest one here
+    func negotiated(_ version: String) -> String? {
+        let body = Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"\#(version)"}}"#.utf8)
+        let (_, data) = httpRequest(path: "/mcp", method: "POST", headers: authHeaders, body: body)
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        return (json["result"] as? [String: Any])?["protocolVersion"] as? String
+    }
+    for (asked, expected) in [("2025-06-18", "2025-06-18"), ("2024-11-05", "2024-11-05"), ("2099-01-01", "2025-06-18")] {
+        let got = negotiated(asked)
+        expect(got == expected, "initialize for \(asked) expected \(expected), got \(got ?? "nothing")")
+    }
+
     // 6. Two same-second write_html calls without explicit ID get distinct IDs
     let writeBody = Data(#"{"name":"Card","html":"<div>Hi</div>"}"#.utf8)
     let (sW1, dW1) = httpRequest(path: "/mcp/write_html", method: "POST", headers: authHeaders, body: writeBody)

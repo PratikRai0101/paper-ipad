@@ -220,7 +220,14 @@ export async function launchBrowser() {
     if (msg.error) reject(new Error(msg.error.message));
     else resolve(msg.result);
   };
+  // Fail at once if Chrome goes away, instead of leaving every remaining test to wait for its timeout
+  const goneError = () => new Error('Chrome closed unexpectedly');
+  ws.onclose = () => {
+    for (const { reject } of pending.values()) reject(goneError());
+    pending.clear();
+  };
   const send = (method, params = {}, sessionId = undefined) => new Promise((resolve, reject) => {
+    if (ws.readyState !== WebSocket.OPEN) { reject(goneError()); return; }
     nextId += 1;
     pending.set(nextId, { resolve, reject });
     ws.send(JSON.stringify({ id: nextId, method, params, sessionId }));

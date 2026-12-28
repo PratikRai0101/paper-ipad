@@ -94,9 +94,12 @@ final class LocalMCPServer {
         isListening = false
     }
 
-    private func sendJSON(_ connection: NWConnection, status: String = "200 OK", body: String) {
+    /// MCP versions this server follows, newest first. 2025-03-26 is left out because it requires request batches.
+    private static let protocolVersions = ["2025-06-18", "2024-11-05"]
+
+    private func sendJSON(_ connection: NWConnection, status: String = "200 OK", extraHeaders: [String] = [], body: String) {
         let bodyData = Data(body.utf8)
-        let headers = [
+        let headers = ([
             "HTTP/1.1 \(status)",
             "Content-Type: application/json",
             "Mcp-Session-Id: \(mcpSessionId)",
@@ -104,7 +107,7 @@ final class LocalMCPServer {
             "Access-Control-Allow-Headers: Content-Type, Accept, Authorization, Mcp-Session-Id",
             "Content-Length: \(bodyData.count)",
             "Connection: close"
-        ].joined(separator: "\r\n") + "\r\n\r\n"
+        ] + extraHeaders).joined(separator: "\r\n") + "\r\n\r\n"
         var packet = Data(headers.utf8)
         packet.append(bodyData)
         connection.send(content: packet, completion: .contentProcessed { _ in
@@ -308,6 +311,11 @@ final class LocalMCPServer {
 
         // Exact discovery match ONLY (never shadows /mcp/tree or /mcp/selection!)
         if method == "GET" && (path == "/mcp" || path == "/mcp/") {
+            // MCP clients ask here for a server event stream. There isn't one, and the spec's answer for that is 405.
+            if headers["accept"]?.lowercased().contains("text/event-stream") == true {
+                sendJSON(connection, status: "405 Method Not Allowed", extraHeaders: ["Allow: POST, OPTIONS"], body: #"{"ok":false,"error":"No event stream here. Send JSON-RPC with POST"}"#)
+                return
+            }
             sendJSON(connection, body: #"{"name":"paper-for-ipad","protocol":"mcp-streamable-http","jsonrpc":"2.0","auth":"bearer","endpoint":"/mcp","tools":["paper_get_tree","paper_get_selection","paper_write_html","paper_update_styles","paper_apply_shader"]}"#)
             return
         }
@@ -446,11 +454,13 @@ final class LocalMCPServer {
 
         switch method {
         case "initialize":
+            let asked = params["protocolVersion"] as? String ?? ""
+            let version = Self.protocolVersions.contains(asked) ? asked : Self.protocolVersions[0]
             let res: [String: Any] = [
                 "jsonrpc": "2.0",
                 "id": id,
                 "result": [
-                    "protocolVersion": "2024-11-05",
+                    "protocolVersion": version,
                     "capabilities": ["tools": [:]],
                     "serverInfo": ["name": "paper-for-ipad", "version": "1.0.0"]
                 ]

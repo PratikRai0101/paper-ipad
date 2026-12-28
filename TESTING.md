@@ -25,7 +25,7 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 - **Artboard Tool** *(4th icon down — dashed corners)*: Drag on empty grey canvas to draw a new Paper Artboard.
 - **Frame Tool** *(5th icon down — square)*: Drag inside an artboard (or on empty canvas) to insert a nested Flexbox container.
 - **Text Tool (`Aa`) & Inline Editing:** Tap anywhere with the `Aa` tool to place a text layer and type immediately—or **double-tap any existing text** (like `"Writing that feels like thinking."`) in Select mode to edit it directly on the canvas.
-- **Comment Tool** *(speech bubble with `+`)*: Tap on any card to drop a numbered **Comment Pin**. Type a note (e.g., *"fluted glass and dark card"*) and tap **Apply with MCP** to execute it live on that card.
+- **Comment Tool** *(speech bubble with `+`)*: Tap on any card to drop a numbered **Comment Pin**. Type a note (e.g., *"fluted glass and dark card"*) and tap **Apply** to execute it live on that card.
 - **Import Photo Tool** *(landscape photo icon)*: Opens iPadOS’s native Photo Library picker (`PHPicker`) and drops the chosen photo directly into your selected artboard (or as a new Photo Frame).
 - **Paste HTML / SVG Tool** *(clipboard icon)*: Copies any `<svg>`, HTML snippet, or text from your iPad clipboard directly onto the canvas as editable layers.
 - **Duplicate (`Dup`) & Draggable Modifier Bar:** Grab the **6-dot grip** at the top of the floating `Lock / Dup / MCP / Wheel / Undo / Redo` bar to move it anywhere on screen. Tap **Dup** to clone the selected element or artboard.

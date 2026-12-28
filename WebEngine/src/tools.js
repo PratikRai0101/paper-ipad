@@ -24,6 +24,7 @@ export const RADIAL_ACTIONS = [
   { id: 'comment', label: 'Note' },
   { id: 'hand', label: 'Hand' }
 ];
+const QUICK_ACTION_HINTS = 'glass, metal, mesh, grain, dither, CMYK, god rays, texture, grid, compact, dark, rounded';
 const DEFAULT_RADIAL_SLOTS = ['select', 'sketch', 'shader', 'undo', 'redo', 'agent'];
 
 export class PencilTools {
@@ -960,12 +961,14 @@ export class PencilTools {
   }
 
   /** Executes a local keyword quick-action mutation with real measured duration */
+  /** Runs a built-in quick action on the target. No model involved: it looks for the words below. Returns whether anything changed. */
   runAgentPrompt(promptText) {
     const target = this.lassoTarget || this.app.scene.selectedEl;
-    if (!target || !promptText.trim()) return;
+    if (!target || !promptText.trim()) return false;
     const t0 = performance.now();
     const p = promptText.toLowerCase();
-    this.app.scene.snapshot();
+    // Whole words, so "gray" isn't "ray" and "background" isn't "round". Endings like "rays" and "tighter" still count.
+    const says = (...words) => new RegExp(`\\b(${words.join('|')})`).test(p);
 
     const traceCard = document.getElementById('mcpTraceCard');
     const traceHead = traceCard?.querySelector('.mcp-trace-head span');
@@ -974,58 +977,59 @@ export class PencilTools {
     if (traceHead) traceHead.textContent = 'LOCAL QUICK ACTION';
     const label = target.dataset.label || target.dataset.nodeId;
     const steps = [];
+    const edits = [];
+    const shade = (...args) => edits.push(() => this.app.scene.applyShaderToNode(target, ...args, true));
+    const restyle = (styles) => edits.push(() => Object.assign(target.style, styles));
 
-    if (p.includes('fluted') || p.includes('glass')) {
-      this.app.scene.applyShaderToNode(target, 'fluted-glass', 132, 58, true);
+    if (says('fluted', 'glass')) {
+      shade('fluted-glass', 132, 58);
       steps.push(`✓ apply_shader("fluted-glass", { angle: 132 })`);
-    } else if (p.includes('metal') || p.includes('chrome')) {
-      this.app.scene.applyShaderToNode(target, 'liquid-metal', 45, 65, true);
+    } else if (says('metal', 'chrome')) {
+      shade('liquid-metal', 45, 65);
       steps.push(`✓ apply_shader("liquid-metal", { angle: 45 })`);
-    } else if (p.includes('cmyk')) {
-      this.app.scene.applyShaderToNode(target, 'halftone-cmyk', 90, 55, true);
+    } else if (says('cmyk')) {
+      shade('halftone-cmyk', 90, 55);
       steps.push(`✓ apply_shader("halftone-cmyk")`);
-    } else if (p.includes('dither') || p.includes('halftone')) {
-      this.app.scene.applyShaderToNode(target, 'halftone-dither', 90, 55, true);
+    } else if (says('dither', 'halftone')) {
+      shade('halftone-dither', 90, 55);
       steps.push(`✓ apply_shader("halftone-dither")`);
-    } else if (p.includes('grain')) {
-      this.app.scene.applyShaderToNode(target, 'grain-gradient', 120, 52, true);
+    } else if (says('grain')) {
+      shade('grain-gradient', 120, 52);
       steps.push(`✓ apply_shader("grain-gradient")`);
-    } else if (p.includes('god') || p.includes('ray')) {
-      this.app.scene.applyShaderToNode(target, 'god-rays', 110, 58, true);
+    } else if (says('god ?ray', 'rays?\\b')) {
+      shade('god-rays', 110, 58);
       steps.push(`✓ apply_shader("god-rays")`);
-    } else if (p.includes('paper') || p.includes('texture')) {
-      this.app.scene.applyShaderToNode(target, 'paper-texture', 45, 50, true);
+    } else if (says('paper', 'texture')) {
+      shade('paper-texture', 45, 50);
       steps.push(`✓ apply_shader("paper-texture")`);
-    } else if (p.includes('mesh') || p.includes('gradient')) {
-      this.app.scene.applyShaderToNode(target, 'mesh-gradient', 110, 50, true);
+    } else if (says('mesh', 'gradient')) {
+      shade('mesh-gradient', 110, 50);
       steps.push(`✓ apply_shader("mesh-gradient")`);
     }
 
-    if (p.includes('3-col') || p.includes('bento') || p.includes('grid')) {
-      target.style.display = 'grid';
-      target.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
-      target.style.gap = '12px';
+    if (says('3-col', 'bento', 'grid')) {
+      restyle({ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '12px' });
       steps.push(`✓ update_styles({ display: "grid", cols: 3, gap: "12px" })`);
     }
-    if (p.includes('tight') || p.includes('compact')) {
-      target.style.gap = '6px';
-      target.style.padding = '10px';
+    if (says('tight', 'compact')) {
+      restyle({ gap: '6px', padding: '10px' });
       steps.push(`✓ update_styles({ gap: "6px", padding: "10px" })`);
     }
-    if (p.includes('dark')) {
-      target.style.backgroundColor = '#18181A';
-      target.style.color = '#EFEFE4';
+    if (says('dark')) {
+      restyle({ backgroundColor: '#18181A', color: '#EFEFE4' });
       steps.push(`✓ update_styles({ bg: "#18181A", color: "#EFEFE4" })`);
     }
-    if (p.includes('round') || p.includes('pill')) {
-      target.style.borderRadius = '24px';
+    if (says('round', 'pill')) {
+      restyle({ borderRadius: '24px' });
       steps.push(`✓ update_styles({ borderRadius: "24px" })`);
     }
-    if (!steps.length) {
-      target.style.gap = '12px';
-      target.style.borderRadius = '18px';
-      steps.push(`✓ update_styles({ gap: "12px", borderRadius: "18px" })`);
+    if (!edits.length) {
+      traceLines.innerHTML = `<div>Nothing changed. No quick action matches that.</div>
+        <div>Try: ${QUICK_ACTION_HINTS}</div>`;
+      return false;
     }
+    this.app.scene.snapshot();
+    edits.forEach((edit) => edit());
 
     const elapsedMs = (performance.now() - t0).toFixed(1);
     steps.unshift(`✓ target("${label}") · ${elapsedMs}ms`);
@@ -1033,6 +1037,7 @@ export class PencilTools {
     document.getElementById('agentPromptBar').classList.add('hidden');
     this.app.onSceneMutated();
     this.emitAudio('commit');
+    return true;
   }
 
   /** Renders selection handles, 3D Z-Depth X-Ray guides, and live ink strokes */

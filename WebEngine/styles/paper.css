@@ -674,7 +674,25 @@ button, input, select { font-family: inherit; }
   border: 1px solid rgba(128, 128, 128, 0.28);
   flex-shrink: 0;
 }
-.tok-val { margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--c-ink-3); }
+.tok-name { white-space: nowrap; }
+input.tok-swatch { padding: 0; appearance: none; -webkit-appearance: none; background: none; overflow: hidden; cursor: pointer; }
+input.tok-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+input.tok-swatch::-webkit-color-swatch { border: 0; border-radius: 0; }
+.tok-val {
+  margin-left: auto;
+  width: 84px;
+  min-width: 0;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--c-ink-3);
+}
+.tok-val:focus { outline: 1px solid var(--c-ink-3); color: var(--c-ink); }
+.native-ipad #btnCopyLink { display: none; } /* The page address only means something inside the app */
 
 .left-footer {
   height: 34px;

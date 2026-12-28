@@ -182,7 +182,7 @@ python3 -m http.server 8080 --directory WebEngine
 
 ## Tests
 
-CI runs all three suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-15`):
+CI runs all four suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-15`):
 
 ```bash
 # Codegen, OKLCH, URL sanitizer, and JSX unit tests
@@ -190,6 +190,9 @@ node --test tests/engine.test.mjs
 
 # End-to-end save, rename, agent-edit, shader, and SVG flows in headless Chrome
 node --test tests/project-flow.test.mjs
+
+# Inspector, tokens, paste, shortcuts, gestures, and code export in headless Chrome
+node --test tests/editor-flow.test.mjs
 
 # Native ProjectStore and live LocalMCPServer HTTP/1.1 tests (macOS)
 swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests

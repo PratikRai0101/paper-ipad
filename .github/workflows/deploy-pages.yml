@@ -35,6 +35,8 @@ jobs:
           node --test tests/engine.test.mjs
       - name: Run save, rename, agent-edit, shader & SVG tests in Chrome
         run: node --test tests/project-flow.test.mjs
+      - name: Run inspector, token, paste, gesture & export tests in Chrome
+        run: node --test tests/editor-flow.test.mjs
 
   swift-tests:
     runs-on: macos-15

@@ -181,6 +181,7 @@ export class PaperScene {
     this.undoStack = [];
     this.redoStack = [];
     this.beforeSerialize = null; // Lets live gestures write their latest values into the DOM first
+    this.viewCenter = null; // Where the user is looking, in canvas coordinates
     this.beforeHistoryStep = null; // Lets an unfinished gesture become its own undo step first
     this.applyTokenVars();
   }
@@ -206,9 +207,24 @@ export class PaperScene {
       letterSpacing: { group: 'Typography', name: `tracking-tight`, value: '-0.03em', type: 'letterSpacing' }
     };
     const p = presets[kind] || presets.color;
-    this.tokens.push({ ...p, cssVar: `--tok-${p.name}` });
+    const taken = new Set(this.tokens.map((t) => t.cssVar));
+    let name = p.name;
+    for (let n = 2; taken.has(`--tok-${name}`); n += 1) name = `${p.name}-${n}`;
+    this.tokens.push({ ...p, name, cssVar: `--tok-${name}` });
     this.applyTokenVars();
     this.onChange('tokens');
+  }
+
+  /** Changes a token everywhere it is used. Returns false, changing nothing, when the value doesn't fit the token's type. */
+  setTokenValue(cssVar, rawValue) {
+    const token = this.tokens.find((t) => t.cssVar === cssVar);
+    const value = String(rawValue ?? '').trim();
+    const property = { color: 'color', radius: 'border-radius', spacing: 'padding', fontSize: 'font-size', letterSpacing: 'letter-spacing' }[token?.type];
+    if (!property || !value || !CSS.supports(property, value)) return false;
+    token.value = value;
+    this.applyTokenVars();
+    this.onChange('tokens');
+    return true;
   }
 
   clearHistory() {
@@ -241,15 +257,21 @@ export class PaperScene {
     this.redoStack.length = 0;
   }
 
+  /** Swaps the canvas for a history step, keeping the same layer selected when it still exists */
+  #loadHistoryStep(html) {
+    const selectedId = this.selectedEl?.dataset.nodeId;
+    this.worldEl.innerHTML = html;
+    this.shaderEngine.pruneDisconnected();
+    this.#hydrateCanvases();
+    this.syncUidCounter();
+    this.select((selectedId && this.worldEl.querySelector(`[data-node-id="${CSS.escape(selectedId)}"]`)) || this.worldEl.querySelector('.paper-artboard'));
+  }
+
   undo() {
     this.beforeHistoryStep?.();
     if (!this.undoStack.length) return false;
     this.redoStack.push(this.worldEl.innerHTML);
-    this.worldEl.innerHTML = this.undoStack.pop();
-    this.shaderEngine.pruneDisconnected();
-    this.#hydrateCanvases();
-    this.syncUidCounter();
-    this.select(this.worldEl.querySelector('.paper-artboard'));
+    this.#loadHistoryStep(this.undoStack.pop());
     this.onChange('undo');
     return true;
   }
@@ -258,11 +280,7 @@ export class PaperScene {
     if (!this.redoStack.length) return false;
     this.beforeHistoryStep?.({ discard: true }); // Committing a new step here would wipe the redo stack
     this.undoStack.push(this.worldEl.innerHTML);
-    this.worldEl.innerHTML = this.redoStack.pop();
-    this.shaderEngine.pruneDisconnected();
-    this.#hydrateCanvases();
-    this.syncUidCounter();
-    this.select(this.worldEl.querySelector('.paper-artboard'));
+    this.#loadHistoryStep(this.redoStack.pop());
     this.onChange('redo');
     return true;
   }
@@ -464,11 +482,19 @@ export class PaperScene {
     return ab;
   }
 
+  /** Top left for something about `w` × `h` in the middle of the view, stepped aside from anything already exactly there */
+  #spotInView(w, h) {
+    const center = this.viewCenter?.() || { x: 300, y: 240 };
+    let x = Math.round(center.x - w / 2);
+    let y = Math.round(center.y - h / 2);
+    const taken = new Set([...this.worldEl.children].map((el) => `${parseFloat(el.style.left)},${parseFloat(el.style.top)}`));
+    while (taken.has(`${x},${y}`)) { x += 24; y += 24; }
+    return { x, y };
+  }
+
   insertComponent(kind) {
     this.snapshot();
-    const count = this.worldEl.querySelectorAll('.paper-artboard').length;
-    const x = 120 + (count % 4) * 260;
-    const y = 440 + Math.floor(count / 4) * 220;
+    const { x, y } = this.#spotInView(240, 160);
     let node;
     if (kind === 'plant-card') {
       node = this.#createArtboard({
@@ -538,14 +564,20 @@ export class PaperScene {
       this.worldEl.appendChild(ab);
     }
     const labelEl = ab.querySelector(':scope > .ab-label');
-    ab.innerHTML = '';
-    if (labelEl) ab.appendChild(labelEl);
+    if (name) {
+      ab.dataset.label = name;
+      if (labelEl) labelEl.textContent = ab.dataset.component === 'true' ? `◇ ${name}` : name;
+    }
+    // The shader is the artboard's fill, not its content, so it stays
+    const shaderCanvas = ab.dataset.shader ? ab.querySelector(':scope > canvas.paper-gl-canvas') : null;
+    ab.replaceChildren(...[shaderCanvas, labelEl].filter(Boolean));
     const wrap = document.createElement('div');
     wrap.dataset.nodeId = `${id}-body`;
     wrap.dataset.label = 'MCP Content';
     wrap.style.display = 'flex';
     wrap.style.flexDirection = 'column';
     wrap.style.gap = '10px';
+    if (shaderCanvas) { wrap.style.position = 'relative'; wrap.style.zIndex = '1'; }
     wrap.innerHTML = this.sanitizeHtml(htmlString);
     ab.appendChild(wrap);
     this.#hydrateCanvases();
@@ -750,7 +782,7 @@ export class PaperScene {
           <button class="p-mini-btn" data-close-comment>×</button>
         </div>
         <div class="comment-history"></div>
-        <textarea placeholder="Write a comment or MCP instruction (e.g. fluted glass, dark card, tighter)..."></textarea>
+        <textarea placeholder="Write a comment, or a quick action like fluted glass, dark or tighter..."></textarea>
         <div class="comment-chips">
           <button type="button" data-chip="fluted glass">Fluted Glass</button>
           <button type="button" data-chip="dark card + rounded">Dark Card</button>
@@ -759,7 +791,7 @@ export class PaperScene {
         <div class="comment-card-actions">
           <button class="p-mini-btn" data-del-comment title="Delete pin" style="font-size:11px;width:auto;padding:0 6px;">Delete</button>
           <button class="p-mini-btn" data-save-comment style="font-size:11px;width:auto;padding:0 7px;">Save</button>
-          <button class="comment-apply-btn" data-apply-comment>Apply with MCP</button>
+          <button class="comment-apply-btn" data-apply-comment>Apply</button>
         </div>
       </div>
     `;
@@ -817,7 +849,7 @@ export class PaperScene {
       this.select(imgWrap);
     } else {
       const ab = this.#createArtboard({
-        name: 'Photo Frame', x: 160, y: 120, w: 280, bg: '#FFFFFF', radius: 14, padX: 10, padY: 10, gap: 8
+        name: 'Photo Frame', ...this.#spotInView(280, 200), w: 280, bg: '#FFFFFF', radius: 14, padX: 10, padY: 10, gap: 8
       });
       ab.appendChild(imgWrap);
       this.worldEl.appendChild(ab);
@@ -830,7 +862,7 @@ export class PaperScene {
   pasteClipboardText(rawText) {
     const text = (rawText || '').trim();
     if (!text) return null;
-    if (text.includes('<svg')) {
+    if (/^(<\?xml[\s\S]*?\?>\s*|<!--[\s\S]*?-->\s*|<!doctype svg[^>]*>\s*)*<svg[\s>][\s\S]*<\/svg>$/i.test(text)) {
       this.snapshot();
       const wrap = document.createElement('div');
       wrap.dataset.nodeId = nextId('svg');
@@ -840,7 +872,7 @@ export class PaperScene {
       const host = this.selectedEl?.closest('.paper-artboard');
       if (host) host.appendChild(wrap);
       else {
-        const ab = this.#createArtboard({ name: 'SVG Artboard', x: 180, y: 120, w: 240, bg: '#FFFFFF', radius: 14, padX: 16, padY: 16, gap: 8 });
+        const ab = this.#createArtboard({ name: 'SVG Artboard', ...this.#spotInView(240, 160), w: 240, bg: '#FFFFFF', radius: 14, padX: 16, padY: 16, gap: 8 });
         ab.appendChild(wrap);
         this.worldEl.appendChild(ab);
       }
@@ -851,8 +883,10 @@ export class PaperScene {
     if (/<[a-z][\s\S]*>/i.test(text)) {
       return this.upsertHtmlArtboard(nextId('pasted'), 'Pasted HTML', text);
     }
-    const created = this.createTextAt(180, 140, this.selectedEl);
-    created.textContent = text.slice(0, 280);
+    const spot = this.#spotInView(240, 60);
+    const created = this.createTextAt(spot.x, spot.y, this.selectedEl);
+    created.textContent = text;
+    if (text.includes('\n')) created.style.whiteSpace = 'pre-wrap';
     this.onChange('paste-text');
     return created;
   }

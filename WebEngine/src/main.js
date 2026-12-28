@@ -7,7 +7,7 @@
 import { PaperShaderEngine, SHADER_TYPES } from './shaders/gl-engine.js';
 import { PaperScene, applyStyles, invalidStyles } from './scene.js';
 import { PencilTools } from './tools.js';
-import { escapeHtml, extractSelectionColors, rgbToHex, serializeCode } from './codegen.js';
+import { cssColor, escapeHtml, extractSelectionColors, rgbToHex, roundedOr, serializeCode } from './codegen.js';
 
 /** Folder a project name maps to on disk. Mirrors ProjectStore.sanitizedFolderName() so names can be compared like files. */
 function projectKey(name) {
@@ -16,6 +16,25 @@ function projectKey(name) {
 
 const RENAME_TIMEOUT_MS = 10000;
 const OPEN_TIMEOUT_MS = 8000;
+/** The canvas color each theme starts with, as set in paper.css */
+const THEME_PAGE_HEX = { light: 'EEEEEE', dark: '282828' };
+const SHADOW_PRESETS = {
+  none: 'none',
+  soft: '0 8px 24px rgba(0, 0, 0, 0.10)',
+  deep: '0 20px 48px rgba(0, 0, 0, 0.28)'
+};
+
+/** Accepts RGB, RRGGBB and RRGGBBAA with or without "#". Null when it isn't a hex color. */
+function parseHex(text) {
+  const hex = String(text).trim().replace(/^#/, '');
+  return /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex) ? `#${hex.toUpperCase()}` : null;
+}
+
+/** How see-through a computed color is, for the "%" next to color fields */
+function alphaLabel(color) {
+  const alpha = String(color).match(/^rgba\(.*,\s*([\d.]+)\)$/);
+  return `${Math.round((alpha ? Number(alpha[1]) : 1) * 100)}%`;
+}
 
 class PaperApp {
   constructor() {
@@ -25,6 +44,7 @@ class PaperApp {
     this.codeTab = 'tailwind';
     this.activePage = 'page1';
     this.pageSnapshots = {};
+    this.pageColors = {}; // Page id -> background, only for pages that don't use the theme's
     this.nativeHz = 0;
     this.mcpEndpointUrl = 'http://127.0.0.1:4318/mcp';
     this.mcpSessionToken = 'paper_local';
@@ -48,6 +68,11 @@ class PaperApp {
     this.scene = new PaperScene(this.worldEl, this.shaderEngine, () => this.onSceneMutated());
     this.tools = new PencilTools(this);
     this.scene.beforeSerialize = () => this.tools.syncSteering();
+    this.scene.viewCenter = () => {
+      const { width, height } = this.stageEl.getBoundingClientRect();
+      if (width < 120) return null;
+      return { x: (width / 2 - this.camera.tx) / this.camera.scale, y: (height / 2 - this.camera.ty) / this.camera.scale };
+    };
     this.scene.beforeHistoryStep = (opts) => this.tools.interruptSteering(opts);
 
     this.#bindUI();
@@ -127,6 +152,7 @@ class PaperApp {
       activePage: this.activePage,
       pageMeta,
       pages: this.pageSnapshots,
+      pageColors: this.pageColors,
       tokens: this.scene.tokens
     });
     return { name, stateJSON, plainHTML };
@@ -255,7 +281,9 @@ class PaperApp {
     this.scene.setTokens();
     this.renderThemeTokens();
     this.pageSnapshots = {};
+    this.pageColors = {};
     this.activePage = activePage;
+    this.#showPageColor();
     this.#rebuildPagesList(null);
   }
 
@@ -359,12 +387,30 @@ class PaperApp {
   }
 
   /** Switches pages (Page 1 <-> Shader Kit 8-Shader Gallery <-> added pages) */
+  #setTheme(theme) {
+    if (document.body.dataset.theme !== theme) {
+      document.body.dataset.theme = theme;
+      window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'themeChanged', theme });
+    }
+    this.#showPageColor();
+  }
+
+  /** Paints the current page's own background, or leaves it to the theme */
+  #showPageColor() {
+    const own = this.pageColors[this.activePage];
+    const hex = own || `#${THEME_PAGE_HEX[document.body.dataset.theme] || THEME_PAGE_HEX.light}`;
+    this.stageEl.style.backgroundColor = own || '';
+    document.getElementById('inpPageBgColor').value = hex;
+    document.getElementById('inpPageBgHex').value = hex.replace('#', '').toUpperCase();
+  }
+
   switchPage(pageId) {
     if (pageId === this.activePage) return;
     this.tools.finishSteering();
     this.pageSnapshots[this.activePage] = this.scene.serialize();
     this.scene.clearHistory(); // Keep per-page undo isolated (prevents cross-page undo leaks)
     this.activePage = pageId;
+    this.#showPageColor();
     document.querySelectorAll('#pagesList .page-row').forEach((r) => r.classList.toggle('active', r.dataset.page === pageId));
 
     if (typeof this.pageSnapshots[pageId] === 'string') {
@@ -427,7 +473,11 @@ class PaperApp {
     this._allowAutoSave = false;
     try {
       this.#beginProject(name, typeof data.activePage === 'string' ? data.activePage : 'page1');
-      if (data.theme) document.body.dataset.theme = data.theme;
+      if (data.theme) this.#setTheme(data.theme === 'dark' ? 'dark' : 'light');
+      this.pageColors = isObject(data.pageColors)
+        ? Object.fromEntries(Object.entries(data.pageColors).filter(([, hex]) => /^#[0-9a-f]{6}$/i.test(hex)))
+        : {};
+      this.#showPageColor();
       const tokens = Array.isArray(data.tokens)
         ? data.tokens.filter((t) => isObject(t) && ['group', 'name', 'type', 'value'].every((k) => typeof t[k] === 'string') && /^--tok-/.test(t.cssVar))
         : [];
@@ -660,21 +710,24 @@ class PaperApp {
       }
 
       if (e.target.closest('[data-apply-comment]')) {
-        const prompt = ta?.value.trim() || pin.dataset.note || 'fluted glass + tighter spacing';
+        const prompt = ta?.value.trim() || pin.dataset.note;
+        if (!prompt) { this.showToast('Write what to change first'); return; }
         pin.dataset.note = prompt;
         pin.dataset.tip = `Comment #${pin.dataset.commentPin}: ${prompt.slice(0, 48)}`;
-        if (hist) {
-          const entry = document.createElement('div');
-          entry.className = 'comment-entry mcp';
-          entry.textContent = `✓ MCP: ${prompt}`;
-          hist.appendChild(entry);
-        }
         if (ta) ta.value = '';
         const targetNode = (pin.dataset.targetNodeId && this.worldEl.querySelector(`[data-node-id="${pin.dataset.targetNodeId}"]`))
           || this.scene.selectedEl
           || this.worldEl.querySelector('.paper-artboard');
         this.tools.lassoTarget = targetNode;
-        this.tools.runAgentPrompt(prompt);
+        const applied = this.tools.runAgentPrompt(prompt);
+        if (!applied) this.showToast('Saved as a comment. No quick action matches it');
+        if (hist) {
+          const entry = document.createElement('div');
+          entry.className = applied ? 'comment-entry mcp' : 'comment-entry';
+          entry.textContent = applied ? `✓ Applied: ${prompt}` : prompt;
+          hist.appendChild(entry);
+        }
+        this.onSceneMutated();
         card?.classList.add('hidden');
         this.#syncFloatingExcludedRects();
         return;
@@ -1126,9 +1179,9 @@ class PaperApp {
         <div class="tok-group-title">${escapeHtml(gName)}</div>
         ${list.map((t) => `
           <div class="tok-row" data-tok-val="${escapeHtml(t.value)}" data-tok-type="${escapeHtml(t.type)}">
-            ${t.type === 'color' ? `<span class="tok-swatch" style="background:${escapeHtml(t.value)}"></span>` : ''}
-            <span>${escapeHtml(t.name)}</span>
-            <span class="tok-val">${escapeHtml(t.value)}</span>
+            ${t.type === 'color' ? `<input type="color" class="tok-swatch" data-tok-edit="${escapeHtml(t.cssVar)}" value="${/^#[0-9a-f]{6}$/i.test(t.value) ? t.value : '#000000'}" aria-label="${escapeHtml(t.name)} color" />` : ''}
+            <span class="tok-name">${escapeHtml(t.name)}</span>
+            <input class="tok-val" data-tok-edit="${escapeHtml(t.cssVar)}" value="${escapeHtml(t.value)}" spellcheck="false" autocapitalize="off" aria-label="${escapeHtml(t.name)} value" />
           </div>
         `).join('')}
       </div>
@@ -1138,7 +1191,7 @@ class PaperApp {
     const drop = document.getElementById('colorTokenDropdown');
     const colorToks = this.scene.tokens.filter((t) => t.type === 'color');
     drop.innerHTML = colorToks.map((t) => `
-      <button class="td-item" data-apply-hex="${escapeHtml(t.value)}">
+      <button class="td-item" data-apply-token="${escapeHtml(t.cssVar)}">
         <span class="td-sw" style="background:${escapeHtml(t.value)}"></span>
         <span>${escapeHtml(t.name.replace('color-', ''))}</span>
       </button>
@@ -1148,7 +1201,9 @@ class PaperApp {
         const sel = this.scene.selectedEl;
         if (!sel) return;
         this.scene.snapshot();
-        sel.style.backgroundColor = b.dataset.applyHex;
+        this.scene.applyShaderToNode(sel, 'none', 0, 0, true);
+        sel.style.backgroundImage = '';
+        sel.style.backgroundColor = `var(${b.dataset.applyToken})`; // Linked, so editing the token updates the layer
         drop.classList.add('hidden');
         this.onSceneMutated();
       });
@@ -1173,25 +1228,46 @@ class PaperApp {
     headerLeft.innerHTML = `<span class="insp-doc-label">${escapeHtml(sel.dataset.label || 'Document')}</span>`;
 
     const cs = getComputedStyle(sel);
-    document.getElementById('inpX').value = Math.round(parseFloat(sel.style.left) || 0);
-    document.getElementById('inpY').value = Math.round(parseFloat(sel.style.top) || 0);
-    document.getElementById('inpW').value = sel.style.width ? Math.round(parseFloat(sel.style.width)) : 'Fit';
-    document.getElementById('inpH').value = sel.style.height ? Math.round(parseFloat(sel.style.height)) : 'Fit';
-    document.getElementById('inpGap').value = Math.round(parseFloat(cs.gap) || 0);
-    document.getElementById('inpPadX').value = Math.round(parseFloat(cs.paddingLeft) || 0);
-    document.getElementById('inpPadY').value = Math.round(parseFloat(cs.paddingTop) || 0);
+    // A field being typed in keeps its text ("0." on the way to "0.05"), unless the selection moved to another layer
+    const typing = this._inspectedEl === sel ? document.activeElement : null;
+    this._inspectedEl = sel;
+    const show = (id, value) => {
+      const field = document.getElementById(id);
+      if (field !== typing) field.value = value;
+    };
+    const mark = (segId, isActive) => document.querySelectorAll(`#${segId} button`).forEach((b) => b.classList.toggle('active', isActive(b.dataset)));
+    show('inpRot', Math.round(parseFloat(cs.rotate) || 0));
+    show('inpX', Math.round(parseFloat(sel.style.left) || 0));
+    show('inpY', Math.round(parseFloat(sel.style.top) || 0));
+    show('inpW', sel.style.width ? Math.round(parseFloat(sel.style.width)) : 'Fit');
+    show('inpH', sel.style.height ? Math.round(parseFloat(sel.style.height)) : 'Fit');
+    show('inpGap', Math.round(parseFloat(cs.gap) || 0));
+    show('inpPadX', Math.round(parseFloat(cs.paddingLeft) || 0));
+    show('inpPadY', Math.round(parseFloat(cs.paddingTop) || 0));
     document.getElementById('inpClip').checked = cs.overflow === 'hidden';
 
     const rad = Math.round(parseFloat(cs.borderRadius) || 0);
-    document.getElementById('inpRadius').value = rad;
-    document.getElementById('inpRadiusSlider').value = Math.min(48, rad);
+    show('inpRadius', rad);
+    show('inpRadiusSlider', Math.min(48, rad));
     const rawOp = parseFloat(cs.opacity);
-    document.getElementById('inpOpacity').value = Math.round((Number.isFinite(rawOp) ? rawOp : 1) * 100);
-    document.getElementById('inpOutlineW').value = Math.round(parseFloat(cs.borderWidth) || 0);
+    show('inpOpacity', Math.round((Number.isFinite(rawOp) ? rawOp : 1) * 100));
+    show('inpOutlineW', Math.round(parseFloat(cs.borderWidth) || 0));
 
-    document.querySelectorAll('#flexDirSeg button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.dir === cs.flexDirection);
-    });
+    show('inpOutlineHex', (cssColor(cs.borderTopWidth === '0px' ? 'rgba(0, 0, 0, 0.12)' : cs.borderTopColor) || '').replace('#', ''));
+    document.getElementById('inpOutlineAlpha').textContent = alphaLabel(cs.borderTopWidth === '0px' ? 'rgba(0, 0, 0, 0.12)' : cs.borderTopColor);
+    show('inpBlend', cs.mixBlendMode);
+    // Presets are matched by their computed form, which the browser writes in its own order
+    const probe = document.createElement('i').style;
+    const normalized = (shadow) => { probe.boxShadow = ''; probe.boxShadow = shadow; return probe.boxShadow; };
+    const shadow = sel.style.boxShadow || 'none';
+    mark('shadowPresetSeg', (d) => normalized(SHADOW_PRESETS[d.shadow]) === normalized(shadow));
+    const blur = Math.round(parseFloat((cs.backdropFilter || '').match(/blur\(([\d.]+)px\)/)?.[1]) || 0);
+    show('inpBlur', blur);
+    show('inpBlurSlider', Math.min(32, blur));
+
+    mark('flexDirSeg', (d) => d.dir === cs.flexDirection);
+    const cell = this.#alignmentCell(cs);
+    document.querySelectorAll('#alignMatrix button').forEach((b, i) => b.classList.toggle('active', i === cell));
 
     // Component Props section
     const compRoot = sel.closest('[data-component="true"]');
@@ -1200,22 +1276,29 @@ class PaperApp {
       propsSec.classList.remove('hidden');
       const nameNode = compRoot.querySelector('[data-prop-bind="name"]');
       const latinNode = compRoot.querySelector('[data-prop-bind="latin"]');
-      if (nameNode) document.getElementById('propName').value = nameNode.textContent;
-      if (latinNode) document.getElementById('propLatin').value = latinNode.textContent;
+      if (nameNode) show('propName', nameNode.textContent);
+      if (latinNode) show('propLatin', latinNode.textContent);
+      document.querySelectorAll('[data-prop-for]').forEach((n) => n.classList.toggle('hidden', !(n.dataset.propFor === 'name' ? nameNode : latinNode)));
+      mark('propCompact', (d) => d.val === (compRoot.style.padding === '8px' ? 'on' : 'off'));
     } else {
       propsSec.classList.add('hidden');
     }
 
     // Typography section (shown whenever a text node is selected)
-    const isTextNode = ['H1', 'H2', 'H3', 'P', 'SPAN', 'STRONG', 'BUTTON'].includes(sel.tagName);
+    const isTextNode = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'P', 'SPAN', 'STRONG', 'EM', 'B', 'I', 'SMALL', 'A', 'LI', 'LABEL', 'BUTTON'].includes(sel.tagName);
     const typoSec = document.getElementById('typoSection');
     if (isTextNode) {
       typoSec.classList.remove('hidden');
-      document.getElementById('inpFontSize').value = Math.round(parseFloat(cs.fontSize) || 14);
-      document.getElementById('inpFontWeight').value = String(Math.round((parseInt(cs.fontWeight, 10) || 400) / 100) * 100);
+      show('inpFontSize', Math.round(parseFloat(cs.fontSize) || 14));
+      show('inpFontWeight', String(Math.round((parseInt(cs.fontWeight, 10) || 400) / 100) * 100));
+      const face = (stack) => stack.replace(/["'\s]/g, '').toLowerCase();
+      const fontSelect = document.getElementById('inpFontFamily');
+      const rootStyle = getComputedStyle(document.documentElement);
+      fontSelect.selectedIndex = [...fontSelect.options].findIndex((o) => face(rootStyle.getPropertyValue(o.value.slice(4, -1))) === face(cs.fontFamily));
+      show('inpLetterSpacing', Number(((parseFloat(cs.letterSpacing) || 0) / (parseFloat(cs.fontSize) || 14)).toFixed(3)));
       const tHex = rgbToHex(cs.color) || '#181818';
-      document.getElementById('inpTextColor').value = tHex;
-      document.getElementById('inpTextHex').value = tHex.replace('#', '');
+      show('inpTextColor', tHex);
+      show('inpTextHex', tHex.replace('#', ''));
       document.querySelectorAll('#textAlignSeg button').forEach((b) => {
         b.classList.toggle('active', cs.textAlign.startsWith(b.dataset.talign));
       });
@@ -1225,16 +1308,23 @@ class PaperApp {
 
     // Fill & Shader mode
     const hex = rgbToHex(cs.backgroundColor) || '#FFFFFF';
-    document.getElementById('inpFillColor').value = hex;
-    document.getElementById('inpFillHex').value = hex.replace('#', '');
+    show('inpFillColor', hex);
+    show('inpFillHex', hex.replace('#', ''));
     const hasShader = Boolean(sel.dataset.shader);
+    const mode = hasShader ? 'shader' : cs.backgroundImage.includes('gradient(') ? 'gradient' : 'solid';
+    document.getElementById('fillColorField').classList.toggle('hidden', mode === 'gradient');
+    document.getElementById('inpFillAlpha').textContent = alphaLabel(cs.backgroundColor);
     document.getElementById('shaderUniformBox').classList.toggle('hidden', !hasShader);
     document.querySelectorAll('#fillModeSeg button').forEach((b) => {
-      b.classList.toggle('active', hasShader ? b.dataset.fmode === 'shader' : b.dataset.fmode === 'solid');
+      b.classList.toggle('active', b.dataset.fmode === mode);
     });
     if (hasShader) {
-      document.getElementById('inpShaderAngle').value = sel.dataset.shaderAngle || 132;
-      document.getElementById('inpShaderTilt').value = sel.dataset.shaderTilt || 58;
+      show('inpShaderAngle', sel.dataset.shaderAngle || 132);
+      show('inpShaderTilt', sel.dataset.shaderTilt || 58);
+      const speed = Number(sel.dataset.shaderSpeed ?? 1);
+      show('inpShaderSpeed', Math.round(speed * 100));
+      document.getElementById('lblShaderSpeed').textContent = `${speed.toFixed(1)}×`;
+      document.querySelectorAll('#shaderTintRow .tint-dot').forEach((d) => d.classList.toggle('active', d.dataset.stint === (sel.dataset.shaderTint || 'default')));
       document.querySelectorAll('#shaderTypeGrid button').forEach((b) => {
         b.classList.toggle('active', b.dataset.stype === sel.dataset.shader);
       });
@@ -1248,6 +1338,15 @@ class PaperApp {
         <span>⊙ ${c.count}</span>
       </div>
     `).join('');
+  }
+
+  /** Which cell of the 3×3 alignment grid matches, as seen on screen: in a row, "justify" runs left to right. -1 when none does. */
+  #alignmentCell(cs) {
+    const place = (value) => (/end$/.test(value) ? 2 : value === 'center' ? 1 : /^(normal|stretch|((flex|flow)-)?start)$/.test(value) ? 0 : -1);
+    const align = place(cs.alignItems);
+    const justify = place(cs.justifyContent);
+    if (!cs.display.includes('flex') || align < 0 || justify < 0) return -1;
+    return cs.flexDirection.startsWith('column') ? justify * 3 + align : align * 3 + justify;
   }
 
   renderCodeDrawer() {
@@ -1453,12 +1552,7 @@ class PaperApp {
 
     // Theme Light / Dark toggle
     const toggleTheme = () => {
-      const next = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
-      document.body.dataset.theme = next;
-      const pageHex = next === 'dark' ? '282828' : 'EEEEEE';
-      document.getElementById('inpPageBgHex').value = pageHex;
-      document.getElementById('inpPageBgColor').value = `#${pageHex}`;
-      window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'themeChanged', theme: next });
+      this.#setTheme(document.body.dataset.theme === 'dark' ? 'light' : 'dark');
       this.#scheduleAutoSave();
     };
     document.getElementById('btnTheme').addEventListener('click', toggleTheme);
@@ -1493,11 +1587,14 @@ class PaperApp {
 
     // Editable Page Background Color (Unselected State)
     const setPageCanvasColor = (hexStr) => {
-      const clean = hexStr.startsWith('#') ? hexStr : `#${hexStr}`;
-      if (!/^#[0-9a-fA-F]{6}$/.test(clean)) return;
-      document.getElementById('canvasStage').style.backgroundColor = clean;
-      document.getElementById('inpPageBgColor').value = clean;
-      document.getElementById('inpPageBgHex').value = clean.replace('#', '').toUpperCase();
+      const clean = parseHex(hexStr);
+      if (clean?.length === 7) {
+        // Picking the theme's own color goes back to following the theme
+        if (clean === `#${THEME_PAGE_HEX[document.body.dataset.theme]}`) delete this.pageColors[this.activePage];
+        else this.pageColors[this.activePage] = clean;
+        this.#scheduleAutoSave();
+      }
+      this.#showPageColor();
     };
     document.getElementById('inpPageBgColor').addEventListener('input', (e) => setPageCanvasColor(e.target.value));
     document.getElementById('inpPageBgHex').addEventListener('change', (e) => setPageCanvasColor(e.target.value));
@@ -1512,6 +1609,19 @@ class PaperApp {
     document.getElementById('compList').addEventListener('click', (e) => {
       const b = e.target.closest('[data-insert-comp]');
       if (b) this.scene.insertComponent(b.dataset.insertComp);
+    });
+
+    // Editing a token's value updates every layer that uses it
+    const tokenGroups = document.getElementById('tokenGroups');
+    tokenGroups.addEventListener('input', (e) => {
+      // Live preview while the color picker is open. Re-rendering the rows here would close it.
+      if (e.target.type === 'color') document.documentElement.style.setProperty(e.target.dataset.tokEdit, e.target.value);
+    });
+    tokenGroups.addEventListener('change', (e) => {
+      const cssVar = e.target.dataset.tokEdit;
+      if (!cssVar) return;
+      if (!this.scene.setTokenValue(cssVar, e.target.value)) this.showToast(`"${e.target.value}" isn't a valid value here`);
+      this.renderThemeTokens();
     });
 
     // Add Token Popover
@@ -1797,12 +1907,28 @@ class PaperApp {
       inp.addEventListener('input', (e) => {
         const sel = this.scene.selectedEl;
         if (!sel) return;
-        const key = `${id}:${sel.dataset.nodeId || ''}`;
-        if (inspSnapKey !== key) {
-          inspSnapKey = key;
-          this.scene.snapshot();
-        }
+        snapOncePerEdit(id, sel);
         fn(sel, e.target.value, e.target.checked);
+        this.onSceneMutated();
+      });
+    };
+    const snapOncePerEdit = (id, sel) => {
+      const key = `${id}:${sel.dataset.nodeId || ''}`;
+      if (inspSnapKey === key) return;
+      inspSnapKey = key;
+      this.scene.snapshot();
+    };
+    /** Hex fields apply when finished, not per keystroke, since "FF0" on the way to "FF0000" is a color too */
+    const bindHex = (id, fn) => {
+      document.getElementById(id).addEventListener('change', (e) => {
+        const sel = this.scene.selectedEl;
+        if (!sel) return;
+        const hex = parseHex(e.target.value);
+        if (hex) {
+          this.scene.snapshot();
+          fn(sel, hex);
+        }
+        this._inspectedEl = null; // Rewrites the field, so a rejected value doesn't stay on screen
         this.onSceneMutated();
       });
     };
@@ -1825,7 +1951,16 @@ class PaperApp {
     bindStyle('inpOpacity', (el, v) => { el.style.opacity = `${Math.max(0, Math.min(100, v)) / 100}`; });
     bindStyle('inpBlend', (el, v) => { el.style.mixBlendMode = v; });
     bindStyle('inpFillColor', (el, v) => { el.style.backgroundColor = v; });
-    bindStyle('inpOutlineW', (el, v) => { el.style.border = Number(v) > 0 ? `${v}px solid rgba(0,0,0,0.12)` : 'none'; });
+    bindHex('inpFillHex', (el, hex) => { el.style.backgroundColor = hex; });
+    bindHex('inpTextHex', (el, hex) => { el.style.color = hex; });
+    bindStyle('inpRot', (el, v) => { el.style.rotate = Number(v) ? `${Number(v)}deg` : ''; });
+    const setOutline = (el, width, color) => {
+      const had = getComputedStyle(el);
+      const keep = had.borderTopStyle !== 'none' && had.borderTopWidth !== '0px';
+      el.style.border = width > 0 ? `${width}px ${keep ? had.borderTopStyle : 'solid'} ${color || (keep ? had.borderTopColor : 'rgba(0, 0, 0, 0.12)')}` : 'none';
+    };
+    bindStyle('inpOutlineW', (el, v) => setOutline(el, Number(v)));
+    bindHex('inpOutlineHex', (el, hex) => setOutline(el, parseFloat(getComputedStyle(el).borderTopWidth) || 1, hex));
 
     // Typography Inspector Bindings
     bindStyle('inpFontFamily', (el, v) => { el.style.fontFamily = v; });
@@ -1848,12 +1983,7 @@ class PaperApp {
       if (!b || !this.scene.selectedEl) return;
       this.scene.snapshot();
       document.querySelectorAll('#shadowPresetSeg button').forEach((x) => x.classList.toggle('active', x === b));
-      const map = {
-        none: 'none',
-        soft: '0 8px 24px rgba(0, 0, 0, 0.10)',
-        deep: '0 20px 48px rgba(0, 0, 0, 0.28)'
-      };
-      this.scene.selectedEl.style.boxShadow = map[b.dataset.shadow] || 'none';
+      this.scene.selectedEl.style.boxShadow = SHADOW_PRESETS[b.dataset.shadow] || 'none';
       this.onSceneMutated();
     });
     const setBlur = (el, v) => {
@@ -1936,32 +2066,33 @@ class PaperApp {
       this.onSceneMutated();
     });
     document.getElementById('alignMatrix').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-align]');
+      const b = e.target.closest('button');
       const sel = this.scene.selectedEl;
       if (!b || !sel) return;
       this.scene.snapshot();
-      const [ai, jc] = b.dataset.align.split(',');
-      document.querySelectorAll('#alignMatrix button').forEach((x) => x.classList.toggle('active', x === b));
+      const cell = [...b.parentElement.children].indexOf(b);
+      const place = ['flex-start', 'center', 'flex-end'];
+      const across = place[cell % 3];
+      const down = place[Math.floor(cell / 3)];
       sel.style.display = 'flex';
-      sel.style.alignItems = ai;
-      sel.style.justifyContent = jc;
+      const isColumn = getComputedStyle(sel).flexDirection.startsWith('column');
+      sel.style.alignItems = isColumn ? across : down;
+      sel.style.justifyContent = isColumn ? down : across;
       this.onSceneMutated();
     });
 
     // Component Props live binding
-    document.getElementById('propName').addEventListener('input', (e) => {
-      const node = this.scene.selectedEl?.closest('[data-component="true"]')?.querySelector('[data-prop-bind="name"]');
-      if (node) { node.textContent = e.target.value; this.onSceneMutated(); }
-    });
-    document.getElementById('propLatin').addEventListener('input', (e) => {
-      const node = this.scene.selectedEl?.closest('[data-component="true"]')?.querySelector('[data-prop-bind="latin"]');
-      if (node) { node.textContent = e.target.value; this.onSceneMutated(); }
-    });
+    for (const [id, bind] of [['propName', 'name'], ['propLatin', 'latin']]) {
+      bindStyle(id, (el, v) => {
+        const node = el.closest('[data-component="true"]')?.querySelector(`[data-prop-bind="${bind}"]`);
+        if (node) node.textContent = v;
+      });
+    }
     document.getElementById('propCompact').addEventListener('click', (e) => {
       const b = e.target.closest('[data-val]');
       const comp = this.scene.selectedEl?.closest('[data-component="true"]');
       if (!b || !comp) return;
-      document.querySelectorAll('#propCompact button').forEach((x) => x.classList.toggle('active', x === b));
+      this.scene.snapshot();
       comp.style.padding = b.dataset.val === 'on' ? '8px' : '14px';
       comp.style.gap = b.dataset.val === 'on' ? '5px' : '10px';
       this.onSceneMutated();
@@ -1975,17 +2106,20 @@ class PaperApp {
       const b = e.target.closest('[data-fmode]');
       const sel = this.scene.selectedEl;
       if (!b || !sel) return;
+      if (b.classList.contains('active')) return; // Already this kind of fill, so nothing to replace
       if (b.dataset.fmode === 'shader') {
-        this.scene.applyShaderToNode(sel, sel.dataset.shader || 'fluted-glass', 132, 58);
-      } else if (b.dataset.fmode === 'gradient') {
-        this.scene.applyShaderToNode(sel, 'none');
-        sel.style.background = 'linear-gradient(135deg, #81ACEC 0%, #EFEFE4 100%)';
-        this.onSceneMutated();
-      } else {
-        this.scene.applyShaderToNode(sel, 'none');
-        sel.style.background = '#FFFFFF';
-        this.onSceneMutated();
+        this.scene.applyShaderToNode(sel, 'fluted-glass', 132, 58);
+        return;
       }
+      this.scene.snapshot();
+      this.scene.applyShaderToNode(sel, 'none', 0, 0, true);
+      if (b.dataset.fmode === 'gradient') {
+        sel.style.backgroundImage = 'linear-gradient(135deg, #81ACEC 0%, #EFEFE4 100%)';
+      } else {
+        sel.style.backgroundImage = 'none';
+        if (!cssColor(getComputedStyle(sel).backgroundColor)) sel.style.backgroundColor = '#FFFFFF';
+      }
+      this.onSceneMutated();
     });
     document.getElementById('shaderTypeGrid').addEventListener('click', (e) => {
       const b = e.target.closest('[data-stype]');
@@ -2106,6 +2240,7 @@ class PaperApp {
     let dragMoved = false;
     let holdDrillTimer = null;
     let scrubShader = null;
+    let scrubFrom = null;
     let scrubMoved = false;
     let resizing = null;
     let creatingBox = null;
@@ -2174,6 +2309,12 @@ class PaperApp {
       pendingDragChild = null;
       if (scrubShader && scrubMoved) this.#scheduleAutoSave();
       scrubShader = null;
+      // The system can end a drag without a pointerup. The layer has already moved, so save it.
+      if (resizing?.moved || dragMoved) {
+        dragMoved = false;
+        resizing = null;
+        this.onSceneMutated();
+      }
       resizing = null;
       creatingBox = null;
       marqueeStart = null;
@@ -2256,15 +2397,13 @@ class PaperApp {
       if (handleEl && this.scene.selectedEl) {
         e.stopPropagation();
         const sel = this.scene.selectedEl;
-        this.scene.snapshot();
-        const r = sel.getBoundingClientRect();
         resizing = {
           el: sel,
           corner: handleEl.dataset.handle,
           startX: e.clientX,
           startY: e.clientY,
-          origW: r.width / this.camera.scale,
-          origH: r.height / this.camera.scale,
+          origW: sel.offsetWidth, // Not the bounding box, which is bigger once a layer is rotated
+          origH: sel.offsetHeight,
           origL: parseFloat(sel.style.left) || 0,
           origT: parseFloat(sel.style.top) || 0,
           isPositioned: sel.classList.contains('paper-artboard')
@@ -2456,6 +2595,11 @@ class PaperApp {
 
     this.stageEl.addEventListener('pointermove', (e) => {
       if (resizing) {
+        if (!resizing.moved) {
+          if (e.clientX === resizing.startX && e.clientY === resizing.startY) return;
+          resizing.moved = true;
+          this.scene.snapshot();
+        }
         const dx = (e.clientX - resizing.startX) / this.camera.scale;
         const dy = (e.clientY - resizing.startY) / this.camera.scale;
         let nw = resizing.origW;
@@ -2475,6 +2619,7 @@ class PaperApp {
         if (this.tools.modifiers.shift) {
           const ratio = resizing.origH / Math.max(1, resizing.origW);
           nh = Math.max(28, nw * ratio);
+          if (resizing.corner.includes('n')) nt = resizing.origT + (resizing.origH - nh);
         }
         resizing.el.style.width = `${Math.round(nw)}px`;
         resizing.el.style.height = `${Math.round(nh)}px`;
@@ -2554,9 +2699,14 @@ class PaperApp {
           scrubMoved = true;
           this.tools.finishSteering();
           this.scene.snapshot();
+          // Carry on from the shader's current direction instead of jumping to a fixed one
+          scrubFrom = {
+            angle: roundedOr(scrubShader.dataset.shaderAngle, 132),
+            altitude: 90 - (roundedOr(scrubShader.dataset.shaderTilt, 58) / 100) * 80
+          };
         }
-        const deg = (132 + dx * 0.9) % 360;
-        const alt = Math.max(15, Math.min(88, 50 - dy * 0.35));
+        const deg = scrubFrom.angle + dx * 0.9;
+        const alt = Math.max(15, Math.min(88, scrubFrom.altitude - dy * 0.35));
         this.tools.applyTiltAzimuthScrub(scrubShader, deg, alt);
         return;
       }
@@ -2673,7 +2823,7 @@ class PaperApp {
         pendingEditText = null;
         startInlineTextEdit(el);
       }
-      const didGeomChange = Boolean(resizing || dragMoved);
+      const didGeomChange = Boolean(resizing?.moved || dragMoved);
       pendingDragAb = null;
       pendingDragChild = null;
       dragChild = null;
@@ -2779,10 +2929,20 @@ class PaperApp {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         document.getElementById('btnRailCode').click();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '0') {
+        e.preventDefault();
+        this.fitWorkspace();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l' && !this.isNativeHost) {
+        e.preventDefault();
+        document.getElementById('btnCopyLink').click();
+      } else if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyC') { // Option+C types "ç", so look at the key itself
+        e.preventDefault();
+        if (this.scene.selectedEl) document.getElementById('inpClip').click();
       } else if (e.metaKey || e.ctrlKey || e.altKey) {
         return;
       } else if (e.key === 'Backspace' || e.key === 'Delete') {
-        if (this.scene.deleteSelected()) { e.preventDefault(); this.tools.emitAudio('snap'); }
+        if (this.tools.multiSelected.length > 1) { e.preventDefault(); document.getElementById('btnMultiDelete').click(); }
+        else if (this.scene.deleteSelected()) { e.preventDefault(); this.tools.emitAudio('snap'); }
       } else if (e.key === 'v') this.tools.setTool('select');
       else if (e.key === 'h') this.tools.setTool('hand');
       else if (e.key === 'p') this.tools.setTool('sketch');
@@ -2855,8 +3015,9 @@ class PaperApp {
       },
       doubleTap: (x, y) => this.tools.toggleRadial(x, y),
       commitStroke: (flatCoords, tool) => this.tools.commitNativeStroke(flatCoords, tool),
-      undo: () => this.scene.undo(),
-      redo: () => this.scene.redo(),
+      // The iPad's tap gestures also fire on Projects Home, where the canvas is out of sight
+      undo: () => this.#isEditorVisible() && this.scene.undo(),
+      redo: () => this.#isEditorVisible() && this.scene.redo(),
       restoreProject: (stateJSON, diskName) => {
         const opening = this.#finishOpening();
         this.#flushPendingSave();

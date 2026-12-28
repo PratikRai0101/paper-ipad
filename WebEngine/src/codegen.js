@@ -1,6 +1,6 @@
 /**
  * Full Code Serializer, HTML Escaper & True CSS Color 4 OKLCH Extractor
- * Produces complete JSX + Tailwind, full plain .html source, Raw CSS, and Paper MCP JSON from live DOM.
+ * Produces JSX + Tailwind, full plain .html source, Raw CSS, and Paper MCP JSON from live DOM.
  */
 
 export function escapeHtml(str) {
@@ -56,6 +56,17 @@ export function rgbToHex(rgbStr) {
   return `#${toH(m[1])}${toH(m[2])}${toH(m[3])}`;
 }
 
+/** Hex including alpha (#RRGGBBAA) when see-through, null when invisible. Formats hex can't hold, like oklch(), pass through. */
+export function cssColor(color) {
+  if (!color || color === 'transparent') return null;
+  const alpha = String(color).match(/^rgba\(.*,\s*([\d.]+)\)$/);
+  const a = alpha ? Number(alpha[1]) : 1;
+  if (a === 0) return null;
+  const hex = rgbToHex(color);
+  if (!hex) return String(color);
+  return a < 1 ? `${hex}${Math.round(a * 255).toString(16).padStart(2, '0').toUpperCase()}` : hex;
+}
+
 function srgbToLinear(c) {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
@@ -87,66 +98,252 @@ export function rgbToOklchLabel(rgbStr) {
   return `${(L * 100).toFixed(1)}% ${C.toFixed(3)} ${H.toFixed(1)}°`;
 }
 
+/** Colors a layer paints itself: fill, text it holds directly, border, and SVG fill and stroke */
+function paintedColors(el, cs) {
+  if (el.namespaceURI === SVG_NS && el.localName !== 'svg') {
+    return /^(path|rect|circle|ellipse|line|polyline|polygon|text|tspan|use)$/.test(el.localName) ? [cs.fill, cs.stroke] : [];
+  }
+  const colors = [cs.backgroundColor];
+  if ([...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) colors.push(cs.color);
+  if (parseFloat(cs.borderTopWidth) > 0) colors.push(cs.borderTopColor);
+  return colors;
+}
+
 export function extractSelectionColors(rootEl) {
   if (!rootEl) return [];
   const counts = new Map();
   const nodes = [rootEl, ...rootEl.querySelectorAll('*')];
   for (const n of nodes) {
     if (n.classList.contains('ab-label') || n.tagName === 'CANVAS') continue;
-    const cs = getComputedStyle(n);
-    for (const prop of [cs.backgroundColor, cs.color]) {
-      const hex = rgbToHex(prop);
+    for (const color of paintedColors(n, getComputedStyle(n))) {
+      const hex = rgbToHex(color);
       if (!hex) continue;
-      const entry = counts.get(hex) || { hex, rgb: prop, count: 0 };
+      const entry = counts.get(hex) || { hex, rgb: color, count: 0 };
       entry.count += 1;
       counts.set(hex, entry);
     }
   }
   return [...counts.values()]
     .sort((a, b) => b.count - a.count)
-    .slice(0, 5)
+    .slice(0, 12)
     .map((item) => ({ ...item, oklch: rgbToOklchLabel(item.rgb) }));
 }
 
-function tailwindFromStyle(el) {
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SIDES = ['Top', 'Right', 'Bottom', 'Left'];
+const CORNERS = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'];
+
+/** Written as authored: computed values would turn "fit", percentages and repeat() into fixed pixels */
+const AUTHORED = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'grid-template-columns', 'grid-template-rows', 'left', 'top', 'right', 'bottom'];
+
+/** Read from computed style below, so the pass over leftover inline styles skips them */
+const COVERED = new RegExp(`^(${AUTHORED.join('|')}|position|z-index|display|flex-(direction|wrap)|align-items|justify-content|(row-|column-)?gap|(padding|margin)(-.*)?|border(-(top|right|bottom|left))?(-(width|style|color))?|border-(top|bottom)-(left|right)-radius|border-image.*|background-(color|image)|box-shadow|opacity|mix-blend-mode|(-webkit-)?backdrop-filter|filter|overflow(-[xy])?|rotate|color|font-(family|size|weight|style)|line-height|letter-spacing|text-(align|transform)|white-space.*|text-wrap.*)$`);
+
+const hasContent = (el) => Boolean((el.textContent || '').trim() || el.querySelector?.('svg'));
+
+/** Recent Chrome reports flex-start as flow-start, which other browsers don't accept */
+const flexKeyword = (value) => value?.replace(/^flow-/, 'flex-');
+
+/** One value when all four sides agree, otherwise the shortest CSS shorthand */
+function shorthand(values) {
+  const [t, r, b, l] = values;
+  if (t === r && t === b && t === l) return t;
+  return t === b && r === l ? `${t} ${r}` : values.join(' ');
+}
+
+/**
+ * Everything needed to redraw a layer, as [CSS property, value] pairs. Shared by the Tailwind, CSS and MCP output so they agree.
+ * Text styles are only listed where they differ from the parent, because children inherit them.
+ */
+function styleDeclarations(el, isRoot) {
   const cs = getComputedStyle(el);
-  const cls = [];
-  if (cs.display === 'flex') {
-    cls.push('flex', cs.flexDirection === 'column' ? 'flex-col' : 'flex-row');
-  } else if (cs.display === 'grid') {
-    cls.push('grid');
-  }
-  const gap = Math.round(parseFloat(cs.gap) || 0);
-  if (gap > 0) cls.push(`gap-[${gap}px]`);
-  const px = Math.round(parseFloat(cs.paddingLeft) || 0);
-  const py = Math.round(parseFloat(cs.paddingTop) || 0);
-  if (px > 0 && px === py) cls.push(`p-[${px}px]`);
+  const inline = el.style;
+  const authored = (prop) => inline?.getPropertyValue?.(prop) || '';
+  const out = [];
+  const add = (prop, value, ...defaults) => {
+    if (value != null && value !== '' && !defaults.includes(value)) out.push([prop, value]);
+  };
+
+  // A root's own place on the canvas means nothing in someone's code. It only has to anchor its children.
+  if (isRoot) add('position', cs.position && cs.position !== 'static' ? 'relative' : null);
   else {
-    if (px > 0) cls.push(`px-[${px}px]`);
-    if (py > 0) cls.push(`py-[${py}px]`);
+    add('position', cs.position, 'static');
+    for (const side of ['left', 'top', 'right', 'bottom']) add(side, authored(side), 'auto');
+    add('z-index', cs.zIndex, 'auto');
   }
-  const r = Math.round(parseFloat(cs.borderRadius) || 0);
-  if (r >= 99) cls.push('rounded-full');
-  else if (r > 0) cls.push(`rounded-[${r}px]`);
-  const bg = rgbToHex(cs.backgroundColor);
-  if (bg) cls.push(`bg-[${bg}]`);
-  return cls.join(' ');
+
+  const laidOut = /flex|grid/.test(cs.display || '');
+  if (laidOut || cs.display === 'none' || authored('display')) add('display', cs.display);
+  if (/flex/.test(cs.display || '')) {
+    add('flex-direction', cs.flexDirection);
+    add('flex-wrap', cs.flexWrap, 'nowrap');
+  }
+  if (laidOut) {
+    add('grid-template-columns', authored('grid-template-columns'), 'none');
+    add('grid-template-rows', authored('grid-template-rows'), 'none');
+    add('align-items', flexKeyword(cs.alignItems), 'normal');
+    add('justify-content', flexKeyword(cs.justifyContent), 'normal');
+    add('gap', cs.gap, 'normal', '0px', 'normal normal');
+  }
+  for (const prop of AUTHORED.slice(0, 6)) add(prop, authored(prop), 'auto', 'none');
+
+  const padding = SIDES.map((side) => cs[`padding${side}`] || '0px');
+  if (cs.paddingRight === undefined) { padding[1] = padding[3]; padding[2] = padding[0]; }
+  add('padding', shorthand(padding), '0px');
+  add('margin', shorthand(SIDES.map((side) => (authored(`margin-${side.toLowerCase()}`) === 'auto' ? 'auto' : cs[`margin${side}`] || '0px'))), '0px');
+
+  const radii = CORNERS.map((corner) => cs[`border${corner}Radius`] ?? cs.borderRadius ?? '0px');
+  add('border-radius', shorthand(radii), '0px');
+  const borders = SIDES.map((side) => {
+    const width = cs[`border${side}Width`] || '0px';
+    const color = cssColor(cs[`border${side}Color`]);
+    return width === '0px' || !color ? 'none' : `${width} ${cs[`border${side}Style`]} ${color}`;
+  });
+  if (new Set(borders).size === 1) add('border', borders[0], 'none');
+  else SIDES.forEach((side, i) => add(`border-${side.toLowerCase()}`, borders[i], 'none'));
+
+  add('background-color', cssColor(cs.backgroundColor));
+  add('background-image', cs.backgroundImage, 'none');
+  add('box-shadow', cs.boxShadow, 'none');
+  add('opacity', cs.opacity, '1');
+  add('mix-blend-mode', cs.mixBlendMode, 'normal');
+  add('filter', cs.filter, 'none');
+  add('backdrop-filter', cs.backdropFilter, 'none');
+  add('overflow', cs.overflow, 'visible');
+  add('rotate', cs.rotate, 'none');
+
+  if (hasContent(el)) {
+    const parent = !isRoot && el.parentElement ? getComputedStyle(el.parentElement) : {};
+    const text = (prop, value, inherited, ...defaults) => {
+      if (value !== inherited) add(prop, value, ...(isRoot ? defaults : []));
+    };
+    text('color', cssColor(cs.color), cssColor(parent.color));
+    text('font-family', cs.fontFamily, parent.fontFamily);
+    text('font-size', cs.fontSize, parent.fontSize);
+    text('font-weight', cs.fontWeight, parent.fontWeight);
+    text('font-style', cs.fontStyle, parent.fontStyle, 'normal');
+    text('line-height', cs.lineHeight, parent.lineHeight, 'normal');
+    text('letter-spacing', cs.letterSpacing, parent.letterSpacing, 'normal');
+    text('text-align', cs.textAlign, parent.textAlign, 'start');
+    text('text-transform', cs.textTransform, parent.textTransform, 'none');
+    text('white-space', cs.whiteSpace, parent.whiteSpace, 'normal');
+  }
+
+  // Anything else set on the layer itself
+  for (const prop of inline ? [...inline] : []) {
+    if (COVERED.test(prop) || prop.startsWith('--')) continue;
+    const value = inline.getPropertyValue(prop);
+    add(prop, value.includes('var(') ? cs.getPropertyValue(prop) : value, 'initial', 'auto', 'normal', 'none');
+  }
+  return out;
+}
+
+const TW_KEYWORDS = {
+  'display:none': 'hidden', 'flex-direction:row': 'flex-row', 'flex-direction:column': 'flex-col',
+  'flex-direction:row-reverse': 'flex-row-reverse', 'flex-direction:column-reverse': 'flex-col-reverse',
+  'flex-wrap:wrap': 'flex-wrap', 'flex-wrap:wrap-reverse': 'flex-wrap-reverse',
+  'align-items:flex-start': 'items-start', 'align-items:flex-end': 'items-end',
+  'justify-content:flex-start': 'justify-start', 'justify-content:flex-end': 'justify-end',
+  'justify-content:space-between': 'justify-between', 'justify-content:space-around': 'justify-around', 'justify-content:space-evenly': 'justify-evenly',
+  'text-transform:none': 'normal-case', 'font-style:italic': 'italic', 'font-style:normal': 'not-italic'
+};
+const TW_PLAIN = {
+  position: '', display: '', 'text-transform': '', 'align-items': 'items-', 'justify-content': 'justify-', 'text-align': 'text-',
+  'white-space': 'whitespace-', overflow: 'overflow-', 'mix-blend-mode': 'mix-blend-'
+};
+const TW_VALUE = {
+  width: 'w', height: 'h', 'min-width': 'min-w', 'min-height': 'min-h', 'max-width': 'max-w', 'max-height': 'max-h',
+  left: 'left', top: 'top', right: 'right', bottom: 'bottom', 'z-index': 'z',
+  'grid-template-columns': 'grid-cols', 'grid-template-rows': 'grid-rows',
+  'background-color': 'bg', 'background-image': 'bg', color: 'text', opacity: 'opacity',
+  'font-size': 'text', 'font-weight': 'font', 'line-height': 'leading', 'letter-spacing': 'tracking'
+};
+
+/** Tailwind reads "_" as a space inside [...], and class names can't hold double quotes */
+const twValue = (value) => String(value).replace(/_/g, '\\_').replace(/\s+/g, '_').replace(/"/g, "'");
+
+/** Box shorthand to classes, e.g. padding "1px 2px" -> py-[1px] px-[2px] */
+function twSides(value, all, pairs, each) {
+  const parts = String(value).split(' ');
+  if (parts.length === 1) return [`${all}-[${value}]`];
+  const [t, r, b = t, l = r] = parts;
+  const names = pairs && t === b && r === l ? [[pairs[0], t], [pairs[1], r]] : each.map((name, i) => [name, [t, r, b, l][i]]);
+  return names.filter(([, v]) => v !== '0px').map(([name, v]) => `${name}-[${v}]`);
+}
+
+function tailwindClasses([prop, value]) {
+  const keyword = TW_KEYWORDS[`${prop}:${value}`];
+  if (keyword) return [keyword];
+  if (prop === 'padding') return twSides(value, 'p', ['py', 'px'], ['pt', 'pr', 'pb', 'pl']);
+  if (prop === 'margin') return twSides(value, 'm', ['my', 'mx'], ['mt', 'mr', 'mb', 'ml']);
+  if (prop === 'gap') return twSides(value, 'gap', ['gap-y', 'gap-x'], []);
+  if (prop === 'border-radius') {
+    if (value === '50%' || /^\d{3,}(\.\d+)?px$/.test(value) && parseFloat(value) >= 999) return ['rounded-full'];
+    if (!/^[\d.]+(px|%)( [\d.]+(px|%))*$/.test(value)) return [`[border-radius:${twValue(value)}]`];
+    return twSides(value, 'rounded', null, ['rounded-tl', 'rounded-tr', 'rounded-br', 'rounded-bl']);
+  }
+  const border = prop.match(/^border(?:-(top|right|bottom|left))?$/);
+  if (border) {
+    const name = border[1] ? `border-${border[1][0]}` : 'border';
+    const [, width, line, color] = value.match(/^(\S+) (\S+) (.+)$/);
+    return [`${name}-[${width}]`, ...(line === 'solid' ? [] : [`border-${line}`]), `${name}-[${twValue(color)}]`];
+  }
+  if (prop in TW_PLAIN && /^[a-z-]+$/.test(value)) return [`${TW_PLAIN[prop]}${value}`];
+  if (prop in TW_VALUE) return [`${TW_VALUE[prop]}-[${twValue(value)}]`];
+  return [`[${prop}:${twValue(value)}]`];
+}
+
+const camel = (prop) => prop.replace(/^-/, '').replace(/[-:]([a-z])/g, (_, c) => c.toUpperCase());
+
+/** Image URLs are too long and too fragile for class names, so they go in the style prop with anything else that can't be one */
+function jsxStyling(el, isRoot) {
+  const classes = [];
+  const style = [];
+  for (const decl of styleDeclarations(el, isRoot)) {
+    if (/url\(|[<>`{}]/.test(decl[1])) style.push(`${camel(decl[0])}: ${JSON.stringify(decl[1])}`);
+    else classes.push(...tailwindClasses(decl));
+  }
+  const attrs = [];
+  if (classes.length) attrs.push(`className="${classes.join(' ').replace(/&/g, '&amp;')}"`);
+  if (style.length) attrs.push(`style={{ ${style.join(', ')} }}`);
+  return attrs;
+}
+
+const HTML_ATTRS = { alt: 'alt', title: 'title', type: 'type', placeholder: 'placeholder', value: 'defaultValue', for: 'htmlFor', target: 'target', rel: 'rel', colspan: 'colSpan', rowspan: 'rowSpan', role: 'role' };
+
+/** SVG is described by its attributes, so all of them are kept under their JSX names */
+function svgAttributes(el) {
+  const attrs = [];
+  for (const { name, value } of el.attributes || []) {
+    if (/^(on|data-|xmlns)|^(style|class)$/i.test(name)) continue;
+    if (/href$/i.test(name) && !isSafeUrl(value)) continue;
+    attrs.push(`${/^aria-/.test(name) ? name : camel(name)}="${escapeHtml(value)}"`);
+  }
+  const style = [...(el.style || [])].map((prop) => `${camel(prop)}: ${JSON.stringify(el.style.getPropertyValue(prop))}`);
+  if (style.length) attrs.push(`style={{ ${style.join(', ')} }}`);
+  return attrs;
+}
+
+function htmlAttributes(el) {
+  const attrs = [];
+  for (const name of ['href', 'src']) {
+    const value = el.getAttribute?.(name);
+    if (value && isSafeUrl(value)) attrs.push(`${name}="${escapeHtml(value)}"`);
+  }
+  for (const [name, jsxName] of Object.entries(HTML_ATTRS)) {
+    const value = el.getAttribute?.(name);
+    if (value != null) attrs.push(`${jsxName}="${escapeHtml(value)}"`);
+  }
+  return attrs;
 }
 
 const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'meta', 'link', 'source', 'area', 'base', 'col', 'embed', 'param', 'track', 'wbr']);
 
 function serializeJsxNode(el, depth = 0) {
   const pad = '  '.repeat(depth);
-  const tag = el.tagName.toLowerCase();
-  const cls = tailwindFromStyle(el);
-  const attrs = [];
-  if (cls) attrs.push(`className="${cls}"`);
-  const href = el.getAttribute?.('href');
-  if (href && isSafeUrl(href)) attrs.push(`href="${escapeHtml(href)}"`);
-  const src = el.getAttribute?.('src');
-  if (src && isSafeUrl(src)) attrs.push(`src="${escapeHtml(src)}"`);
-  const alt = el.getAttribute?.('alt');
-  if (tag === 'img' && alt != null) attrs.push(`alt="${escapeHtml(alt)}"`);
+  const isSvg = el.namespaceURI === SVG_NS;
+  const tag = isSvg ? el.localName : el.tagName.toLowerCase();
+  const attrs = isSvg ? svgAttributes(el) : [...jsxStyling(el, depth === 0), ...htmlAttributes(el)];
   const attrStr = attrs.length ? ` ${attrs.join(' ')}` : '';
 
   if (VOID_TAGS.has(tag)) {
@@ -203,37 +400,23 @@ export function serializeCode(el, mode = 'tailwind') {
 
   if (mode === 'css') {
     return [
-      `/* ${label} — Computed Layout & Tokens */`,
+      `/* ${label.replace(/\*\//g, '')} */`,
       `.${(el.dataset.nodeId || 'node').replace(/[^a-z0-9-_]/gi, '')} {`,
-      `  display: ${cs.display};`,
-      cs.display === 'flex' ? `  flex-direction: ${cs.flexDirection};` : null,
-      `  gap: ${cs.gap};`,
-      `  padding: ${cs.padding};`,
-      `  border-radius: ${cs.borderRadius};`,
-      `  background: ${rgbToHex(cs.backgroundColor) || 'transparent'};`,
-      `  color: ${rgbToHex(cs.color) || 'inherit'};`,
-      `  /* OKLCH: ${rgbToOklchLabel(cs.backgroundColor)} */`,
+      ...styleDeclarations(el, true).map(([prop, value]) => `  ${prop}: ${value};`),
+      cssColor(cs.backgroundColor) ? `  /* Fill in OKLCH: ${rgbToOklchLabel(cs.backgroundColor)} */` : null,
       `}`
     ].filter(Boolean).join('\n');
   }
 
   if (mode === 'mcp') {
-    const rect = el.getBoundingClientRect();
     return JSON.stringify({
       tool: 'paper_update_styles',
       nodeId: el.dataset.nodeId,
       label,
       component: el.dataset.component === 'true',
       shader: el.dataset.shader || null,
-      rect: { width: Math.round(rect.width), height: Math.round(rect.height) },
-      styles: {
-        display: cs.display,
-        flexDirection: cs.flexDirection,
-        gap: cs.gap,
-        padding: cs.padding,
-        borderRadius: cs.borderRadius,
-        backgroundColor: rgbToHex(cs.backgroundColor)
-      }
+      rect: { width: el.offsetWidth, height: el.offsetHeight },
+      styles: Object.fromEntries(styleDeclarations(el, true).map(([prop, value]) => [camel(prop), value]))
     }, null, 2);
   }
 
@@ -247,8 +430,13 @@ export function serializeCode(el, mode = 'tailwind') {
     if (clone.dataset?.shader) {
       clone.style.background = fallbackGrad;
     }
-    const baseStyle = '<style>:root{--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;--font-serif:"New York","Georgia",serif;--font-mono:"SF Mono",ui-monospace,Menlo,monospace;}</style>';
-    return `<!doctype html>\n<!-- Plain .html source for ${label.replace(/--/g, '')} -->\n${baseStyle}\n${clone.outerHTML}`;
+    // Token colors are var() references, so the file has to bring the values along
+    const source = clone.outerHTML;
+    const root = getComputedStyle(document.documentElement);
+    const tokens = [...new Set(source.match(/--tok-[\w-]+/g) || [])]
+      .map((name) => `${name}:${root.getPropertyValue(name).replace(/[<>{};]/g, '').trim()};`).join('');
+    const baseStyle = `<style>:root{${tokens}--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;--font-serif:"New York","Georgia",serif;--font-mono:"SF Mono",ui-monospace,Menlo,monospace;}</style>`;
+    return `<!doctype html>\n<!-- Plain .html source for ${label.replace(/--/g, '')} -->\n${baseStyle}\n${source}`;
   }
 
   return serializeJsxNode(el, 0);
