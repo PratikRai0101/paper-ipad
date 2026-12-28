@@ -335,6 +335,30 @@ final class ProjectStore {
         parentKeys.lazy.compactMap { args[$0] as? String }.first { !$0.isEmpty }
     }
 
+    /// The file and page meant by an `open_file` ID: a bare ID, `/file/<id>`, `/file/<id>/<pageId>`, or a full URL with such a path.
+    /// Anything else is returned unchanged, so looking it up fails with a normal "not found".
+    static func parseOpenFileTarget(_ raw: String) -> (fileId: String, pageId: String?) {
+        let target = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard target.contains("/"), let path = URLComponents(string: target)?.percentEncodedPath else { return (target, nil) }
+        let segments = path.split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
+        guard segments.count >= 2, segments[0] == "file" else { return (target, nil) }
+        return (segments[1], segments.count > 2 ? segments[2] : nil)
+    }
+
+    /// The parts of a link made by "Copy link": `paper://open/<project name>?page=<id>&node=<id>`. Nil for any other URL.
+    static func parseDeepLink(_ url: URL) -> (project: String, pageId: String?, nodeId: String?)? {
+        guard var link = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              link.scheme?.lowercased() == "paper", link.host?.lowercased() == "open",
+              // Decoded only after the leading "/" is gone, because a project name can hold an encoded "/"
+              let project = String(link.percentEncodedPath.dropFirst()).removingPercentEncoding, !project.isEmpty else { return nil }
+        // URLSearchParams writes spaces as "+"
+        link.percentEncodedQuery = link.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
+        func value(_ name: String) -> String? {
+            link.queryItems?.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return (project, value("page"), value("node"))
+    }
+
     /// One entry of `.paper-resources.json`. Folders exist only in this index; files point at a real project directory.
     private struct Resource: Codable, Equatable {
         var id: String

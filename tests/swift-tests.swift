@@ -505,6 +505,32 @@ func runMCPTransportTests() {
     print("✓ MCP transport tests passed (sessions, event stream, DELETE, batch, generic tools/list and tools/call)")
 }
 
+func runLinkTests() {
+    for (raw, file, page) in [
+        ("file_1", "file_1", nil),
+        (" file_1 ", "file_1", nil),
+        ("/file/file_1", "file_1", nil),
+        ("/file/file_1/", "file_1", nil),
+        ("/file/file_1/page2", "file_1", "page2"),
+        ("https://app.paper.design/file/file_1", "file_1", nil),
+        ("https://app.paper.design/file/file_1/page2?x=1#y", "file_1", "page2"),
+        ("https://app.paper.design/other/file_1", "https://app.paper.design/other/file_1", nil),
+        ("/file/", "/file/", nil)
+    ] as [(String, String, String?)] {
+        let got = ProjectStore.parseOpenFileTarget(raw)
+        expect(got.fileId == file && got.pageId == page, "parseOpenFileTarget(\(raw)) got \(got)")
+    }
+
+    let link = ProjectStore.parseDeepLink(URL(string: "paper://open/Login%20%2F%20Signup?page=page2&node=a+b%2B1")!)
+    expect(link?.project == "Login / Signup" && link?.pageId == "page2" && link?.nodeId == "a b+1", "parseDeepLink got \(String(describing: link))")
+    let bare = ProjectStore.parseDeepLink(URL(string: "paper://open/Barley?page=")!)
+    expect(bare?.project == "Barley" && bare?.pageId == nil && bare?.nodeId == nil, "parseDeepLink without IDs got \(String(describing: bare))")
+    for other in ["paper://open", "paper://open/", "paper://delete/Barley", "https://open/Barley"] {
+        expect(ProjectStore.parseDeepLink(URL(string: other)!) == nil, "parseDeepLink should refuse \(other)")
+    }
+    print("✓ open_file targets and paper:// links are parsed")
+}
+
 func runLocalMCPServerTests() {
     let testPort: UInt16 = 4399
     let server = LocalMCPServer(port: testPort)
@@ -576,6 +602,11 @@ func runLocalMCPServerTests() {
     let (sPreflight, _) = httpRequest(path: "/mcp", method: "OPTIONS")
     expect(sPreflight == 403 && !lastHeaders.contains { $0.lowercased().hasPrefix("access-control-") }, "OPTIONS /mcp expected 403 without CORS headers, got \(sPreflight)")
 
+    let (sHealthPreflight, _) = httpRequest(path: "/health", method: "OPTIONS")
+    expect(sHealthPreflight == 403, "OPTIONS /health expected 403, got \(sHealthPreflight)")
+    let (sHealthAgain, _) = httpRequest(path: "/health")
+    expect(sHealthAgain == 200, "GET /health expected 200 without an Origin, got \(sHealthAgain)")
+
     // 4. Authenticated /mcp/tree returns 200 + live nodes
     let authHeaders = ["Authorization": "Bearer \(server.sessionToken)", "Content-Type": "application/json"]
     let (sTree, dTree) = httpRequest(path: "/mcp/tree", headers: authHeaders)
@@ -627,6 +658,7 @@ enum PaperPadSwiftTests {
             runProjectLoadTests()
             runResourceTests()
             runStandaloneHTMLTests()
+            runLinkTests()
             runLocalMCPServerTests()
             runMCPTransportTests()
             exit(0)

@@ -219,6 +219,11 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private let projectStore = ProjectStore()
     private var mcpEndpointURL: String = "http://127.0.0.1:4318/mcp"
     private var isWebReady = false
+    /// Whether the launch project was handed to the canvas. Links wait for it, or it would replace what they opened.
+    private var hasRestoredLaunchProject = false
+    private static weak var current: CanvasViewController?
+    /// A `paper://` link that hasn't been opened yet. It can arrive before the canvas exists.
+    private static var pendingLink: URL?
     /// The project the canvas is showing, as far as native knows. Autosaves are written under this name.
     private var currentProjectName: String?
     /// Old directory name -> new name, while the canvas may still send saves under a name an agent just changed.
@@ -246,6 +251,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        Self.current = self
         view.backgroundColor = UIColor(red: 0.933, green: 0.933, blue: 0.933, alpha: 1.0) // #EEEEEE Paper Light
 
         setupWebView()
@@ -662,6 +668,8 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             case .missing:
                 webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.enableAutoSave();", completionHandler: nil)
             }
+            hasRestoredLaunchProject = true
+            openPendingLink()
         case "microAudio":
             if let kindRaw = body["kind"] as? String,
                let kind = MicroAudioEngine.ClickKind(rawValue: kindRaw) {
@@ -1150,11 +1158,27 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         return (result as? String) ?? ""
     }
 
+    /// Tools handled in `runTool`. The WebEngine checks the arguments of all others itself.
+    private static let nativeTools: Set<String> = [
+        "list_resources", "create_folder", "create_file", "rename_resource", "move_resources", "archive_resources",
+        "unarchive_resources", "open_file", "get_screenshot", "export_combined_pdf", "export"
+    ]
+
+    /// Checks the arguments against the tool's schema in the WebEngine, if it is loaded and can.
+    private func validateNativeTool(_ name: String, argsJSON: String) async throws {
+        guard isWebReady, Self.nativeTools.contains(name) else { return }
+        let problem = try await callJS(
+            "return (await window.__paperBridge?.mcpValidateTool?.(name, args)) ?? null;", ["name": name, "args": argsJSON]
+        )
+        if let problem = problem as? String, !problem.isEmpty { throw ToolError(problem) }
+    }
+
     private func runTool(_ name: String, sessionId: String, argsJSON: String) async -> String {
         let args = Self.object(argsJSON) ?? [:]
         let parentId = ProjectStore.parentId(in: args)
         let resourceIds = (args["resourceIds"] as? [String]) ?? (args["ids"] as? [String]) ?? []
         do {
+            try await validateNativeTool(name, argsJSON: argsJSON)
             switch name {
             case "list_resources":
                 let list = projectStore.listResourcesJSON(
@@ -1165,6 +1189,9 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             case "create_folder":
                 return Self.storeResult(projectStore.createFolderJSON(name: args["name"] as? String, parentId: parentId))
             case "create_file":
+                if let given = args["name"], !(given is NSNull), !(given is String) {
+                    throw ToolError("name must be a string. Nothing was created.")
+                }
                 let cloneFileId = args["cloneFileId"] as? String
                 if let cloneFileId, isOpen(fileId: cloneFileId) { await waitForAutosave() }
                 let result = projectStore.createFileJSON(name: args["name"] as? String, parentId: parentId, cloneFileId: cloneFileId)
@@ -1310,12 +1337,13 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     }
 
     private func openFile(_ args: [String: Any]) async throws -> String {
-        guard let fileId = Self.string(args, "fileId", "resourceId", "id"), let folder = projectStore.folderName(forFileId: fileId) else {
+        let target = Self.string(args, "fileId", "resourceId", "id").map(ProjectStore.parseOpenFileTarget)
+        guard let fileId = target?.fileId, let folder = projectStore.folderName(forFileId: fileId) else {
             throw ToolError("File not found. Use list_resources to find file IDs.")
         }
         guard await waitForWebEngine() else { throw ToolError("Canvas not ready. Try again in a moment.") }
         await lastCapture?.value // Changing the canvas would spoil a capture that is still running
-        let pageId = Self.string(args, "pageId")
+        let pageId = Self.string(args, "pageId") ?? target?.pageId
         let alreadyOpen = isOpen(fileId: fileId)
         // With the file already open, `pageId` is ignored so the user isn't pulled away from the page they are on
         if !alreadyOpen {
@@ -1338,6 +1366,53 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         var info: [String: Any] = ["ok": true, "fileId": fileId, "name": currentProjectName ?? folder, "alreadyOpen": alreadyOpen]
         info["pageId"] = activePage as? String
         return Self.toolResult([["type": "text", "text": Self.json(info)]])
+    }
+
+    // MARK: - paper:// links
+
+    /// Opens a `paper://open/<project>?page=<id>&node=<id>` link, once the canvas is ready.
+    static func open(_ url: URL) {
+        pendingLink = url
+        current?.openPendingLink()
+    }
+
+    private func openPendingLink() {
+        guard hasRestoredLaunchProject, let url = Self.pendingLink else { return }
+        Self.pendingLink = nil
+        Task { @MainActor in
+            do { try await openLink(url) } catch { showToast(Self.describe(error)) }
+        }
+    }
+
+    private func openLink(_ url: URL) async throws {
+        guard let link = ProjectStore.parseDeepLink(url) else { throw ToolError("This link can't be opened") }
+        await lastCapture?.value // Changing the canvas would spoil a capture that is still running
+        let folder = projectStore.sanitizedFolderName(link.project)
+        if folder == nil || folder != currentProjectName.flatMap(projectStore.sanitizedFolderName) {
+            switch projectStore.loadProject(named: link.project) {
+            case .loaded(let project): await restoreAndWait(project)
+            case .missing: throw ToolError("\"\(link.project)\" is not on this iPad")
+            case .unreadable: throw ToolError("Could not read \"\(link.project)\". Its files were left unchanged.")
+            }
+        }
+        let problem = try await callJS("""
+        document.getElementById('projectsHome')?.classList.add('hidden');
+        document.getElementById('paperEditor')?.classList.remove('hidden');
+        const app = window.__paperApp;
+        if (!app) return 'Canvas not ready';
+        if (pageId) {
+          const page = app.document.getPage(pageId);
+          if (!page || page.divider) return 'The linked page no longer exists';
+          app.switchPage(pageId);
+        }
+        if (nodeId) {
+          const node = app.worldEl.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`);
+          if (!node) return 'The linked layer no longer exists';
+          app.scene.select(node);
+        }
+        return null;
+        """, ["pageId": link.pageId ?? "", "nodeId": link.nodeId ?? ""])
+        if let problem = problem as? String { throw ToolError(problem) }
     }
 
     // MARK: - Node capture (PNG, JPG, AVIF, PDF, MP4)
@@ -1606,18 +1681,31 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         return result
     }
 
+    /// The part of a node to capture, relative to its top left corner. Nil when none was asked for.
+    private static func region(_ args: [String: Any]) throws -> CGRect? {
+        guard let value = args["region"], !(value is NSNull) else { return nil }
+        guard let region = value as? [String: Any],
+              let x = region["x"] as? Double, let y = region["y"] as? Double,
+              let width = region["width"] as? Double, let height = region["height"] as? Double else {
+            throw ToolError("region must have numbers for x, y, width and height.")
+        }
+        guard x >= 0, y >= 0, width > 0, height > 0 else {
+            throw ToolError("region needs x and y of at least 0, and a width and height above 0.")
+        }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
     private func screenshot(_ args: [String: Any]) async throws -> String {
         let nodeId = Self.string(args, "nodeId")
         let format = (Self.string(args, "format") ?? "png").lowercased()
         guard ["png", "jpg", "jpeg"].contains(format) else { throw ToolError("Unknown format \"\(format)\". Use png or jpeg.") }
         let isPNG = format == "png"
+        let region = try Self.region(args)
         let scale = min(max(CGFloat((args["scale"] as? Double) ?? 1), 0.5), 2)
         let (node, image) = try await withCapture(nodeIds: nodeId.map { [$0] } ?? [], pageId: Self.string(args, "pageId"), defaultToSelection: true) { targets, stage in
             var box = targets[0].box
-            if let region = args["region"] as? [String: Any],
-               let x = region["x"] as? Double, let y = region["y"] as? Double,
-               let w = region["width"] as? Double, let h = region["height"] as? Double {
-                let clipped = CGRect(x: box.minX + x, y: box.minY + y, width: w, height: h).intersection(box)
+            if let region {
+                let clipped = region.offsetBy(dx: box.minX, dy: box.minY).intersection(box)
                 guard !clipped.isNull, clipped.width >= 1, clipped.height >= 1 else { throw ToolError("The region is outside the node.") }
                 box = clipped
             }
@@ -1737,6 +1825,14 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         if found.contains(where: { $0.format == "avif" }), !Self.canEncodeAVIF {
             throw ToolError("This version of iPadOS can't write AVIF images. Use png or jpg.")
         }
+        let videoSeconds = found.filter(\.isVideo).map(\.seconds)
+        if let longest = videoSeconds.max(), longest > Self.maxVideoSeconds {
+            throw ToolError("durationSeconds \(longest.formatted()) is too long: iPadOS on-device video capture supports up to 10 seconds per clip (60 seconds per call). Nothing was exported.")
+        }
+        let total = videoSeconds.reduce(0, +)
+        if total > Self.maxTotalVideoSeconds {
+            throw ToolError("These \(videoSeconds.count) videos add up to \(total.formatted()) seconds: iPadOS on-device video capture supports up to 60 seconds per call (10 seconds per clip, which is also the default). Use a shorter durationSeconds or fewer nodes. Nothing was exported.")
+        }
         return found
     }
 
@@ -1750,7 +1846,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         if quality != nil || resampling != nil {
             job.pdfImages = (["low": 0.45, "medium": 0.72][quality ?? ""] ?? 0.92, resampling != "basic")
         }
-        if let seconds = settings["durationSeconds"] as? Double { job.seconds = min(max(seconds, 1), maxVideoSeconds) }
+        if let seconds = settings["durationSeconds"] as? Double { job.seconds = max(seconds, 1) }
         return job
     }
 
@@ -1890,7 +1986,6 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private func runExports(_ jobs: [ExportJob], pageId: String?, name: String?) async throws -> [ExportedFile] {
         let ids = jobs.map(\.nodeId)
         let baseName = currentProjectName ?? "Paper"
-        let secondsEach = Self.maxTotalVideoSeconds / Double(max(1, jobs.filter(\.isVideo).count))
         return try await withCapture(nodeIds: ids, pageId: pageId) { targets, stage in
             var files: [ExportedFile] = []
             for (job, target) in zip(jobs, targets) {
@@ -1910,10 +2005,9 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                     guard let url = self.projectStore.newExportURL(baseName: name, fileExtension: job.format) else {
                         throw ToolError("Could not create the exports folder.")
                     }
-                    let seconds = min(job.seconds, secondsEach)
-                    let size = try await self.recordVideo(of: target.box, seconds: seconds, scale: job.scale, stage: stage, to: url)
+                    let size = try await self.recordVideo(of: target.box, seconds: job.seconds, scale: job.scale, stage: stage, to: url)
                     let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                    files.append(ExportedFile(url: url, nodeIds: [job.nodeId], format: job.format, size: size, data: data, seconds: seconds))
+                    files.append(ExportedFile(url: url, nodeIds: [job.nodeId], format: job.format, size: size, data: data, seconds: job.seconds))
                 } else {
                     let density = try self.density(for: job.scale, size: target.box.size)
                     let image = try await self.renderImage(of: target.box, density: density, stage: stage)

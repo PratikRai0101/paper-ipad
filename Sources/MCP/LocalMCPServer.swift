@@ -335,14 +335,10 @@ final class LocalMCPServer {
         let rawTarget = String(parts[1])
         let path = rawTarget.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawTarget
 
-        // MCP clients aren't web pages. Browsers send Origin (and preflight with OPTIONS), so everything but /health refuses both.
-        if path != "/health", headers["origin"] != nil || method == "OPTIONS" {
+        // MCP clients aren't web pages. Browsers send Origin (and preflight with OPTIONS), so everything but GET /health refuses an Origin,
+        // and no path answers a preflight.
+        if method == "OPTIONS" || (path != "/health" && headers["origin"] != nil) {
             sendJSON(connection, status: "403 Forbidden", body: #"{"ok":false,"error":"Browser requests are not allowed"}"#)
-            return
-        }
-
-        if method == "OPTIONS" {
-            sendJSON(connection, body: "{}")
             return
         }
 
