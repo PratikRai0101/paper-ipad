@@ -48,12 +48,28 @@ function groupForType(type) {
 }
 
 function tokenCssVarFromName(name) {
-  const slug = String(name ?? '')
+  const raw = String(name ?? '').trim();
+  const body = raw.startsWith('--') ? raw.slice(2) : raw;
+  const slug = body
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `--${slug || 'token'}`;
+}
+
+function slugifyUserId(author) {
+  const slug = String(author ?? '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return `--tok-${slug || 'token'}`;
+  return slug || 'user-local';
+}
+
+function authorUserIdFor(author, explicit) {
+  if (typeof explicit === 'string' && explicit.trim()) return explicit.trim();
+  const name = typeof author === 'string' && author.trim() ? author.trim() : 'You';
+  return name === 'You' ? 'user-local' : slugifyUserId(name);
 }
 
 function inferAliasFromValue(value) {
@@ -86,7 +102,7 @@ function mergePatch(base, patch) {
 }
 
 function cloneComponent(comp) {
-  return {
+  const out = {
     id: comp.id,
     name: comp.name,
     jsx: comp.jsx,
@@ -94,10 +110,24 @@ function cloneComponent(comp) {
     slots: Array.isArray(comp.slots) ? [...comp.slots] : [],
     link: comp.link === undefined ? null : cloneJson(comp.link)
   };
+  if (isPlainObject(comp.propMeta) && Object.keys(comp.propMeta).length) out.propMeta = cloneJson(comp.propMeta);
+  if (Array.isArray(comp.declarations) && comp.declarations.length) out.declarations = cloneJson(comp.declarations);
+  return out;
 }
 
 function cloneMessage(msg) {
-  return { id: msg.id, author: msg.author, text: msg.text, createdAt: msg.createdAt };
+  const out = {
+    id: msg.id,
+    author: msg.author,
+    authorUserId: msg.authorUserId || authorUserIdFor(msg.author),
+    text: msg.text,
+    createdAt: msg.createdAt
+  };
+  if (Array.isArray(msg.reactions)) out.reactions = cloneJson(msg.reactions) || [];
+  else out.reactions = [];
+  if (Array.isArray(msg.attachments)) out.attachments = cloneJson(msg.attachments) || [];
+  else out.attachments = [];
+  return out;
 }
 
 function cloneThread(thread) {
@@ -109,7 +139,9 @@ function cloneThread(thread) {
     y: thread.y,
     status: thread.status,
     author: thread.author,
+    authorUserId: thread.authorUserId || authorUserIdFor(thread.author),
     createdAt: thread.createdAt,
+    updatedAt: thread.updatedAt || thread.createdAt,
     messages: (thread.messages || []).map(cloneMessage)
   };
 }
@@ -192,10 +224,10 @@ function buildNameMatcher(pattern) {
   const text = String(pattern);
   if (/[*?]/.test(text)) {
     const escaped = text.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-    return new RegExp(`^${escaped}$`);
+    return new RegExp(`^${escaped}$`, 'i');
   }
-  try { return new RegExp(text); } catch {
-    return new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  try { return new RegExp(text, 'i'); } catch {
+    return new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
   }
 }
 
@@ -213,6 +245,10 @@ export class PaperDocument {
     this._pageSeq = 1;
     this._threadSeq = 0;
     this._messageSeq = 0;
+    const initialUserId = typeof opts.currentUserId === 'string' && opts.currentUserId.trim()
+      ? opts.currentUserId
+      : (typeof opts.userId === 'string' && opts.userId.trim() ? opts.userId : '');
+    this.currentUserId = initialUserId.trim() || 'user-local';
 
     if (Array.isArray(opts.pages) && opts.pages.length) {
       for (const rawPage of opts.pages) {
@@ -272,18 +308,33 @@ export class PaperDocument {
     return `page${n}`;
   }
 
-  createPage({ name, title, icon, divider = false, html = '', background = null, id = null } = {}) {
+  createPage({ name, title, icon, divider = false, html = '', background = null, id = null, index = null } = {}) {
     const pageId = typeof id === 'string' && id.trim() ? checkId(id.trim(), 'page') : this._nextPageId();
     if (this.pages.some((p) => p.id === pageId)) throw new Error(`Page already exists: ${pageId}`);
+    const rawTitle = name !== undefined && name !== null ? name : title;
+    let resolvedTitle = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+    if (!resolvedTitle) {
+      let n = this.pages.filter((p) => !p.divider).length + 1;
+      while (this.pages.some((p) => p.title === `Page ${n}`)) n += 1;
+      resolvedTitle = `Page ${n}`;
+    }
     const page = {
       id: pageId,
-      title: String(name ?? title ?? `Page ${this.pages.length + 1}`),
+      title: resolvedTitle,
       icon: icon != null && icon !== '' ? String(icon) : null,
       divider: Boolean(divider),
       html: typeof html === 'string' && !divider ? html : '',
       background: background != null && background !== '' ? String(background) : null
     };
-    this.pages.push(page);
+    // Paper Desktop adds a new page right after the page the user is viewing.
+    let insertAt = null;
+    if (Number.isInteger(index) && index >= 0) {
+      insertAt = Math.min(index, this.pages.length);
+    } else {
+      const activeIdx = this.pages.findIndex((p) => p.id === this.activePageId);
+      insertAt = activeIdx === -1 ? this.pages.length : activeIdx + 1;
+    }
+    this.pages.splice(insertAt, 0, page);
     if (!this.activePageId) this.activePageId = page.id;
     return page;
   }
@@ -333,33 +384,70 @@ export class PaperDocument {
     return updated;
   }
 
-  arrangePages({ order = [], removeDividerIds = [] } = {}) {
-    const removeSet = new Set((Array.isArray(removeDividerIds) ? removeDividerIds : []).map((id) => String(id)));
-    if (removeSet.size) {
-      this.pages = this.pages.filter((page) => {
-        if (!removeSet.has(page.id)) return true;
-        return !page.divider; // Never remove content pages via removeDividerIds.
-      });
+  arrangePages(options = {}) {
+    const opts = Array.isArray(options) ? { order: options } : (isPlainObject(options) ? options : {});
+    const removeIds = Array.isArray(opts.removeDividerIds) ? opts.removeDividerIds.map((id) => String(id)) : [];
+    const existingById = new Map(this.pages.map((page) => [page.id, page]));
+    const removeSet = new Set();
+    for (const id of removeIds) {
+      const page = existingById.get(id);
+      if (page && page.divider) removeSet.add(id);
+    }
+    let order = opts.order;
+    if (order === undefined) {
+      // Legacy callers that only remove dividers omit order; keep the remaining order intact.
+      order = this.pages.filter((page) => !(page.divider && removeSet.has(page.id))).map((page) => page.id);
     }
     if (!Array.isArray(order)) throw new TypeError('arrangePages order must be an array of page ids.');
-    if (order.length) {
-      const byId = new Map(this.pages.map((page) => [page.id, page]));
-      const arranged = [];
-      const seen = new Set();
-      for (const entry of order) {
-        const id = typeof entry === 'string'
-          ? entry
-          : (isPlainObject(entry) && typeof entry.id === 'string' ? entry.id : null);
-        if (id && byId.has(id) && !seen.has(id)) {
-          arranged.push(byId.get(id));
-          seen.add(id);
-        }
-      }
-      for (const page of this.pages) {
-        if (!seen.has(page.id)) arranged.push(page);
-      }
-      this.pages = arranged;
+
+    // Validate the entire order before touching the document, so errors make zero changes.
+    const seen = new Set();
+    for (const entry of order) {
+      if (isPlainObject(entry) && entry.type === 'divider') continue;
+      let id = null;
+      if (typeof entry === 'string') id = entry;
+      else if (isPlainObject(entry) && typeof entry.id === 'string') id = entry.id;
+      else throw new Error('arrangePages order entries must be page IDs or { type: "divider" }.');
+      if (!id) throw new Error('arrangePages order contains an empty page ID.');
+      if (seen.has(id)) throw new Error(`arrangePages order repeats page: ${id}`);
+      if (!existingById.has(id)) throw new Error(`arrangePages order contains unknown page: ${id}`);
+      seen.add(id);
     }
+    for (const page of this.pages) {
+      if (!page.divider && !seen.has(page.id)) {
+        throw new Error(`arrangePages order is missing page: ${page.id}`);
+      }
+    }
+
+    const usedIds = new Set(this.pages.map((page) => page.id));
+    const nextDividerId = () => {
+      let n = 1;
+      while (usedIds.has(`div-${n}`)) n += 1;
+      const id = `div-${n}`;
+      usedIds.add(id);
+      return id;
+    };
+
+    const nextPages = [];
+    for (const entry of order) {
+      if (isPlainObject(entry) && entry.type === 'divider') {
+        nextPages.push({
+          id: nextDividerId(),
+          title: 'Divider',
+          icon: null,
+          divider: true,
+          html: '',
+          background: null
+        });
+        continue;
+      }
+      const id = typeof entry === 'string' ? entry : entry.id;
+      if (removeSet.has(id)) continue;
+      const page = existingById.get(id);
+      if (page) nextPages.push(page);
+    }
+
+    this.pages = nextPages;
     if (!this.pages.some((page) => page.id === this.activePageId)) {
       const fallback = this.pages.find((page) => !page.divider) || this.pages[0] || null;
       this.activePageId = fallback ? fallback.id : null;
@@ -393,9 +481,19 @@ export class PaperDocument {
   _findTokenForAlias(aliasOf) {
     const target = String(aliasOf ?? '').trim();
     if (!target) return null;
+    const lower = target.toLowerCase();
+    const bare = lower.replace(/^--/, '');
+    const legacyBare = lower.startsWith('--tok-') ? lower.slice(6) : null;
     return this.tokens.find((token) => token.cssVar === target)
       || this.tokens.find((token) => token.name === target)
-      || this.tokens.find((token) => token.name.toLowerCase() === target.toLowerCase())
+      || this.tokens.find((token) => token.cssVar.toLowerCase() === lower)
+      || this.tokens.find((token) => token.name.toLowerCase() === lower)
+      || this.tokens.find((token) => token.cssVar.toLowerCase() === `--${bare}`)
+      || this.tokens.find((token) => token.name.toLowerCase() === bare)
+      || (legacyBare ? this.tokens.find((token) => token.cssVar.toLowerCase() === `--${legacyBare}`) : null)
+      || (legacyBare ? this.tokens.find((token) => token.name.toLowerCase() === legacyBare) : null)
+      || this.tokens.find((token) => token.cssVar.toLowerCase() === `--tok-${bare}`)
+      || this.tokens.find((token) => token.name.toLowerCase() === `--tok-${bare}`)
       || null;
   }
 
@@ -496,8 +594,9 @@ export class PaperDocument {
 
   /**
    * Updates, creates (upsert), and deletes tokens.
-   * A token whose `value` is null or an empty string is deleted unless `aliasOf` is supplied.
+   * A token whose `value` is null or an empty string (or `delete: true`) is deleted unless `aliasOf` is supplied.
    * Alias targets may be token names or cssVars, including aliases created in the same call.
+   * Supports Paper Desktop's full CSS variable names (for example `--color-primary`) and `newName` renames.
    */
   setTokens(updates) {
     if (!Array.isArray(updates)) throw new TypeError('setTokens expects an array of token updates.');
@@ -507,21 +606,31 @@ export class PaperDocument {
     const deleted = [];
     const deletedTokens = new Set();
 
+    try {
     for (const raw of updates) {
       if (!isPlainObject(raw)) throw new TypeError('Each token update must be an object.');
       const rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
       const rawCssVar = typeof raw.cssVar === 'string' ? raw.cssVar.trim() : '';
+      const rawNewName = typeof raw.newName === 'string' ? raw.newName.trim() : '';
       let existing = null;
       if (rawCssVar) existing = this.tokens.find((token) => token.cssVar === rawCssVar) || null;
-      if (!existing && rawName) existing = this.tokens.find((token) => token.name === rawName) || null;
+      if (!existing && rawName) {
+        existing = this.tokens.find((token) => token.name === rawName)
+          || this.tokens.find((token) => token.cssVar === rawName)
+          || this.tokens.find((token) => token.cssVar === tokenCssVarFromName(rawName))
+          || this.tokens.find((token) => token.name.toLowerCase() === rawName.toLowerCase())
+          || this.tokens.find((token) => token.cssVar.toLowerCase() === tokenCssVarFromName(rawName).toLowerCase())
+          || null;
+      }
+      const matchedByCssVar = Boolean(existing && rawName && existing.cssVar === rawName && existing.name !== rawName);
 
       const hasValue = Object.prototype.hasOwnProperty.call(raw, 'value');
       const hasAlias = Object.prototype.hasOwnProperty.call(raw, 'aliasOf');
       const explicitAlias = hasAlias && raw.aliasOf != null && String(raw.aliasOf).trim()
         ? String(raw.aliasOf).trim()
         : null;
-      const deleting = hasValue && !explicitAlias
-        && (raw.value === null || raw.value === undefined || (typeof raw.value === 'string' && raw.value.trim() === ''));
+      const deleting = raw.delete === true || (hasValue && !explicitAlias
+        && (raw.value === null || raw.value === undefined || (typeof raw.value === 'string' && raw.value.trim() === '')));
 
       if (existing) {
         if (deleting) {
@@ -551,21 +660,41 @@ export class PaperDocument {
         }
         if (typeof raw.description === 'string') existing.description = raw.description;
         if (typeof raw.group === 'string' && raw.group.trim()) existing.group = raw.group.trim();
-        if (rawName && rawName !== existing.name) {
-          // Allow an update identified by cssVar to rename its token name.
-          if (this.tokens.some((token) => token !== existing && token.name === rawName)) {
-            throw new Error(`Token already exists: ${rawName}`);
-          }
-          for (const token of this.tokens) if (token.aliasOf === existing.name) token.aliasOf = rawName;
-          existing.name = rawName;
+
+        const oldName = existing.name;
+        const oldCssVar = existing.cssVar;
+        let nextName = oldName;
+        let nextCssVar = oldCssVar;
+        if (rawNewName) {
+          nextName = rawNewName;
+          nextCssVar = tokenCssVarFromName(rawNewName);
+        }
+        if (rawName && rawName !== existing.name && (rawCssVar || !matchedByCssVar)) {
+          // Legacy rename: an update identified by cssVar may rename its token name.
+          nextName = rawName;
         }
         if (rawCssVar && rawCssVar !== existing.cssVar) {
-          // Renaming cssVar is allowed only when updating via explicit name and unused.
+          // Legacy rename: updating cssVar directly.
           if (!/^--[A-Za-z0-9_-]+$/.test(rawCssVar)) throw new Error(`Invalid token cssVar: ${rawCssVar}`);
-          if (this.tokens.some((token) => token !== existing && token.cssVar === rawCssVar)) {
-            throw new Error(`Token cssVar already exists: ${rawCssVar}`);
+          nextCssVar = rawCssVar;
+        }
+        if (nextName !== existing.name) {
+          if (this.tokens.some((token) => token !== existing && token.name === nextName)) {
+            throw new Error(`Token already exists: ${nextName}`);
           }
-          existing.cssVar = rawCssVar;
+          existing.name = nextName;
+        }
+        if (nextCssVar !== existing.cssVar) {
+          if (!/^--[A-Za-z0-9_-]+$/.test(nextCssVar)) throw new Error(`Invalid token cssVar: ${nextCssVar}`);
+          if (this.tokens.some((token) => token !== existing && token.cssVar === nextCssVar)) {
+            throw new Error(`Token cssVar already exists: ${nextCssVar}`);
+          }
+          existing.cssVar = nextCssVar;
+        }
+        if (oldName !== existing.name || oldCssVar !== existing.cssVar) {
+          for (const token of this.tokens) {
+            if (token.aliasOf === oldName || token.aliasOf === oldCssVar) token.aliasOf = existing.name;
+          }
         }
         updated.push(existing.name);
         continue;
@@ -611,6 +740,10 @@ export class PaperDocument {
       this.tokens.push(token);
       created.push(token.name);
     }
+    } catch (err) {
+      this.tokens = snapshot;
+      throw err;
+    }
 
     // Whatever pointed at a deleted token keeps the value it had, unless that token was made again in the same call
     const isTarget = (token, alias) => token.name === alias || token.cssVar === alias;
@@ -650,11 +783,16 @@ export class PaperDocument {
     if (matcher) {
       list = list.filter((token) => {
         matcher.lastIndex = 0;
-        return matcher.test(token.name);
+        const bareCssVar = String(token.cssVar || '').replace(/^--/, '');
+        return matcher.test(token.cssVar)
+          || matcher.test(bareCssVar)
+          || matcher.test(token.name)
+          || matcher.test(String(token.name).replace(/^--/, ''));
       });
     } else if (typeof opts.namePattern === 'string' && opts.namePattern.trim()) {
       const needle = opts.namePattern.trim().toLowerCase();
-      list = list.filter((token) => token.name.toLowerCase().includes(needle));
+      list = list.filter((token) => [token.cssVar, token.name, String(token.cssVar).replace(/^--/, ''), String(token.name).replace(/^--/, '')]
+        .some((value) => String(value ?? '').toLowerCase().includes(needle)));
     }
 
     if (format === 'json') return list.map((token) => this._publicToken(token));
@@ -670,7 +808,7 @@ export class PaperDocument {
   }
 
   _tailwindVarName(token) {
-    let name = token.name;
+    let name = String(token.name || '').replace(/^--/, '');
     const type = String(token.type || '').toLowerCase();
     if (type === 'color') {
       if (!/^color-/.test(name)) name = `color-${name}`;
@@ -695,10 +833,16 @@ export class PaperDocument {
     return `--${name.replace(/[^A-Za-z0-9_-]+/g, '-')}`;
   }
 
-  /** CSS custom-property declarations, one per line: `--tok-x: value;` */
+  /** CSS custom-property declarations, one per line: `--color-primary: #ff0000;` */
   toCssVars() {
     try { this._resolveAliases(); } catch { /* keep last values */ }
     return this.tokens.map((token) => `${token.cssVar}: ${token.value};`).join('\n');
+  }
+
+  /** A full `:root { ... }` stylesheet for standalone index.html exports. */
+  toTokensCss(options = {}) {
+    const opts = isPlainObject(options) ? options : {};
+    return this.getTokens({ ...opts, format: 'css' });
   }
 
   getCssVarsMap() {
@@ -716,8 +860,12 @@ export class PaperDocument {
     if (typeof rawJsx !== 'string' || !rawJsx.trim()) throw new Error('Component jsx source is required.');
     let jsxBody = rawJsx.trim();
     let parsedModule = null;
-    const moduleLike = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(/.test(jsxBody)
-      || /^(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=/.test(jsxBody);
+    const moduleProbe = jsxBody
+      .replace(/^\s*\/\*[\s\S]*?\*\/\s*/, '')
+      .replace(/^\s*(?:\/\/[^\n]*\n\s*)+/, '')
+      .trim();
+    const moduleLike = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(/.test(moduleProbe)
+      || /^(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=/.test(moduleProbe);
     if (moduleLike) {
       parsedModule = parseJsxComponentModule(jsxBody);
       jsxBody = parsedModule.jsx.trim();
@@ -762,7 +910,24 @@ export class PaperDocument {
     }
 
     const link = input.link !== undefined ? cloneJson(input.link) : (existing && existing.link !== undefined ? cloneJson(existing.link) : null);
-    return { id, name: String(name), jsx: jsxBody, props, slots, link };
+
+    let propMeta = existing && isPlainObject(existing.propMeta) ? (cloneJson(existing.propMeta) || {}) : {};
+    let declarations = existing && Array.isArray(existing.declarations) ? (cloneJson(existing.declarations) || []) : [];
+    if (parsedModule) {
+      if (isPlainObject(parsedModule.propMeta)) propMeta = cloneJson(parsedModule.propMeta) || {};
+      if (Array.isArray(parsedModule.declarations)) declarations = cloneJson(parsedModule.declarations) || [];
+    }
+    if (isPlainObject(input.propMeta)) {
+      propMeta = { ...propMeta, ...(cloneJson(input.propMeta) || {}) };
+    }
+    if (Array.isArray(input.declarations)) {
+      declarations = cloneJson(input.declarations) || [];
+    }
+
+    const comp = { id, name: String(name), jsx: jsxBody, props, slots, link };
+    if (isPlainObject(propMeta) && Object.keys(propMeta).length) comp.propMeta = propMeta;
+    if (Array.isArray(declarations) && declarations.length) comp.declarations = declarations;
+    return comp;
   }
 
   /** `saved` is for components read from a file: those keep the id they have, whatever it is */
@@ -872,31 +1037,72 @@ export class PaperDocument {
     return `msg-${this._messageSeq}`;
   }
 
+  _commentTimestamp(prev = null) {
+    const prevMs = prev ? Date.parse(prev) : NaN;
+    const floor = Math.max(Date.now(), (this._commentClock || 0) + 1, Number.isFinite(prevMs) ? prevMs + 1 : 0);
+    this._commentClock = floor;
+    return new Date(floor).toISOString();
+  }
+
+  _resolveUserId(userId) {
+    const raw = typeof userId === 'string' ? userId.trim() : '';
+    if (!raw) return null;
+    return raw === 'current-user' ? (this.currentUserId || 'user-local') : raw;
+  }
+
+  _makeCommentMessage(msg, fallbackAuthor = 'You', fallbackCreatedAt = null) {
+    const author = typeof msg.author === 'string' && msg.author.trim() ? msg.author.trim() : fallbackAuthor;
+    return {
+      id: typeof msg.id === 'string' && msg.id ? msg.id : this._nextMessageId(),
+      author,
+      authorUserId: authorUserIdFor(author, msg.authorUserId),
+      text: typeof msg.text === 'string' ? msg.text : '',
+      createdAt: typeof msg.createdAt === 'string' && msg.createdAt ? msg.createdAt : (fallbackCreatedAt || this._commentTimestamp()),
+      reactions: Array.isArray(msg.reactions) ? (cloneJson(msg.reactions) || []) : [],
+      attachments: Array.isArray(msg.attachments) ? (cloneJson(msg.attachments) || []) : []
+    };
+  }
+
   addThread(input = {}) {
     if (!isPlainObject(input)) throw new TypeError('addThread expects an object.');
     const id = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : this._nextThreadId();
     if (this.commentThreads.has(id)) throw new Error(`Comment thread already exists: ${id}`);
     const author = typeof input.author === 'string' && input.author.trim() ? input.author.trim() : 'You';
-    const createdAt = typeof input.createdAt === 'string' && input.createdAt ? input.createdAt : new Date().toISOString();
+    const authorUserId = authorUserIdFor(author, input.authorUserId);
+    const createdAt = typeof input.createdAt === 'string' && input.createdAt ? input.createdAt : this._commentTimestamp();
     const pageId = typeof input.pageId === 'string' && input.pageId ? input.pageId : (this.activePageId || 'page1');
     const messages = [];
     if (Array.isArray(input.messages)) {
       for (const msg of input.messages) {
         if (!isPlainObject(msg) || typeof msg.text !== 'string') continue;
-        messages.push({
-          id: typeof msg.id === 'string' && msg.id ? msg.id : this._nextMessageId(),
-          author: typeof msg.author === 'string' && msg.author.trim() ? msg.author.trim() : author,
-          text: msg.text,
+        const msgAuthor = typeof msg.author === 'string' && msg.author.trim() ? msg.author.trim() : author;
+        const msgFallbackId = msgAuthor === author ? authorUserId : undefined;
+        messages.push(this._makeCommentMessage({
+          ...msg,
+          author: msgAuthor,
+          authorUserId: msg.authorUserId != null ? msg.authorUserId : msgFallbackId,
           createdAt: typeof msg.createdAt === 'string' && msg.createdAt ? msg.createdAt : createdAt
-        });
+        }, author, createdAt));
       }
     } else {
       const initialText = typeof input.text === 'string'
         ? input.text
         : (typeof input.message === 'string' ? input.message : '');
       if (initialText.trim()) {
-        messages.push({ id: this._nextMessageId(), author, text: initialText, createdAt });
+        messages.push(this._makeCommentMessage({
+          id: input.messageId,
+          author,
+          authorUserId,
+          text: initialText,
+          createdAt,
+          reactions: input.reactions,
+          attachments: input.attachments
+        }, author, createdAt));
       }
+    }
+    let updatedAt = typeof input.updatedAt === 'string' && input.updatedAt ? input.updatedAt : createdAt;
+    for (const msg of messages) {
+      if (msg.createdAt && msg.createdAt > updatedAt) updatedAt = msg.createdAt;
     }
     const thread = {
       id,
@@ -906,14 +1112,28 @@ export class PaperDocument {
       y: Number.isFinite(Number(input.y)) ? Number(input.y) : 0,
       status: input.status === 'resolved' ? 'resolved' : 'open',
       author,
+      authorUserId,
       createdAt,
+      updatedAt,
       messages
     };
     this.commentThreads.set(id, thread);
     return thread;
   }
 
-  addReply(threadId, input, maybeText) {
+  addCommentThread(input = {}) {
+    return this.addThread(input);
+  }
+
+  addCommentReply(threadId, input, maybeText) {
+    if (isPlainObject(threadId) && (threadId.threadId != null || threadId.commentThreadId != null)) {
+      const box = threadId;
+      const targetId = box.threadId != null ? box.threadId : box.commentThreadId;
+      const rest = { ...box };
+      delete rest.threadId;
+      delete rest.commentThreadId;
+      return this.addCommentReply(targetId, rest, input);
+    }
     const thread = this.commentThreads.get(String(threadId ?? ''));
     if (!thread) return null;
     let reply;
@@ -922,73 +1142,236 @@ export class PaperDocument {
     } else if (isPlainObject(input)) {
       reply = input;
     } else {
-      throw new TypeError('addReply expects a reply object or string.');
+      throw new TypeError('addCommentReply expects a reply object or string.');
     }
     const text = typeof reply.text === 'string' ? reply.text : '';
     if (!text.trim()) throw new Error('Reply text is required.');
     const author = typeof reply.author === 'string' && reply.author.trim() ? reply.author.trim() : 'You';
-    const createdAt = typeof reply.createdAt === 'string' && reply.createdAt ? reply.createdAt : new Date().toISOString();
-    const message = {
-      id: typeof reply.id === 'string' && reply.id ? reply.id : this._nextMessageId(),
+    const createdAt = typeof reply.createdAt === 'string' && reply.createdAt
+      ? reply.createdAt
+      : this._commentTimestamp(thread.updatedAt);
+    const message = this._makeCommentMessage({
+      id: reply.id,
       author,
+      authorUserId: reply.authorUserId,
       text,
-      createdAt
-    };
+      createdAt,
+      reactions: reply.reactions,
+      attachments: reply.attachments
+    }, author, createdAt);
     thread.messages.push(message);
+    if (!thread.updatedAt || message.createdAt > thread.updatedAt) thread.updatedAt = message.createdAt;
     return message;
   }
 
-  listThreads(filters = {}) {
-    const f = typeof filters === 'string' ? { pageId: filters } : (isPlainObject(filters) ? filters : {});
-    const threads = [...this.commentThreads.values()];
-    return threads.filter((thread) => {
-      if (f.pageId != null && f.pageId !== '' && thread.pageId !== String(f.pageId)) return false;
-      if (f.nodeId != null && f.nodeId !== '' && thread.nodeId !== String(f.nodeId)) return false;
-      if (f.status != null && f.status !== '' && f.status !== 'all') {
-        if (Array.isArray(f.status)) {
-          if (!f.status.includes(thread.status)) return false;
-        } else if (thread.status !== String(f.status)) return false;
-      }
-      if (f.author != null && f.author !== '') {
-        const author = String(f.author);
-        const matches = thread.author === author || thread.messages.some((msg) => msg.author === author);
-        if (!matches) return false;
-      }
-      return true;
-    });
+  addReply(threadId, input, maybeText) {
+    return this.addCommentReply(threadId, input, maybeText);
   }
 
-  getThread(threadId) {
+  _threadPreview(thread, previewLength) {
+    const first = Array.isArray(thread.messages) && thread.messages.length ? thread.messages[0] : null;
+    const text = first && typeof first.text === 'string' ? first.text : '';
+    if (!previewLength || previewLength <= 0) return '';
+    if (text.length <= previewLength) return text;
+    return `${text.slice(0, Math.max(0, previewLength - 1))}…`;
+  }
+
+  _threadSummary(thread, previewLength) {
+    const preview = this._threadPreview(thread, previewLength);
+    return {
+      ...cloneThread(thread),
+      messageCount: Array.isArray(thread.messages) ? thread.messages.length : 0,
+      preview,
+      firstMessagePreview: preview
+    };
+  }
+
+  listCommentThreads(options = {}) {
+    const opts = typeof options === 'string' ? { pageId: options } : (isPlainObject(options) ? options : {});
+    const status = opts.status == null || opts.status === '' ? 'open' : opts.status;
+    const statusList = Array.isArray(status) ? status.map((value) => String(value)) : null;
+    if (statusList) {
+      for (const value of statusList) {
+        if (value !== 'open' && value !== 'resolved' && value !== 'all') {
+          throw new Error(`Unknown comment thread status: ${value}. Use "open", "resolved", or "all".`);
+        }
+      }
+    } else if (status !== 'open' && status !== 'resolved' && status !== 'all') {
+      throw new Error(`Unknown comment thread status: ${status}. Use "open", "resolved", or "all".`);
+    }
+    const pageId = opts.pageId != null && opts.pageId !== '' ? String(opts.pageId) : null;
+    const currentPageOnly = !pageId && opts.currentPageOnly === true;
+    const nodeId = opts.nodeId != null && opts.nodeId !== '' ? String(opts.nodeId) : null;
+    const threadAuthorUserId = this._resolveUserId(opts.threadAuthorUserId);
+    const participantUserId = this._resolveUserId(opts.participantUserId);
+    const search = typeof opts.search === 'string' ? opts.search.trim().toLowerCase() : '';
+    const searchScope = opts.searchScope === 'first-message' ? 'first-message' : 'all-messages';
+    const legacyAuthor = opts.author != null && opts.author !== '' ? String(opts.author) : null;
+
+    const sortField = opts.sortField == null || opts.sortField === '' ? 'page' : String(opts.sortField);
+    if (sortField !== 'page' && sortField !== 'createdAt' && sortField !== 'updatedAt') {
+      throw new Error(`Unknown comment sort field: ${sortField}. Use "page", "createdAt", or "updatedAt".`);
+    }
+    const sortDirection = opts.sortDirection == null || opts.sortDirection === '' ? 'asc' : String(opts.sortDirection);
+    if (sortDirection !== 'asc' && sortDirection !== 'desc') {
+      throw new Error(`Unknown comment sort direction: ${sortDirection}. Use "asc" or "desc".`);
+    }
+
+    let limit = opts.limit == null ? 50 : Math.floor(Number(opts.limit));
+    if (!Number.isFinite(limit)) limit = 50;
+    limit = Math.min(200, Math.max(1, limit));
+    let offset = opts.offset == null ? 0 : Math.floor(Number(opts.offset));
+    if (!Number.isFinite(offset)) offset = 0;
+    offset = Math.max(0, offset);
+    let previewLength = opts.previewLength == null ? 240 : Math.floor(Number(opts.previewLength));
+    if (!Number.isFinite(previewLength)) previewLength = 240;
+    previewLength = Math.max(0, previewLength);
+
+    const threads = [...this.commentThreads.values()];
+    const filtered = [];
+    for (let idx = 0; idx < threads.length; idx += 1) {
+      const thread = threads[idx];
+      if (pageId) {
+        if (thread.pageId !== pageId) continue;
+      } else if (currentPageOnly && thread.pageId !== this.activePageId) {
+        continue;
+      }
+      if (nodeId && thread.nodeId !== nodeId) continue;
+      if (statusList) {
+        if (!statusList.includes('all') && !statusList.includes(thread.status)) continue;
+      } else if (status !== 'all' && thread.status !== status) {
+        continue;
+      }
+      const threadAuthor = thread.authorUserId || authorUserIdFor(thread.author);
+      const messages = Array.isArray(thread.messages) ? thread.messages : [];
+      if (threadAuthorUserId && threadAuthor !== threadAuthorUserId) continue;
+      if (participantUserId) {
+        const isParticipant = threadAuthor === participantUserId
+          || messages.some((msg) => (msg.authorUserId || authorUserIdFor(msg.author)) === participantUserId);
+        if (!isParticipant) continue;
+      }
+      if (legacyAuthor) {
+        const matchesAuthor = thread.author === legacyAuthor || messages.some((msg) => msg.author === legacyAuthor);
+        if (!matchesAuthor) continue;
+      }
+      if (search) {
+        const scopedMessages = searchScope === 'first-message' ? messages.slice(0, 1) : messages;
+        const names = [thread.author];
+        if (searchScope === 'first-message') {
+          if (messages[0]) names.push(messages[0].author);
+        } else {
+          for (const msg of messages) names.push(msg.author);
+        }
+        const haystack = [...names.filter(Boolean).map(String), ...scopedMessages.map((msg) => String(msg.text ?? ''))]
+          .join('\n')
+          .toLowerCase();
+        if (!haystack.includes(search)) continue;
+      }
+      filtered.push({ thread, idx });
+    }
+
+    const pageOrder = new Map(this.pages.map((page, idx) => [page.id, idx]));
+    const timeValue = (value) => {
+      const ms = Date.parse(value);
+      return Number.isFinite(ms) ? ms : 0;
+    };
+    filtered.sort((a, b) => {
+      let diff = 0;
+      if (sortField === 'page') {
+        const av = pageOrder.has(a.thread.pageId) ? pageOrder.get(a.thread.pageId) : Number.MAX_SAFE_INTEGER;
+        const bv = pageOrder.has(b.thread.pageId) ? pageOrder.get(b.thread.pageId) : Number.MAX_SAFE_INTEGER;
+        diff = av === bv ? 0 : (av < bv ? -1 : 1);
+      } else if (sortField === 'createdAt') {
+        const av = timeValue(a.thread.createdAt);
+        const bv = timeValue(b.thread.createdAt);
+        diff = av === bv ? 0 : (av < bv ? -1 : 1);
+      } else {
+        const av = timeValue(a.thread.updatedAt || a.thread.createdAt);
+        const bv = timeValue(b.thread.updatedAt || b.thread.createdAt);
+        diff = av === bv ? 0 : (av < bv ? -1 : 1);
+      }
+      if (diff === 0) diff = a.idx - b.idx;
+      return sortDirection === 'desc' ? -diff : diff;
+    });
+
+    return filtered
+      .slice(offset, offset + limit)
+      .map(({ thread }) => this._threadSummary(thread, previewLength));
+  }
+
+  /** Legacy alias; keeps historical default of listing every status. */
+  listThreads(filters = {}) {
+    const f = typeof filters === 'string' ? { pageId: filters } : (isPlainObject(filters) ? filters : {});
+    const opts = { ...f };
+    if (opts.status == null || opts.status === '') opts.status = 'all';
+    if (opts.limit == null) opts.limit = 200;
+    return this.listCommentThreads(opts);
+  }
+
+  getCommentThread(threadId) {
     if (threadId == null) return null;
     return this.commentThreads.get(String(threadId)) || null;
   }
 
-  listAuthors(pageId) {
-    const seen = new Set();
-    const authors = [];
-    const add = (name) => {
-      if (typeof name !== 'string') return;
-      const trimmed = name.trim();
-      if (!trimmed || seen.has(trimmed)) return;
-      seen.add(trimmed);
-      authors.push(trimmed);
-    };
-    for (const thread of this.commentThreads.values()) {
-      if (pageId != null && pageId !== '' && thread.pageId !== String(pageId)) continue;
-      add(thread.author);
-      for (const msg of thread.messages) add(msg.author);
-    }
-    return authors;
+  getThread(threadId) {
+    return this.getCommentThread(threadId);
   }
 
-  setThreadStatus(threadId, status) {
+  listCommentThreadAuthors(options = {}) {
+    const opts = typeof options === 'string' ? { pageId: options } : (isPlainObject(options) ? options : {});
+    const pageId = opts.pageId != null && opts.pageId !== '' ? String(opts.pageId) : null;
+    const authors = new Map();
+    const touch = (author, explicitUserId, time, kind) => {
+      const displayName = typeof author === 'string' && author.trim() ? author.trim() : 'You';
+      const userId = authorUserIdFor(displayName, explicitUserId);
+      let entry = authors.get(userId);
+      if (!entry) {
+        entry = {
+          userId,
+          displayName,
+          threadCount: 0,
+          messageCount: 0,
+          firstSeenAt: null,
+          lastSeenAt: null
+        };
+        authors.set(userId, entry);
+      }
+      if (kind === 'thread') entry.threadCount += 1;
+      else entry.messageCount += 1;
+      if (time) {
+        if (!entry.firstSeenAt || time < entry.firstSeenAt) entry.firstSeenAt = time;
+        if (!entry.lastSeenAt || time > entry.lastSeenAt) entry.lastSeenAt = time;
+      }
+    };
+    for (const thread of this.commentThreads.values()) {
+      if (pageId && thread.pageId !== pageId) continue;
+      touch(thread.author, thread.authorUserId, thread.createdAt, 'thread');
+      for (const msg of thread.messages || []) {
+        touch(msg.author, msg.authorUserId, msg.createdAt, 'message');
+      }
+    }
+    return [...authors.values()];
+  }
+
+  listAuthors(pageId) {
+    return this.listCommentThreadAuthors(pageId).map((author) => author.displayName);
+  }
+
+  setCommentThreadStatus(threadId, status) {
     if (status !== 'open' && status !== 'resolved') {
       throw new Error(`Invalid comment thread status: ${status}. Use "open" or "resolved".`);
     }
-    const thread = this.getThread(threadId);
+    const thread = this.getCommentThread(threadId);
     if (!thread) return null;
-    thread.status = status;
+    if (thread.status !== status) {
+      thread.status = status;
+      thread.updatedAt = this._commentTimestamp(thread.updatedAt);
+    }
     return thread;
+  }
+
+  setThreadStatus(threadId, status) {
+    return this.setCommentThreadStatus(threadId, status);
   }
 
   /* ───────────────────────────── persistence ───────────────────────────── */
@@ -1192,27 +1575,37 @@ export class PaperDocument {
       if (doc.commentThreads.has(id)) continue;
       const createdAt = typeof rawThread.createdAt === 'string' && rawThread.createdAt
         ? rawThread.createdAt
-        : new Date().toISOString();
+        : doc._commentTimestamp();
       const author = typeof rawThread.author === 'string' && rawThread.author.trim() ? rawThread.author.trim() : 'You';
+      const authorUserId = authorUserIdFor(author, rawThread.authorUserId);
       const messages = [];
       if (Array.isArray(rawThread.messages)) {
         for (const msg of rawThread.messages) {
           if (!isPlainObject(msg) || typeof msg.text !== 'string') continue;
+          const msgAuthor = typeof msg.author === 'string' && msg.author.trim() ? msg.author.trim() : author;
           messages.push({
             id: typeof msg.id === 'string' && msg.id ? msg.id : doc._nextMessageId(),
-            author: typeof msg.author === 'string' && msg.author.trim() ? msg.author.trim() : author,
+            author: msgAuthor,
+            authorUserId: authorUserIdFor(msgAuthor, msg.authorUserId != null ? msg.authorUserId : (msgAuthor === author ? authorUserId : undefined)),
             text: msg.text,
-            createdAt: typeof msg.createdAt === 'string' && msg.createdAt ? msg.createdAt : createdAt
+            createdAt: typeof msg.createdAt === 'string' && msg.createdAt ? msg.createdAt : createdAt,
+            reactions: Array.isArray(msg.reactions) ? (cloneJson(msg.reactions) || []) : [],
+            attachments: Array.isArray(msg.attachments) ? (cloneJson(msg.attachments) || []) : []
           });
         }
       } else if (typeof rawThread.text === 'string' && rawThread.text.trim()) {
         messages.push({
           id: doc._nextMessageId(),
           author,
+          authorUserId,
           text: rawThread.text,
-          createdAt
+          createdAt,
+          reactions: [],
+          attachments: []
         });
       }
+      let updatedAt = typeof rawThread.updatedAt === 'string' && rawThread.updatedAt ? rawThread.updatedAt : createdAt;
+      for (const msg of messages) if (msg.createdAt > updatedAt) updatedAt = msg.createdAt;
       doc.commentThreads.set(id, {
         id,
         nodeId: rawThread.nodeId != null && rawThread.nodeId !== '' ? String(rawThread.nodeId) : null,
@@ -1221,9 +1614,16 @@ export class PaperDocument {
         y: Number.isFinite(Number(rawThread.y)) ? Number(rawThread.y) : 0,
         status: rawThread.status === 'resolved' ? 'resolved' : 'open',
         author,
+        authorUserId,
         createdAt,
+        updatedAt,
         messages
       });
+      const times = [createdAt, updatedAt, ...messages.map((msg) => msg.createdAt)];
+      for (const time of times) {
+        const ms = Date.parse(time);
+        if (Number.isFinite(ms) && ms > (doc._commentClock || 0)) doc._commentClock = ms;
+      }
     }
     return doc;
   }

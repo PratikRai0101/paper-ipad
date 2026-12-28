@@ -8,6 +8,18 @@
 
 import { shaderDefaults } from './shaders/gl-engine.js';
 
+const FALLBACK_SHADER_DEFAULTS = Object.freeze({ angle: 132, tilt: 58 });
+
+function safeShaderDefaults(id) {
+  try {
+    const defaults = shaderDefaults(id);
+    if (defaults && Number.isFinite(Number(defaults.angle)) && Number.isFinite(Number(defaults.tilt))) {
+      return { ...defaults };
+    }
+  } catch { /* fall through */ }
+  return { ...FALLBACK_SHADER_DEFAULTS };
+}
+
 const SHADER_GUIDES = [
   {
     name: 'FlutedGlass',
@@ -110,8 +122,92 @@ const SHADER_GUIDES = [
     id: 'metaballs',
     summary: 'Blobby merging liquid metaballs with glossy shading.',
     behavior: 'Soft-body distance fields merge and separate like liquid droplets. Angle moves the light; tilt changes metaball surface tension and glow.'
+  },
+  {
+    name: 'ImageDithering',
+    id: 'image-dithering',
+    summary: 'Pixel-mapped image dithering with ordered Bayer thresholds.',
+    behavior: 'A procedural image field is quantized through an ordered dither matrix into crisp pixel-level dots. Angle rotates the dither lattice; tilt changes cell size and contrast.'
+  },
+  {
+    name: 'HalftoneDots',
+    id: 'halftone-dots',
+    summary: 'Variable-size halftone dots that follow tonal gradients.',
+    behavior: 'Soft tonal fields break into a classic print halftone screen with larger dots in dark areas and small dots in highlights. Angle rotates the dot screen; tilt controls dot scale and contrast.'
+  },
+  {
+    name: 'LensDistortion',
+    id: 'lens-distortion',
+    summary: 'Optical lens refraction with chromatic warping.',
+    behavior: 'A glass-like lens bends an underlying color field with red/blue channel separation near the rim. Angle orients the lens highlights; tilt strengthens refraction and edge distortion.'
+  },
+  {
+    name: 'Heatmap',
+    id: 'heatmap',
+    summary: 'Thermal heatmap fields with glowing hot spots.',
+    behavior: 'Smooth moving heat sources blend through a deep blue, magenta, amber and white thermal ramp. Angle steers the heat field; tilt raises the hotspot intensity and contour contrast.'
+  },
+  {
+    name: 'GemSmoke',
+    id: 'gem-smoke',
+    summary: 'Iridescent gemstone smoke with prismatic internal facets.',
+    behavior: 'Refracted gem-like color bands drift through volumetric smoke, catching sharp spectral highlights. Angle turns the light direction; tilt densifies the smoke and deepens faceting.'
+  },
+  {
+    name: 'StaticMeshGradient',
+    id: 'static-mesh-gradient',
+    summary: 'Static multi-point mesh gradient without animation drift.',
+    behavior: 'A calm mesh of blended color anchors forms a still, wide-gamut gradient field. Angle rotates the mesh orientation; tilt widens the warp between color points.'
+  },
+  {
+    name: 'StaticRadialGradient',
+    id: 'static-radial-gradient',
+    summary: 'Static radial color gradient with a soft centered glow.',
+    behavior: 'Concentric color stops radiate from a focal point for calm hero and card backgrounds. Angle shifts the focal direction; tilt changes falloff spread and edge feathering.'
+  },
+  {
+    name: 'Dithering',
+    id: 'dithering',
+    summary: 'Classic ordered dithering over a smooth gradient.',
+    behavior: 'A smooth color ramp is quantized through a fine dither matrix for a retro 1-bit print feel. Angle rotates the dither cell pattern; tilt changes density and contrast.'
+  },
+  {
+    name: 'Swirl',
+    id: 'swirl',
+    summary: 'Fluid swirl distortion spiraling around a moving center.',
+    behavior: 'Color fields twist into a vortex with soft silky arms. Angle turns the swirl orientation; tilt tightens the spiral twist and displacement.'
+  },
+  {
+    name: 'Waves',
+    id: 'waves',
+    summary: 'Layered liquid waves rolling across a color surface.',
+    behavior: 'Multiple sine wave crests travel through a saturated gradient with glossy highlights. Angle sets wave travel direction; tilt raises wave amplitude.'
+  },
+  {
+    name: 'SimplexNoise',
+    id: 'simplex-noise',
+    summary: 'Smooth simplex noise clouds with organic color flow.',
+    behavior: 'Multi-octave simplex noise produces soft, flowing cloud bands without harsh contours. Angle shifts the field orientation; tilt scales noise frequency and detail.'
+  },
+  {
+    name: 'PulsingBorder',
+    id: 'pulsing-border',
+    summary: 'Glowing pulsing border ring with animated light sweep.',
+    behavior: 'A luminous frame pulses around a transparent or tinted center, ideal for callouts and cards. Angle drives the light sweep around the border; tilt controls border thickness and glow.'
+  },
+  {
+    name: 'ColorPanels',
+    id: 'color-panels',
+    summary: 'Tilted translucent color panels stacked in depth.',
+    behavior: 'Layered glass-like color slabs overlap with soft gradient edges and depth. Angle changes panel tilt and orientation; tilt adjusts spacing, depth and blend.'
+  },
+  {
+    name: 'SmokeRing',
+    id: 'smoke-ring',
+    summary: 'Volumetric smoke ring with soft drifting turbulence.',
+    behavior: 'A toroidal ring of illuminated smoke curls around a hollow center with wispy edges. Angle turns the ring and lighting; tilt thickens the smoke and increases turbulence.'
   }
-].map((guide) => ({ ...guide, defaults: shaderDefaults(guide.id) }));
+].map((guide) => ({ ...guide, defaults: safeShaderDefaults(guide.id) }));
 
 const SHADER_BY_NAME = new Map(SHADER_GUIDES.map((s) => [s.name, s]));
 const SHADER_BY_LOWER = new Map();
@@ -200,14 +296,18 @@ const MCP_INSTRUCTIONS = `# Paper for iPad — MCP instructions
 
 Paper for iPad is a local-first canvas where the DOM is the source of truth: artboards are real HTML + CSS Flexbox, components are tagged with \`data-component-ref\` and \`data-props\`, tokens are CSS custom properties, and live shaders are WebGL2 canvases inside \`[data-shader]\` wrappers.
 
+This MCP server follows the Paper Desktop 0.5.20 tool surface: canonical tools accept \`fileId\` for parity and target the open local project when it is omitted.
+
 ## Working loop
 1. Inspect first with \`get_basic_info\`, \`get_tree_summary\`, \`get_node_info\`, \`get_children\`, \`find_nodes\`, or \`get_selection\`.
 2. Mutate with the canonical tools: \`create_artboard\`, \`write_jsx\`, \`write_html\`, \`update_styles\`, \`set_text_content\`, \`rename_nodes\`, \`delete_nodes\`, \`duplicate_nodes\`, and \`move_nodes\`. Every mutation requires explicit, valid arguments and an existing nodeId where applicable.
 3. Work on components with \`write_jsx_component\`, \`get_jsx_component\`, \`export_jsx_component\`, \`update_props\`, \`reset_overrides\`, and \`set_component_link\`. Instances are tagged with \`data-component-ref\` and \`data-props\`.
-4. Organize pages with \`create_page\`, \`update_pages\`, and \`arrange_pages\`; manage CSS variables with \`get_tokens\`, \`create_tokens\`, and \`set_tokens\`.
-5. Export with \`get_jsx\`, \`export_jsx\`, \`export\`, or \`export_combined_pdf\`, and call \`finish_working_on_nodes\` when a batch of edits is complete.
+4. Organize pages with \`create_page\`, \`update_pages\`, and \`arrange_pages\`. New pages are inserted after the page the user is viewing; \`arrange_pages\` takes the complete page order, supports \`{ "type": "divider" }\` entries for new dividers, and rejects missing/unknown/repeated IDs without changing anything. Manage design tokens with \`get_tokens\`, \`create_tokens\`, and \`set_tokens\`.
+5. Read and resolve review comments with \`list_comment_threads\`, \`get_comment_thread\`, \`list_comment_thread_authors\`, and \`set_comment_thread_status\`. List defaults to open threads; filters cover page, node, status, thread author, participant, search scope, sorting and pagination. User ID filters accept \`"current-user"\`.
+6. Export with \`get_jsx\`, \`export_jsx\`, \`export\`, or \`export_combined_pdf\`, and call \`finish_working_on_nodes\` when a batch of edits is complete.
 
 ## Key rules
+- Token names are real CSS custom properties, not prefixed with \`--tok-\`: create color tokens with \`name: "--color-primary"\` and use them as \`var(--color-primary)\`. Bare names such as \`"Brand Blue"\` are slugified to \`--brand-blue\`; legacy projects that stored \`--tok-*\` CSS variables keep working.
 - Never fabricate nodeIds. Read the tree or selection first, and pass the exact nodeId.
 - JSX is parsed by a safe, static parser (no eval). \`<script>\`, \`<style>\`, \`<iframe>\`, \`<form>\`, SMIL animation, \`on*\` handlers, \`srcdoc\`, and unsafe URLs are stripped or rejected.
 - Style objects use camelCase properties and numeric pixel values: \`style={{ display: 'flex', gap: 12, backgroundColor: '#fff' }}\`. \`opacity\`, \`fontWeight\`, \`lineHeight\`, \`zIndex\`, \`flex\`, \`flexGrow\`, and \`flexShrink\` stay unitless.
@@ -314,7 +414,9 @@ export function PlantCard({ name = 'Tomato', latin = 'Solanum lycopersicum', com
 \`\`\`
 
 ## Rules
-- Exactly one component function per module; props may be destructured with static literal defaults.
+- Exactly one component function per module; props may be destructured with static defaults.
+- Local \`const\` bindings and simple pure helper functions declared before \`return (...)\` are evaluated safely (no \`eval\`). JSX expressions support ternaries, logical operators, comparisons, arithmetic, template literals, safe \`Math.*\`, \`Number\`/\`String\`/\`Boolean\`, and array \`.map()\` / \`.filter()\` / \`.slice()\` / \`.join()\`.
+- JSDoc on props or the component function documents types and editor controls: \`@param {number} [props.size=16] Size\`, \`@control slider|color|select|toggle|text\`, \`@option\`, \`@min\`, \`@max\`, \`@step\`. Inline TypeScript prop types such as \`variant?: "primary" | "secondary"\` are also read.
 - No \`eval\`, \`new Function\`, hooks, side effects, \`<script>\`, \`<style>\`, \`on*\` handlers, or unsafe URLs.
 - Use \`style={{ ... }}\` objects or Tailwind-like className strings; camelCase becomes kebab-case CSS.
 - Mark replaceable regions with \`<slot name="footer">fallback</slot>\` or \`data-slot="footer"\`.
@@ -360,7 +462,7 @@ Paper's live shaders are WebGL2 components rendered into \`[data-shader]\` wrapp
 <FlutedGlass angle={132} tilt={58} />
 \`\`\`
 
-The 17 canonical shader tags are:
+The 31 canonical shader tags (all 30 Paper Desktop shaders plus \`HalftoneDither\`) are:
 
 ${SHADER_GUIDES.map((s) => `- \`<${s.name} />\` — ${s.summary}`).join('\n')}
 
@@ -368,6 +470,8 @@ ${SHADER_GUIDES.map((s) => `- \`<${s.name} />\` — ${s.summary}`).join('\n')}
 - \`angle\` (number, 0–360): direction/rotation.
 - \`tilt\` (number, 0–100): intensity/density.
 - \`speed\` (number, default 1): animation speed; 0 freezes.
+- \`intensity\` (number, 0–1, optional): contrast/glow strength.
+- \`scale\` (number, default 1, optional): pattern scale for shaders that support it.
 - \`tint\` (string hex, optional): color tint.
 - \`style\` / \`className\`: size and position the wrapper (give it explicit width/height).
 
@@ -439,7 +543,7 @@ GUIDE_MAP.set('components/breaking-changes', {
 GUIDE_MAP.set('components/shaders', {
   topic: 'components/shaders',
   title: 'Shaders as components',
-  description: 'Using Paper WebGL2 shader tags and the 17 canonical shader components.',
+  description: 'Using Paper WebGL2 shader tags and the 31 canonical shader components.',
   content: COMPONENTS_SHADERS
 });
 for (const shader of SHADER_GUIDES) {
