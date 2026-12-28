@@ -49,7 +49,7 @@ This prototype splits the work into three layers. Real HTML, CSS, and WebGL2 sta
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/shader-kit-dark.png" alt="Dark Mode Shader Kit showing eight live WebGL2 shaders including FlutedGlass, LiquidMetal, MeshGradient, and HalftoneCMYK" /></td>
+    <td width="50%"><img src="docs/screenshots/shader-kit-dark.png" alt="Dark Mode Shader Kit showing seventeen live WebGL2 shaders including FlutedGlass, LiquidMetal, MeshGradient, and HalftoneCMYK" /></td>
     <td width="50%"><img src="docs/screenshots/universal-mcp.png" alt="Connect MCP popover showing the iPad LAN endpoint, per-session Bearer token, and JSON configuration for coding agents" /></td>
   </tr>
   <tr>

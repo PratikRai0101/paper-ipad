@@ -83,8 +83,17 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 
 ## 9. Automated Tests (also run in CI on every push)
 ```bash
+# Unit tests
 node --test tests/engine.test.mjs         # Export and sanitizing helpers
-node --test tests/project-flow.test.mjs   # Save, rename, Home, agent edits, shader steering and SVG pasting in headless Chrome
+node --test tests/shaders.test.mjs        # Shader catalog and engine
+node --test tests/mcp-parity.test.mjs     # JSX parser, document model, guides and MCP tool registry
+
+# Headless Chrome
+node --test tests/project-flow.test.mjs   # Save, rename, Home, agent edits, shader steering and SVG pasting
+node --test tests/editor-flow.test.mjs    # Inspector, tokens, paste, shortcuts, gestures and code export
+node --test tests/parity-e2e.test.mjs     # MCP tools on the live canvas, components, comments and exports
+
+# Native code (macOS)
 swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests && /tmp/paperpad-swift-tests
 ```
 The Chrome tests need Node 22+ and Google Chrome (or `CHROME_PATH`), and nothing from npm. Real Pencil hover and tilt still need a check on the iPad.

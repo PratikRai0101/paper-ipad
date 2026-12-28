@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { GUIDE_TOPICS, SHADER_NAMES, getGuide } from '../WebEngine/src/guides.js';
 import { parseJsxToAst, jsxToSafeHtml, parseJsxComponentModule, SHADER_TAGS, SHADER_IDS } from '../WebEngine/src/jsx-parser.js';
 import { PaperDocument } from '../WebEngine/src/document.js';
+import { isSafeSrcset } from '../WebEngine/src/codegen.js';
+import { SHADER_CATALOG } from '../WebEngine/src/shaders/gl-engine.js';
 import {
   MCP_INSTRUCTIONS,
   CANONICAL_TOOLS,
@@ -1461,4 +1463,151 @@ test('mcp dispatcher fallback document path sanitizes writes and exposes synthet
   const finished = jsonOf(dispatcher.callTool('d', 'finish_working_on_nodes', {}));
   assert.equal(finished.count, 3);
   assert.deepEqual(jsonOf(dispatcher.callTool('d', 'get_basic_info', {})).workingNodes, []);
+});
+
+/* ─────────────────────────── attribute names, defaults, ids ─────────────────────────── */
+
+/** The parser answers with a string or an object holding one, depending on the call */
+const htmlOf = (jsx, options) => {
+  const result = jsxToSafeHtml(jsx, options);
+  return typeof result === 'string' ? result : result.html;
+};
+
+test('spread props cannot smuggle in attributes through odd names', () => {
+  for (const spread of [
+    '{" href":"javascript:alert(1)"}', '{" onerror":"alert(1)"}', '{" style":"position:fixed;inset:0"}',
+    '{"\\tonclick":"alert(1)"}', '{"x onerror":"alert(1)"}', '{"x/onerror":"alert(1)"}', '{"a=b onclick":"alert(1)"}',
+    '{"onError":"alert(1)"}', '{"SRCDOC":"<b>x</b>"}', '{"href":"javascript:alert(1)"}', '{"srcSet":"javascript:alert(1) 1x"}'
+  ]) {
+    for (const tag of ['a', 'img', 'FlutedGlass']) {
+      const html = htmlOf(`<${tag} {...${spread}} />`);
+      assert.match(html, /</, `${tag} still renders`);
+      assert.doesNotMatch(html, /javascript:|alert|onerror|onclick|srcdoc|position:\s*fixed/i, `${tag} ${spread}`);
+    }
+  }
+  const safe = htmlOf('<a {...{"href":"https://example.com","data-x":"1","aria-label":"Go","style":{"color":"red"}}}>x</a>');
+  assert.match(safe, /href="https:\/\/example\.com"/);
+  assert.match(safe, /data-x="1"/);
+  assert.match(safe, /aria-label="Go"/);
+  assert.match(safe, /color:\s*red/);
+});
+
+test('srcset keeps safe candidates, data images included, and refuses scripts', () => {
+  for (const ok of ['', 'a.png', 'a.png 1x, b.png 2x', 'a.png, b.png 2x', 'data:image/png;base64,AAAA 1x, https://e.com/b.png 2x']) assert.equal(isSafeSrcset(ok), true, ok);
+  for (const bad of ['javascript:alert(1)', 'a.png 1x, javascript:alert(1) 2x', 'a.png,javascript:alert(1)', 'data:text/html;base64,AAAA 1x']) assert.equal(isSafeSrcset(bad), false, bad);
+});
+
+test('shader tags and guides use the defaults of their own shader', () => {
+  const names = Object.fromEntries(Object.entries(SHADER_TAGS).map(([tag, id]) => [id, tag]));
+  for (const { id, defaults } of SHADER_CATALOG) {
+    const expected = { angle: defaults.angle, tilt: Math.round(defaults.tilt * 100) };
+    const html = htmlOf(`<${names[id]} />`);
+    assert.match(html, new RegExp(`data-shader-angle="${expected.angle}"`), id);
+    assert.match(html, new RegExp(`data-shader-tilt="${expected.tilt}"`), id);
+    const guide = getGuide(`components/shaders/${names[id]}`);
+    assert.deepEqual(guide.shader.defaults, expected, id);
+    assert.equal(guide.props.angle.default, expected.angle);
+  }
+  assert.match(htmlOf('<Voronoi />'), /data-shader-angle="45"[^>]*data-shader-tilt="55"/);
+});
+
+test('instances remember the props they were given, even ones equal to a default', () => {
+  const doc = new PaperDocument();
+  doc.upsertComponent({ name: 'Card', jsx: '<h1>{title}</h1>', props: { title: 'Hi', n: 3 } });
+  const html = jsonOf(createMcpDispatcher({ document: doc }).callTool('o', 'write_jsx', { jsx: '<Card title="Hi" />' })).html;
+  assert.match(html, /data-own-props='\{"title":"Hi"\}'/);
+  assert.match(html, /data-props='\{"title":"Hi","n":3\}'/);
+});
+
+test('a component module is exported with its defaults', () => {
+  const { doc, adapter } = makeFakeAdapter();
+  const dispatcher = createMcpDispatcher(adapter);
+  assert.ok(isOk(dispatcher.callTool('x', 'write_jsx_component', { jsx: 'function Card({ title = "Hi", big = false, n = 3 }) { return <h1>{title}</h1>; }' })));
+  const code = textOf(dispatcher.callTool('x', 'export_jsx_component', { name: 'Card', format: 'module' }));
+  assert.ok(code.startsWith('export function Card({ title = "Hi", big = false, n = 3 }) {'), code);
+  // Reading the export back gives the same defaults
+  assert.ok(isOk(dispatcher.callTool('x', 'write_jsx_component', { name: 'Copy', jsx: code })));
+  assert.deepEqual({ ...doc.getComponent('Copy').props }, { title: 'Hi', big: false, n: 3 });
+});
+
+test('tokens can be renamed by cssVar, and aliases outlive the token they pointed at', () => {
+  const doc = new PaperDocument();
+  doc.createTokens([
+    { name: 'brand', type: 'color', value: '#112233' }, { name: 'accent', type: 'color', aliasOf: 'brand' },
+    { name: 'link', type: 'color', aliasOf: 'accent' }, { name: 'other', type: 'color', value: '#FFFFFF' }
+  ]);
+  const get = (name) => doc.getTokens().find((t) => t.name === name);
+  const cssVar = get('brand').cssVar;
+  doc.setTokens([{ cssVar, name: 'primary' }]);
+  assert.equal(get('brand'), undefined);
+  assert.equal(get('primary').cssVar, cssVar);
+  assert.equal(get('accent').aliasOf, 'primary');
+  assert.throws(() => doc.setTokens([{ cssVar, name: 'other' }]), /already exists/);
+  doc.setTokens([{ name: 'primary', value: null }]);
+  assert.equal(get('primary'), undefined);
+  assert.deepEqual([get('accent').value, get('accent').aliasOf], ['#112233', null]);
+  assert.deepEqual([get('link').value, get('link').aliasOf], ['#112233', 'accent']);
+});
+
+test('finish_working_on_nodes with nodeIds finishes only those', () => {
+  const { adapter } = makeFakeAdapter();
+  const passed = [];
+  adapter.finishWorkingOnNodes = ({ nodeIds }) => { passed.push(nodeIds); return { ok: true }; };
+  const dispatcher = createMcpDispatcher(adapter);
+  dispatcher.callTool('f', 'update_styles', { nodeId: 'n1', styles: { opacity: 1 } });
+  dispatcher.callTool('f', 'update_styles', { nodeId: 'n2', styles: { opacity: 1 } });
+  const working = () => jsonOf(dispatcher.callTool('f', 'get_basic_info', {})).workingNodes;
+  assert.deepEqual(working(), ['n1', 'n2']);
+  assert.deepEqual(jsonOf(dispatcher.callTool('f', 'finish_working_on_nodes', { nodeIds: ['n1', 'unknown'] })).finished, ['n1']);
+  assert.deepEqual(working(), ['n2']);
+  assert.deepEqual(jsonOf(dispatcher.callTool('f', 'finish_working_on_nodes', {})).finished, ['n2']);
+  assert.deepEqual(working(), []);
+  assert.deepEqual(passed, [['n1'], ['n2']]);
+});
+
+test('reset_overrides takes nodeId or instanceId, and needs one of them', () => {
+  const { doc, adapter } = makeFakeAdapter();
+  const dispatcher = createMcpDispatcher(adapter);
+  doc.recordOverride('n2', 'title', { color: 'red' });
+  assert.equal(jsonOf(dispatcher.callTool('r', 'reset_overrides', { instanceId: 'n2' })).hadOverrides, true);
+  assert.equal(doc.getOverrides('n2'), null);
+  const neither = dispatcher.callTool('r', 'reset_overrides', {});
+  assert.equal(neither.isError, true);
+  assert.match(textOf(neither), /nodeId or instanceId/);
+});
+
+test('reserved object keys are refused as ids', () => {
+  const { doc, adapter } = makeFakeAdapter();
+  const dispatcher = createMcpDispatcher(adapter);
+  for (const id of ['__proto__', 'constructor', 'prototype']) {
+    assert.throws(() => doc.createPage({ id }), /reserved/);
+    assert.throws(() => doc.upsertComponent({ id, name: 'Fine', jsx: '<p>x</p>' }), /reserved/);
+    assert.throws(() => doc.recordOverride(id, 'part', { text: 'x' }), /reserved/);
+    assert.throws(() => doc.recordOverride('n2', id, { text: 'x' }), /reserved/);
+    for (const [tool, args] of [
+      ['create_page', { name: 'P', id }], ['update_pages', { updates: [{ id, title: 'x' }] }], ['write_html', { html: '<p>x</p>', id }],
+      ['write_jsx_component', { id, name: 'Fine', jsx: '<p>x</p>' }], ['reset_overrides', { nodeId: id }]
+    ]) {
+      const result = dispatcher.callTool('k', tool, args);
+      assert.equal(result.isError, true, `${tool} ${id}`);
+      assert.match(textOf(result), /reserved/, tool);
+    }
+  }
+  // A component may still be called Prototype: it gets another id
+  assert.equal(doc.upsertComponent({ name: 'Prototype', jsx: '<p>x</p>' }).id, 'prototype-component');
+  // Files that already hold such a page keep it
+  const old = JSON.parse('{"pageMeta":[{"id":"__proto__","title":"Odd"}],"pages":{"__proto__":"<p>kept</p>"}}');
+  assert.match(JSON.stringify(PaperDocument.fromJSON(old).toJSON()), /<p>kept<\/p>/);
+});
+
+test('a divider page never holds layers', () => {
+  const doc = new PaperDocument();
+  const page = doc.createPage({ name: 'Real', html: '<p>x</p>' });
+  doc.updatePages([{ id: page.id, divider: true, html: '<p>y</p>' }]);
+  assert.equal(doc.getPage(page.id).html, '');
+  doc.updatePages([{ id: page.id, html: '<p>z</p>' }]);
+  assert.equal(doc.getPage(page.id).html, '');
+  assert.equal(doc.createPage({ name: 'Line', divider: true, html: '<p>x</p>' }).html, '');
+  doc.updatePages([{ id: page.id, divider: false, html: '<p>back</p>' }]);
+  assert.equal(doc.getPage(page.id).html, '<p>back</p>');
 });

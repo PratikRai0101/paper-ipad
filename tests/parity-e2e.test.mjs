@@ -225,6 +225,93 @@ flow('components: instances take props, keep overrides, and can be reset', async
   assert.match(textOf(await call(p, 'export_jsx_component', { name: 'Card', componentId: 'card', id: 'card' })), /title/);
 });
 
+flow('a prop that was passed survives a new default, even when it equalled the old one', async (p) => {
+  const component = (title) => ({ name: 'Greeting', jsx: `function Greeting({ title = "${title}" }) { return <div><h3>{title}</h3></div>; }` });
+  await ok(p, 'write_jsx_component', component('Hi'));
+  const explicit = (await ok(p, 'write_jsx', { jsx: '<Greeting title="Hi" />' })).nodeId;
+  const plain = (await ok(p, 'write_jsx', { jsx: '<Greeting />' })).nodeId;
+  const texts = async () => [await query(p, `${node(explicit)} h3`, (el) => el.textContent), await query(p, `${node(plain)} h3`, (el) => el.textContent)];
+  await ok(p, 'write_jsx_component', component('Bye'));
+  assert.deepEqual(await texts(), ['Hi', 'Bye']);
+  await reopen(p);
+  await ok(p, 'write_jsx_component', component('Hi'));
+  await ok(p, 'write_jsx_component', component('Later'));
+  assert.deepEqual(await texts(), ['Hi', 'Later']);
+  await ok(p, 'reset_overrides', { instanceId: explicit });
+  assert.deepEqual(await texts(), ['Hi', 'Later']);
+  assert.match(textOf(await call(p, 'get_jsx', { nodeId: explicit })), /<Greeting title="Hi"/);
+  assert.doesNotMatch(textOf(await call(p, 'get_jsx', { nodeId: plain })), /title=|own-props/);
+});
+
+flow('set_component_link sets, saves, undoes and clears a link', async (p) => {
+  await ok(p, 'write_jsx_component', { name: 'Card', jsx: CARD });
+  const link = async () => (await saved(p)).components.find((c) => c.name === 'Card').link ?? null;
+  await ok(p, 'set_component_link', { name: 'Card', link: { fileId: 'file-1' } });
+  assert.deepEqual(await link(), { fileId: 'file-1' });
+  await reopen(p);
+  assert.deepEqual(await link(), { fileId: 'file-1' });
+  await ok(p, 'set_component_link', { componentId: 'card', link: null });
+  assert.equal(await link(), null);
+  await undo(p);
+  assert.deepEqual(await link(), { fileId: 'file-1' });
+  await fails(p, 'set_component_link', { componentId: 'nope', link: null }, /not found/i);
+});
+
+flow('update_pages changes titles, icons, colors, layers and dividers', async (p) => {
+  await fails(p, 'update_pages', { updates: [{ id: 'page3', divider: true }] }, /not empty/);
+  await ok(p, 'delete_nodes', { nodeIds: ['ab3'] });
+  await ok(p, 'update_pages', { updates: [
+    { id: 'page1', title: 'Start', background: '#112233', html: '<h2>Fresh start</h2>' },
+    { id: 'page3', divider: true, html: '<p>never</p>' }
+  ] });
+  assert.match(await query(p, '#canvasWorld', (el) => el.textContent), /Fresh start/, 'the page on screen shows its new layers');
+  assert.equal(await query(p, node('ab')), null);
+  assert.equal(await p.run(() => window.__paperApp.stageEl.style.backgroundColor), 'rgb(17, 34, 51)');
+  assert.match(await query(p, '#pagesList', (el) => el.textContent), /Start/);
+  await reopen(p);
+  const state = await saved(p);
+  assert.match(state.pages.page1, /Fresh start/);
+  assert.equal(state.pages.page3 ?? '', '');
+  assert.equal(state.pageMeta.find((m) => m.id === 'page3').divider, true);
+  assert.equal(state.pageMeta.find((m) => m.id === 'page1').title, 'Start');
+  await fails(p, 'update_pages', { updates: [{ id: 'missing', title: 'x' }] }, /missing/);
+});
+
+flow('the native side is told about every open panel and comment card', async (p) => {
+  /** Whether the last rects sent to Swift include the one of `selector` */
+  const covered = (selector) => p.run((sel) => {
+    const r = document.querySelector(sel).getBoundingClientRect();
+    const { rects } = window.__host.log.filter((m) => m.type === 'floatingRects').at(-1);
+    return rects.some((q) => Math.abs(q.x - r.left) < 1 && Math.abs(q.y - r.top) < 1 && Math.abs(q.w - r.width) < 1 && Math.abs(q.h - r.height) < 1);
+  }, selector);
+  const sent = () => p.run(() => window.__host.log.filter((m) => m.type === 'floatingRects').length);
+  const count = () => p.run(() => window.__host.log.filter((m) => m.type === 'floatingRects').at(-1).rects.length);
+  await tap(p, '#btnRailCode');
+  assert.equal(await covered('#codeDrawer'), true);
+  const open = await count();
+  await tap(p, '#btnCloseCode');
+  assert.equal(await count(), open - 1);
+  for (const id of ['btnHomeMcp', 'btnCloseTrace']) {
+    const before = await sent();
+    await tap(p, `#${id}`);
+    assert.ok(await sent() > before, id);
+  }
+  await p.run(() => {
+    const pin = window.__paperApp.scene.addCommentPin(10, 10, document.querySelector('[data-node-id="box"]'));
+    pin.querySelector('textarea').value = 'Note';
+    pin.querySelector('[data-save-comment]').click();
+  });
+  const closed = await count();
+  await tap(p, '.comment-pin [data-toggle-comment]');
+  assert.equal(await covered('.comment-card'), true);
+  assert.equal(await count(), closed + 1);
+  await tap(p, '.comment-pin [data-close-comment]');
+  assert.equal(await count(), closed);
+  await tap(p, '.comment-pin [data-toggle-comment]');
+  await tap(p, '.comment-pin [data-del-comment]');
+  assert.equal(await count(), closed - 1, 'neither the pin nor its card is left');
+});
+
 flow('agents see comment threads and can resolve them', async (p) => {
   await p.run(() => {
     const pin = window.__paperApp.scene.addCommentPin(10, 10, document.querySelector('[data-node-id="box"]'));
@@ -301,7 +388,14 @@ flow('Home shows a picture of every shader, and an older Shader Kit gains the mi
   assert.deepEqual(loaded, Array(17).fill(true));
   await p.click('[data-launch-shader="voronoi"]');
   await p.waitFor(() => window.__paperApp.scene.selectedEl?.dataset.shader === 'voronoi');
-}, { disk: { Alpha: projectJSON(), 'Shader Kit': projectJSON({ name: 'Shader Kit' }) } });
+  assert.equal(await p.run(() => window.__paperApp.activePage), 'page2');
+  assert.ok(await query(p, node('kit-added-voronoi')), 'the tile is added on the kit page');
+  assert.doesNotMatch(await p.run(() => window.__paperApp.pageHtml('page1')), /voronoi/);
+}, { disk: { Alpha: projectJSON(), 'Shader Kit': projectJSON({
+  name: 'Shader Kit',
+  pageMeta: [{ id: 'page1', title: 'Page 1' }, { id: 'page2', title: 'Shader Kit' }],
+  pages: { page1: BOARD, page2: '<div class="paper-artboard" data-node-id="kit-god-rays" data-label="GodRays" style="left:0px;top:0px;width:300px;height:200px"><div data-node-id="kit-sh-god-rays" data-shader="god-rays" style="height:150px"></div></div>' }
+}) } });
 
 // ─── Inspector ───────────────────────────────────────────────────────────────
 
