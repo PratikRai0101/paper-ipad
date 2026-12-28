@@ -703,10 +703,8 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 }
             }
         case "themeChanged":
-            let isDark = (body["theme"] as? String) == "dark"
-            view.backgroundColor = isDark
-                ? UIColor(red: 0.157, green: 0.157, blue: 0.157, alpha: 1.0) // #282828
-                : UIColor(red: 0.933, green: 0.933, blue: 0.933, alpha: 1.0) // #EEEEEE
+            // The app is always light mode; legacy projects that stored a dark theme are ignored.
+            view.backgroundColor = UIColor(red: 0.933, green: 0.933, blue: 0.933, alpha: 1.0) // #EEEEEE
             webView.backgroundColor = view.backgroundColor
         case "toolChanged":
             let tool = (body["tool"] as? String) ?? "select"

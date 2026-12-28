@@ -48,6 +48,7 @@ function alphaLabel(color) {
 
 class PaperApp {
   constructor() {
+    document.body.dataset.theme = 'light';
     this.stageEl = document.getElementById('canvasStage');
     this.worldEl = document.getElementById('canvasWorld');
     this.camera = { tx: 24, ty: 20, scale: 0.92 };
@@ -251,14 +252,12 @@ class PaperApp {
     const plainHTML = this.scene.serialize();
     this.pageSnapshots[this.activePage] = plainHTML;
     const pages = this.document.pages.filter((p) => !p.divider && typeof this.pageSnapshots[p.id] === 'string');
-    const theme = document.body.dataset.theme || 'light';
     const pageBg = this.pageColors[this.activePage] || null;
     this.document.tokens = this.scene.tokens.map((t) => ({ ...t }));
     const tokensCSS = this.document.toTokensCss();
     const stateJSON = JSON.stringify({
       version: 1,
       name,
-      theme,
       activePage: this.activePage,
       pageMeta: this.document.pages.map(({ id, title, icon, divider }) => ({ id, title, ...(icon && { icon }), ...(divider && { divider }) })),
       pages: Object.fromEntries(pages.map((p) => [p.id, this.pageSnapshots[p.id]])),
@@ -267,7 +266,7 @@ class PaperApp {
       ...(!this.scene.tokens.length && { tokensCleared: true }), // Without this, no tokens means "use the defaults"
       ...this.#documentExtras()
     });
-    return { name, stateJSON, plainHTML, tokensCSS, theme, ...(pageBg && { pageBg }) };
+    return { name, stateJSON, plainHTML, tokensCSS, ...(pageBg && { pageBg }) };
   }
 
   /** A component that can't be drawn must never stop a project from being saved */
@@ -326,7 +325,7 @@ class PaperApp {
   syncDocument() {
     const doc = this.document;
     doc.name = this._lastSavedDocName || 'Untitled';
-    doc.theme = document.body.dataset.theme === 'dark' ? 'dark' : 'light';
+    doc.theme = 'light';
     doc.activePageId = this.activePage;
     for (const page of doc.pages) {
       if (!page.divider) page.html = this.pageHtml(page.id);
@@ -597,18 +596,20 @@ class PaperApp {
   }
 
   /** Switches pages (Page 1 <-> Shader Kit gallery <-> added pages) */
-  #setTheme(theme) {
-    if (document.body.dataset.theme !== theme) {
-      document.body.dataset.theme = theme;
-      window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'themeChanged', theme });
+  #setTheme() {
+    // The iPad app is always light mode; dark mode is never stored per project or in memory.
+    if (document.body.dataset.theme !== 'light') {
+      document.body.dataset.theme = 'light';
+      window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'themeChanged', theme: 'light' });
     }
+    document.documentElement.style.colorScheme = 'light';
     this.#showPageColor();
   }
 
   /** Paints the current page's own background, or leaves it to the theme */
   #showPageColor() {
     const own = this.pageColors[this.activePage];
-    const hex = own || `#${THEME_PAGE_HEX[document.body.dataset.theme] || THEME_PAGE_HEX.light}`;
+    const hex = own || `#${THEME_PAGE_HEX.light}`;
     this.stageEl.style.backgroundColor = own || '';
     document.getElementById('inpPageBgColor').value = hex;
     document.getElementById('inpPageBgHex').value = hex.replace('#', '').toUpperCase();
@@ -684,7 +685,7 @@ class PaperApp {
     this._allowAutoSave = false;
     try {
       this.#beginProject(name, typeof data.activePage === 'string' ? data.activePage : 'page1');
-      if (data.theme) this.#setTheme(data.theme === 'dark' ? 'dark' : 'light');
+      this.#setTheme();
       this.pageColors = isObject(data.pageColors)
         ? Object.fromEntries(Object.entries(data.pageColors).filter(([, hex]) => /^#[0-9a-f]{6}$/i.test(hex)))
         : {};
@@ -1238,7 +1239,7 @@ class PaperApp {
       const safeName = escapeHtml(p.name);
       const previewMarkup = p.thumbnail
         ? `<div class="project-preview saved-thumb-wrap"><img class="saved-thumb-img" src="${escapeHtml(p.thumbnail)}" alt="${safeName}" /></div>`
-        : `<div class="project-preview saved-live-wrap ${p.theme === 'dark' ? 'is-dark' : ''}" data-live-prev-idx="${idx}"><div class="saved-live-world"></div></div>`;
+        : `<div class="project-preview saved-live-wrap" data-live-prev-idx="${idx}"><div class="saved-live-world"></div></div>`;
       return `
         <div class="project-card" data-saved-project="${safeName}">
           <button class="project-del-btn" data-del-project="${safeName}" title="Delete Project">×</button>
@@ -2056,8 +2057,8 @@ class PaperApp {
           window.webkit.messageHandlers.paperNative.postMessage({ type: 'shareHTML', ...snap });
           return;
         }
-        const bg = snap.pageBg || (snap.theme === 'dark' ? '#282828' : '#EEEEEE');
-        const fg = snap.theme === 'dark' ? '#F5F5F7' : '#181818';
+        const bg = snap.pageBg || '#EEEEEE';
+        const fg = '#181818';
         const safeCss = (snap.tokensCSS || '').replace(/<\//g, '<\\/');
         const docHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(snap.name)} — Paper for iPad</title><style>*{box-sizing:border-box;margin:0;padding:0;}body{background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;min-height:100vh;padding:40px;position:relative;}.paper-artboard{position:absolute;box-shadow:0 12px 32px rgba(0,0,0,0.08);}.ab-label{display:none;}[data-shader]{background:linear-gradient(135deg,#243b6b 0%,#81ACEC 48%,#e6a17a 100%) !important;}[data-shader] canvas.paper-gl-canvas{display:none;}</style><style id="paper-tokens">${safeCss}</style></head><body>${snap.plainHTML}</body></html>`;
         const blob = new Blob([docHtml], { type: 'text/html' });
@@ -2071,14 +2072,6 @@ class PaperApp {
       this.tools.emitAudio('commit');
       this.showToast('Copied JSX + Tailwind to clipboard');
     });
-
-    // Theme Light / Dark toggle
-    const toggleTheme = () => {
-      this.#setTheme(document.body.dataset.theme === 'dark' ? 'light' : 'dark');
-      this.#scheduleAutoSave();
-    };
-    document.getElementById('btnTheme').addEventListener('click', toggleTheme);
-    document.getElementById('btnHomeTheme').addEventListener('click', toggleTheme);
 
     // Focus Mode (Collapse / Restore Sidebars)
     const toggleFocus = () => {
@@ -2111,7 +2104,7 @@ class PaperApp {
       const clean = parseHex(hexStr);
       if (clean?.length === 7) {
         // Picking the theme's own color goes back to following the theme
-        if (clean === `#${THEME_PAGE_HEX[document.body.dataset.theme]}`) delete this.pageColors[this.activePage];
+        if (clean === `#${THEME_PAGE_HEX.light}`) delete this.pageColors[this.activePage];
         else this.pageColors[this.activePage] = clean;
         this.#scheduleAutoSave();
       }

@@ -10,7 +10,7 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 - **Auto-Fit Zoom:** Tap the zoom percentage (e.g. `72%`) at the top-right of the Right Inspector to re-center and fit all artboards cleanly on screen.
 - **Two-finger tap / Three-finger tap:** Undo / Redo.
 - **Focus Canvas Mode:** Tap the **sidebar-split icon** at the top-right of the Left Panel to slide both sidebars away for full-screen sketching; tap the floating **Panels** pill top-right to bring them back.
-- **Light / Dark Paper Theme:** Tap the **Sun icon** at the top-right of the Left Panel to switch between exact Paper Light (`#EEEEEE` canvas) and Paper Dark (`#282828` canvas).
+- **Light Theme:** The app always runs in Paper Light (`#EEEEEE` canvas). Theme choice is not stored per project or remembered from previously opened projects.
 
 ## 2. Hover Tooltips & Clean CSS X-Ray
 - Select the top **Arrow icon** on the vertical rail.

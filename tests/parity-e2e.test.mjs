@@ -767,61 +767,89 @@ flow('deep links open a project page and select its layer', async (p) => {
   assert.equal(await p.run(() => document.getElementById('paperEditor').classList.contains('hidden')), false);
 });
 
-flow('all 31 shaders render visibly distinct images', async (p) => {
+flow('all 31 shaders render visibly distinct images through the bounded context pool', async (p) => {
   const report = await p.run(async () => {
     const mod = await import('/src/shaders/gl-engine.js');
     const engine = new mod.PaperShaderEngine();
     const ids = mod.SHADER_TYPES;
-    const size = 64, frames = {};
-    let minStd = 1e9, minStdId = '';
+    const size = 64, entries = [];
     for (const id of ids) {
       const canvas = document.createElement('canvas');
       canvas.style.width = `${size}px`; canvas.style.height = `${size}px`;
       document.body.appendChild(canvas);
-      const entry = mod.SHADER_CATALOG.find((item) => item.id === id);
+      entries.push({ id, canvas, entry: mod.SHADER_CATALOG.find((item) => item.id === id) });
+    }
+    for (const { id, canvas, entry } of entries) {
       const inst = engine.register(canvas, { ...entry.defaults, type: id });
-      if (!inst || !inst.gl) return { error: `no WebGL2 for ${id}` };
-      inst.cssW = inst.cssH = size; inst.lastFrameMs = performance.now(); inst.phaseSec = 2;
+      if (!inst) return { error: `register failed for ${id}` };
+      inst.cssW = inst.cssH = size; inst.isVisible = true; inst.lastFrameMs = performance.now(); inst.phaseSec = 2;
       inst.angle = entry.defaults.angle; inst.targetAngle = inst.angle;
       inst.tilt = entry.defaults.tilt; inst.targetTilt = inst.tilt; inst.speed = 0;
-      engine.renderAll(performance.now());
-      const gl = inst.gl, w = canvas.width, h = canvas.height, px = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    }
+    engine.renderAll(performance.now());
+    const stats = { own: 0, shared: 0, missingGl: 0, frames: {}, minStd: 1e9, minStdId: '' };
+    for (const { id, canvas } of entries) {
+      const inst = engine.instances.get(canvas);
+      if (!inst.gl) { stats.missingGl += 1; continue; }
+      if (inst.shared) stats.shared += 1; else stats.own += 1;
+      const w = canvas.width, h = canvas.height, rgba = new Uint8Array(w * h * 4);
+      if (inst.shared) {
+        const pixels = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+        rgba.set(pixels);
+      } else {
+        inst.gl.readPixels(0, 0, w, h, inst.gl.RGBA, inst.gl.UNSIGNED_BYTE, rgba);
+      }
       const N = 16, grid = [];
       for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
         let r = 0, g = 0, b = 0, n = 0;
         const x0 = Math.floor(x * w / N), x1 = Math.floor((x + 1) * w / N);
         const y0 = Math.floor(y * h / N), y1 = Math.floor((y + 1) * h / N);
         for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) {
-          const i = (yy * w + xx) * 4; r += px[i]; g += px[i + 1]; b += px[i + 2]; n++;
+          const sy = inst.shared ? yy : (h - 1 - yy);
+          const i = (sy * w + xx) * 4; r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; n++;
         }
         grid.push([r / n, g / n, b / n]);
       }
       const lum = grid.map((c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
       const mean = lum.reduce((a, b) => a + b, 0) / lum.length;
       const std = Math.sqrt(lum.reduce((a, b) => a + (b - mean) ** 2, 0) / lum.length) / 255;
-      if (std < minStd) { minStd = std; minStdId = id; }
-      frames[id] = grid;
-      engine.unregister(canvas);
-      canvas.remove();
+      if (std < stats.minStd) { stats.minStd = std; stats.minStdId = id; }
+      stats.frames[id] = grid;
     }
     let minDiff = 1e9, closest = '';
     for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
-      const a = frames[ids[i]], b = frames[ids[j]];
+      const a = stats.frames[ids[i]], b = stats.frames[ids[j]];
+      if (!a || !b) continue;
       let d = 0;
       for (let k = 0; k < a.length; k++) for (let c = 0; c < 3; c++) d += Math.abs(a[k][c] - b[k][c]);
       d /= a.length * 3 * 255;
       if (d < minDiff) { minDiff = d; closest = `${ids[i]} vs ${ids[j]}`; }
     }
-    return { count: ids.length, minStd, minStdId, minDiff, closest };
+    for (const { canvas } of entries) { engine.unregister(canvas); canvas.remove(); }
+    return {
+      count: ids.length, own: stats.own, shared: stats.shared, missingGl: stats.missingGl,
+      minStd: stats.minStd, minStdId: stats.minStdId, minDiff, closest
+    };
   });
   assert.equal(report.error, undefined, report.error);
   assert.equal(report.count, 31);
+  assert.equal(report.missingGl, 0);
+  assert.ok(report.own <= 4, `expected bounded own WebGL contexts, got ${report.own}`);
+  assert.ok(report.shared >= 27, `expected shared contexts for the rest, got ${report.shared}`);
   assert.ok(report.minStd >= 0.015, `${report.minStdId} is too flat (${report.minStd})`);
   assert.ok(report.minDiff >= 0.08, `${report.closest} look too similar (${report.minDiff})`);
 });
 
-// ─── Wave 4C audit regressions ───────────────────────────────────────────────
+flow('the app stays in light mode and never restores a saved project dark theme', async (p) => {
+  assert.equal(await p.run(() => document.body.dataset.theme), 'light');
+  assert.equal(await p.run(() => getComputedStyle(document.getElementById('canvasStage')).backgroundColor), 'rgb(238, 238, 238)');
+  assert.equal(await p.run(() => Boolean(document.getElementById('btnTheme') || document.getElementById('btnHomeTheme'))), false);
+  assert.equal(await p.run(() => document.getElementById('inpPageBgHex').value.toUpperCase()), 'EEEEEE');
+  await p.run(() => window.__paperApp.onSceneMutated());
+  await p.waitFor(() => !window.__paperApp._saveTimer);
+  const saved = JSON.parse(await p.run(() => window.__host.disk.Alpha));
+  assert.equal(saved.theme, undefined, 'theme is not stored with the project');
+}, { extra: { theme: 'dark' } });
 
 flow('export arguments are validated before export runs and native tools validate through the bridge', async (p) => {
   const config = await p.run(() => window.__paperBridge.mcpGetServerConfig());

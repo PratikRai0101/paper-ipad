@@ -2053,7 +2053,9 @@ export const SHADER_TYPES = Object.keys(FRAG_SHADERS);
 export { FRAG_SHADERS };
 
 /** Browsers drop the oldest WebGL context past 16 per page, so canvases beyond this many share one. */
-const MAX_OWN_CONTEXTS = 12;
+// iOS WebKit only allows 8 live WebGL contexts per page. Keep a few direct contexts
+// and render every other shader through one shared offscreen context, copied to a 2D canvas.
+const MAX_OWN_CONTEXTS = 4;
 const CONTEXT_OPTIONS = {
   alpha: false,
   antialias: false,
@@ -2139,7 +2141,7 @@ export class PaperShaderEngine {
 
     let owned = 0;
     for (const other of this.instances.values()) if (other.gl && !other.shared) owned += 1;
-    const shared = owned >= MAX_OWN_CONTEXTS ? this.#sharedContext() : null;
+    let shared = owned >= MAX_OWN_CONTEXTS ? this.#sharedContext() : null;
     if (shared) {
       inst.shared = shared;
       inst.gl = shared.gl;
@@ -2147,7 +2149,21 @@ export class PaperShaderEngine {
       inst.useWebGL = true;
       inst.ctx2d = canvas.getContext('2d');
     }
-    const gl = !shared && typeof canvas.getContext === 'function' ? canvas.getContext('webgl2', CONTEXT_OPTIONS) : null;
+    let gl = null;
+    if (!shared && typeof canvas.getContext === 'function') {
+      gl = canvas.getContext('webgl2', CONTEXT_OPTIONS);
+      if (!gl) {
+        // The browser's live-context limit was reached (8 on iOS). Share one offscreen context.
+        shared = this.#sharedContext();
+        if (shared) {
+          inst.shared = shared;
+          inst.gl = shared.gl;
+          inst.programs = shared.programs;
+          inst.useWebGL = true;
+          inst.ctx2d = canvas.getContext('2d');
+        }
+      }
+    }
 
     if (gl) {
       inst.gl = gl;
@@ -2165,7 +2181,7 @@ export class PaperShaderEngine {
       canvas.addEventListener?.('webglcontextlost', inst._onContextLost, false);
       canvas.addEventListener?.('webglcontextrestored', inst._onContextRestored, false);
       this.#compileProgram(inst, inst.type);
-    } else if (!shared && typeof canvas.getContext === 'function') {
+    } else if (!inst.shared && !shared && typeof canvas.getContext === 'function') {
       inst.ctx2d = canvas.getContext('2d');
     }
 
@@ -2178,10 +2194,13 @@ export class PaperShaderEngine {
 
   /** One offscreen context for canvases over the budget and for still images. Null when WebGL2 is unavailable. */
   #sharedContext() {
-    if (this._shared) return this._shared;
+    if (this._shared) {
+      if (!this._shared.gl || !this._shared.gl.isContextLost()) return this._shared;
+      this._shared = null;
+    }
     if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2', CONTEXT_OPTIONS);
+    const gl = canvas.getContext('webgl2', { ...CONTEXT_OPTIONS, preserveDrawingBuffer: true });
     if (!gl) return null;
     const programs = {};
     const forget = () => { for (const key of Object.keys(programs)) delete programs[key]; };
@@ -2469,6 +2488,14 @@ export class PaperShaderEngine {
   }
 
   #drawInstance(inst, cw, ch, tSec) {
+    if (inst.shared && (!inst.shared.gl || inst.shared.gl.isContextLost())) {
+      const fresh = this.#sharedContext();
+      if (fresh) {
+        inst.shared = fresh;
+        inst.gl = fresh.gl;
+        inst.programs = fresh.programs;
+      }
+    }
     if (inst.useWebGL && inst.gl && !inst.gl.isContextLost()) {
       const gl = inst.gl;
       const rec = this.#compileProgram(inst, inst.type);
