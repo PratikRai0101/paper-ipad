@@ -7,7 +7,7 @@ import Security
 /// Reliability & Security:
 /// - Full HTTP/1.1 framing loop: reads arbitrarily fragmented TCP chunks until full `Content-Length` arrives (up to 4 MB).
 /// - Per-session cryptographic Bearer token (`Authorization: Bearer <token>`) required on all state/mutation routes.
-/// - Strict `Host` (valid loopback / RFC1918 IPv4 octets only) & `Origin` (`URL.host` exact match) checks prevent DNS rebinding.
+/// - Strict `Host` (valid loopback / RFC1918 IPv4 octets only) check, and no browser `Origin` at all outside `/health`, prevent DNS rebinding and CSRF.
 /// - One session ID per MCP client (`Mcp-Session-Id`), opened by `initialize` and closed by `DELETE /mcp`.
 /// - Tool schemas and behaviour come from `onGetServerConfig` / `onCallTool`. The `paper_*` tools here are only the fallback.
 /// - Reports real `NWListener.State` (`.ready` vs `.failed`) and supports automatic restart after iPadOS backgrounding.
@@ -117,7 +117,7 @@ final class LocalMCPServer {
     }
 
     /// MCP versions this server follows, newest first.
-    private static let protocolVersions = ["2025-06-18", "2025-03-26", "2024-11-05"]
+    private static let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     private static let legacyToolNames = ["paper_get_tree", "paper_get_selection", "paper_write_html", "paper_update_styles", "paper_apply_shader"]
 
     private func sendJSON(_ connection: NWConnection, status: String = "200 OK", sessionId: String? = nil, extraHeaders: [String] = [], body: String) {
@@ -125,8 +125,6 @@ final class LocalMCPServer {
         let headers = ([
             "HTTP/1.1 \(status)",
             "Content-Type: application/json",
-            "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers: Content-Type, Accept, Authorization, Mcp-Session-Id",
             "Content-Length: \(bodyData.count)",
             "Connection: close"
         ] + (sessionId.map { ["Mcp-Session-Id: \($0)"] } ?? []) + extraHeaders).joined(separator: "\r\n") + "\r\n\r\n"
@@ -165,6 +163,12 @@ final class LocalMCPServer {
             let refused = parts.dropFirst().contains { $0.hasPrefix("q=") && Double($0.dropFirst(2)) == 0 }
             return refused ? nil : parts.first
         })
+    }
+
+    private static let needsEventStreamBody = #"{"ok":false,"error":"GET /mcp returns an event stream. Send Accept: text/event-stream"}"#
+
+    private static func acceptsEventStream(_ headers: [String: String]) -> Bool {
+        !acceptedTypes(headers).isDisjoint(with: ["text/event-stream", "text/*", "*/*"])
     }
 
     /// Strict loopback / RFC1918 IPv4 & bracketed IPv6 loopback host validation — rejects DNS-rebinding hostnames like `10.evil.com`.
@@ -331,6 +335,12 @@ final class LocalMCPServer {
         let rawTarget = String(parts[1])
         let path = rawTarget.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawTarget
 
+        // MCP clients aren't web pages. Browsers send Origin (and preflight with OPTIONS), so everything but /health refuses both.
+        if path != "/health", headers["origin"] != nil || method == "OPTIONS" {
+            sendJSON(connection, status: "403 Forbidden", body: #"{"ok":false,"error":"Browser requests are not allowed"}"#)
+            return
+        }
+
         if method == "OPTIONS" {
             sendJSON(connection, body: "{}")
             return
@@ -346,17 +356,13 @@ final class LocalMCPServer {
         let isMCPPath = path == "/mcp" || path == "/mcp/"
         let sessionHeader = headers["mcp-session-id"].flatMap { $0.isEmpty ? nil : $0 }
 
-        // Exact discovery match ONLY (never shadows /mcp/tree or /mcp/selection!)
+        // GET only ever opens an event stream, and a stream belongs to a session
         if method == "GET" && isMCPPath && sessionHeader == nil {
-            // An event stream belongs to a session. Without one, the spec's answer to a stream request is 405.
-            // Wildcards don't count as asking for a stream, so browsers and curl still get the discovery document.
-            if Self.acceptedTypes(headers).contains("text/event-stream") {
-                sendJSON(connection, status: "405 Method Not Allowed", extraHeaders: ["Allow: POST, DELETE, OPTIONS"], body: #"{"ok":false,"error":"An event stream needs an Mcp-Session-Id. Send initialize with POST first"}"#)
+            guard Self.acceptsEventStream(headers) else {
+                sendJSON(connection, status: "406 Not Acceptable", body: Self.needsEventStreamBody)
                 return
             }
-            sendJSON(connection, body: encodeJSON(withLegacyToolNames([
-                "name": "paper-for-ipad", "protocol": "mcp-streamable-http", "jsonrpc": "2.0", "auth": "bearer", "endpoint": "/mcp"
-            ])))
+            sendJSON(connection, status: "405 Method Not Allowed", extraHeaders: ["Allow: POST, DELETE"], body: #"{"ok":false,"error":"An event stream needs an Mcp-Session-Id. Send initialize with POST first"}"#)
             return
         }
 
@@ -502,8 +508,8 @@ final class LocalMCPServer {
             sendJSON(connection, status: "404 Not Found", body: #"{"ok":false,"error":"Unknown Mcp-Session-Id. Send initialize again"}"#)
             return
         }
-        guard !Self.acceptedTypes(headers).isDisjoint(with: ["text/event-stream", "text/*", "*/*"]) else {
-            sendJSON(connection, status: "406 Not Acceptable", sessionId: sessionId, body: #"{"ok":false,"error":"GET /mcp returns an event stream. Send Accept: text/event-stream"}"#)
+        guard Self.acceptsEventStream(headers) else {
+            sendJSON(connection, status: "406 Not Acceptable", sessionId: sessionId, body: Self.needsEventStreamBody)
             return
         }
         let replaced = eventStreams.removeValue(forKey: sessionId)

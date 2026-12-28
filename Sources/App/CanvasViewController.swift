@@ -1,3 +1,5 @@
+import AVFoundation
+import ImageIO
 import MetalKit
 import PDFKit
 import PhotosUI
@@ -82,6 +84,123 @@ private final class PassivePencilForceObserver: UIGestureRecognizer {
         isTracking = false
         movedTooFar = false
         drillEngaged = false
+    }
+}
+
+/// Shrinks the images inside a PDF written by PDFKit by storing them as JPEG. Text and shapes stay sharp vectors.
+enum PDFImageCompressor {
+    /// Images longer than `maxSide` pixels are scaled down, with `detailed` for the sharper of two resampling methods.
+    /// Returns nil when the file isn't laid out the way PDFKit writes it.
+    static func compress(_ pdf: Data, quality: CGFloat, detailed: Bool, maxSide: CGFloat) -> Data? {
+        let pdf = Data(pdf) // Indices start at 0
+        guard let marker = pdf.range(of: Data("startxref".utf8), options: .backwards),
+              let xref = integers(in: text(pdf[marker.upperBound...])).first, xref < marker.lowerBound,
+              let trailer = pdf.range(of: Data("trailer".utf8), in: xref..<marker.lowerBound) else { return nil }
+        // One section: "xref", "0 <count>", then an offset, a generation and n/f for every object
+        let table = text(pdf[xref..<trailer.lowerBound]).split(whereSeparator: \.isWhitespace).map(String.init)
+        guard table.count >= 3, table[0] == "xref", table[1] == "0", let count = Int(table[2]), table.count == 3 + count * 3 else { return nil }
+        let offsets = (0..<count).map { table[5 + $0 * 3] == "n" ? Int(table[3 + $0 * 3]) : nil }
+        let starts = offsets.compactMap { $0 }.sorted()
+        guard let first = starts.first, starts.allSatisfy({ $0 < xref }) else { return nil }
+
+        var objects: [Int: Data] = [:]
+        var masks = Set<Int>()
+        for (id, offset) in offsets.enumerated() {
+            guard let offset else { continue }
+            let object = pdf[offset..<(starts.first { $0 > offset } ?? xref)]
+            objects[id] = object
+            if let head = head(of: object), let mask = value(of: "SMask", in: head.dictionary) { masks.insert(mask) }
+        }
+        var output = Data(pdf[..<first])
+        var table2 = "xref\n0 \(count)\n"
+        for id in 0..<count {
+            guard let object = objects[id] else {
+                table2 += "0000000000 65535 f \n"
+                continue
+            }
+            table2 += String(format: "%010d 00000 n \n", output.count)
+            let smaller = masks.contains(id) ? nil : autoreleasepool { recompressed(object, quality: quality, detailed: detailed, maxSide: maxSide) }
+            output.append(smaller ?? object)
+        }
+        let newXref = output.count
+        output.append(Data(table2.utf8))
+        output.append(pdf[trailer.lowerBound..<marker.lowerBound])
+        output.append(Data("startxref\n\(newXref)\n%%EOF\n".utf8))
+        return output
+    }
+
+    private static func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
+
+    private static func integers(in text: String) -> [Int] { text.split(whereSeparator: \.isWhitespace).compactMap { Int($0) } }
+
+    private static func head(of object: Data) -> (dictionary: String, streamStart: Int)? {
+        guard let keyword = object.range(of: Data("stream".utf8)) else { return nil }
+        var start = keyword.upperBound
+        if start < object.endIndex, object[start] == 0x0D { start += 1 }
+        if start < object.endIndex, object[start] == 0x0A { start += 1 }
+        return (text(object[..<keyword.lowerBound]).split(whereSeparator: \.isWhitespace).joined(separator: " "), start)
+    }
+
+    private static func value(of key: String, in dictionary: String) -> Int? {
+        guard let range = dictionary.range(of: "/\(key) ") else { return nil }
+        return Int(dictionary[range.upperBound...].prefix { $0.isNumber })
+    }
+
+    private static func recompressed(_ object: Data, quality: CGFloat, detailed: Bool, maxSide: CGFloat) -> Data? {
+        guard let (dictionary, start) = head(of: object), dictionary.contains("/Subtype /Image"),
+              !dictionary.contains("/Decode"), !dictionary.contains("/ImageMask"), // Unusual sample layouts
+              value(of: "BitsPerComponent", in: dictionary) == 8,
+              let width = value(of: "Width", in: dictionary), let height = value(of: "Height", in: dictionary),
+              let length = value(of: "Length", in: dictionary), !dictionary.contains("/Length \(length) 0 R"),
+              width > 0, height > 0, start + length <= object.endIndex else { return nil }
+        let stream = Data(object[start..<(start + length)])
+        let filter: String
+        let source: CGImage
+        if dictionary.contains("/Filter /FlateDecode"), length > 2,
+           let samples = try? (stream.dropFirst(2) as NSData).decompressed(using: .zlib) as Data { // Without the zlib header
+            filter = "FlateDecode"
+            let components = samples.count / (width * height)
+            guard [1, 3].contains(components), samples.count == width * height * components,
+                  let provider = CGDataProvider(data: samples as CFData),
+                  let image = CGImage(
+                    width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8 * components, bytesPerRow: width * components,
+                    space: components == 1 ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider, decode: nil,
+                    shouldInterpolate: false, intent: .defaultIntent
+                  ) else { return nil }
+            source = image
+        } else if dictionary.contains("/Filter /DCTDecode"), let reader = CGImageSourceCreateWithData(stream as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(reader, 0, nil),
+                  let model = image.colorSpace?.model, [.rgb, .monochrome].contains(model) {
+            filter = "DCTDecode"
+            source = image
+        } else {
+            return nil
+        }
+
+        let image = scaled(source, by: min(1, maxSide / CGFloat(max(width, height))), detailed: detailed)
+        let jpeg = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(writer, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        guard CGImageDestinationFinalize(writer), jpeg.length < length else { return nil }
+        let changed = dictionary
+            .replacingOccurrences(of: "/Width \(width)", with: "/Width \(image.width)")
+            .replacingOccurrences(of: "/Height \(height)", with: "/Height \(image.height)")
+            .replacingOccurrences(of: "/Length \(length)", with: "/Length \(jpeg.length)")
+            .replacingOccurrences(of: "/Filter /\(filter)", with: "/Filter /DCTDecode")
+        return Data("\(changed)\nstream\n".utf8) + (jpeg as Data) + Data("\nendstream\nendobj\n".utf8)
+    }
+
+    private static func scaled(_ image: CGImage, by factor: CGFloat, detailed: Bool) -> CGImage {
+        guard factor < 1, let space = image.colorSpace else { return image }
+        let size = CGSize(width: max(1, (CGFloat(image.width) * factor).rounded()), height: max(1, (CGFloat(image.height) * factor).rounded()))
+        guard let context = CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: (space.model == .monochrome ? CGImageAlphaInfo.none : .noneSkipLast).rawValue
+        ) else { return image }
+        context.interpolationQuality = detailed ? .high : .low
+        context.draw(image, in: CGRect(origin: .zero, size: size))
+        return context.makeImage() ?? image
     }
 }
 
@@ -597,10 +716,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
                 currentProjectName = name
-                if let err = projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML) {
-                    let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString(err)));"
-                    webView.evaluateJavaScript(js, completionHandler: nil)
-                }
+                if let err = save(name, stateJSON: stateJSON, plainHTML: plainHTML, message: body) { showToast(err) }
                 let now = CACurrentMediaTime()
                 if let rectDict = body["rect"] as? [String: Double],
                    (now - lastAutoThumbTime) > 6.0 {
@@ -624,10 +740,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             let name = currentName(for: (body["name"] as? String) ?? "")
             if let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
-                if let err = projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML) {
-                    let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString(err)));"
-                    webView.evaluateJavaScript(js, completionHandler: nil)
-                }
+                if let err = save(name, stateJSON: stateJSON, plainHTML: plainHTML, message: body) { showToast(err) }
             }
             let rectDict = body["rect"] as? [String: Double]
             captureCanvasThumbnail(projectName: name, rectDict: rectDict) { [weak self] in
@@ -664,9 +777,8 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             if let name = body["name"] as? String,
                let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
-                if let err = projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML) {
-                    let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString(err)));"
-                    webView.evaluateJavaScript(js, completionHandler: nil)
+                if let err = save(name, stateJSON: stateJSON, plainHTML: plainHTML, message: body) {
+                    showToast(err)
                     return
                 }
                 let fileURL = projectStore.htmlFileURL(named: name)
@@ -731,6 +843,14 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         default:
             break
         }
+    }
+
+    /// `message` may also carry the page's `tokensCSS`, `theme` and `pageBg` for the standalone index.html.
+    private func save(_ name: String, stateJSON: String, plainHTML: String, message: [String: Any]) -> String? {
+        projectStore.save(
+            projectName: name, stateJSON: stateJSON, plainHTML: plainHTML,
+            tokensCSS: message["tokensCSS"] as? String, theme: message["theme"] as? String, pageBg: message["pageBg"] as? String
+        )
     }
 
     // MARK: - PencilOverlayDelegate (Native 120Hz/240Hz -> WebEngine)
@@ -979,11 +1099,11 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
 
     /// Where `move_resources` should move to. Nil is the top level, which has to be asked for with an explicit null.
     private static func moveTarget(_ args: [String: Any]) throws -> String? {
-        let given = ["targetFolderId", "folderId", "parentId"].compactMap { args[$0] }
-        guard !given.isEmpty else { throw ToolError("Missing targetFolderId. Pass a folder ID, or null for the top level. Nothing was moved.") }
+        let given = ProjectStore.parentKeys.compactMap { args[$0] }
+        guard !given.isEmpty else { throw ToolError("Missing parentId. Pass a folder ID, or null for the top level. Nothing was moved.") }
         guard let value = given.first(where: { !($0 is NSNull) }) else { return nil }
         guard let id = value as? String, !id.isEmpty else {
-            throw ToolError("targetFolderId must be a folder ID, or null for the top level. Nothing was moved.")
+            throw ToolError("parentId must be a folder ID, or null for the top level. Nothing was moved.")
         }
         return id
     }
@@ -992,7 +1112,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private func exportName(_ args: [String: Any]) throws -> String? {
         guard let asked = Self.string(args, "filename", "path") else { return nil }
         let file = (asked as NSString).lastPathComponent
-        let isExport = ["pdf", "png", "jpg", "jpeg"].contains((file as NSString).pathExtension.lowercased())
+        let isExport = ["pdf", "png", "jpg", "jpeg", "avif", "mp4"].contains((file as NSString).pathExtension.lowercased())
         let name = isExport ? (file as NSString).deletingPathExtension : file
         guard projectStore.sanitizedFolderName(name) != nil else { throw ToolError("Invalid file name \"\(asked)\".") }
         return name
@@ -1032,7 +1152,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
 
     private func runTool(_ name: String, sessionId: String, argsJSON: String) async -> String {
         let args = Self.object(argsJSON) ?? [:]
-        let parentId = Self.string(args, "folderId", "parentId")
+        let parentId = ProjectStore.parentId(in: args)
         let resourceIds = (args["resourceIds"] as? [String]) ?? (args["ids"] as? [String]) ?? []
         do {
             switch name {
@@ -1073,12 +1193,20 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             case "export":
                 try checkFileIsOpen(args)
                 let pageId = Self.string(args, "pageId")
-                if let jobs = try exportJobs(args) {
-                    return Self.exportResult(try await runExports(jobs, pageId: pageId, name: try exportName(args)))
+                let name = try exportName(args)
+                if let jobs = try await exportJobs(args, pageId: pageId) {
+                    let (native, web) = (jobs.filter(\.isNative), jobs.filter { !$0.isNative })
+                    let files = native.isEmpty ? [] : try await runExports(native, pageId: pageId, name: name)
+                    guard !web.isEmpty else { return Self.exportResult(files) }
+                    // The canvas makes the rest, such as SVG
+                    var webArgs = args
+                    webArgs["nodes"] = Dictionary(grouping: web, by: \.nodeId).mapValues { $0.map(\.settings) }
+                    let rest = try await forwardToWebEngine("export", sessionId: sessionId, args: webArgs, argsJSON: Self.json(webArgs))
+                    return files.isEmpty ? rest : Self.merging(Self.exportResult(files), rest)
                 }
                 // Only native can make PDFs, so one without node IDs holds the whole page
-                if (args["format"] as? String)?.lowercased() == "pdf", args["nodes"] == nil {
-                    return Self.exportResult([try await exportCombinedPDF(nodeIds: [], pageIds: [pageId], name: try exportName(args))])
+                if (args["format"] as? String)?.lowercased() == "pdf" {
+                    return Self.exportResult([try await exportCombinedPDF(nodeIds: [], pageIds: [pageId], name: name)])
                 }
             default:
                 break
@@ -1181,9 +1309,8 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         await lastCapture?.value // Changing the canvas would spoil a capture that is still running
         let pageId = Self.string(args, "pageId")
         let alreadyOpen = isOpen(fileId: fileId)
-        if alreadyOpen {
-            if let pageId { try await showPage(pageId) }
-        } else {
+        // With the file already open, `pageId` is ignored so the user isn't pulled away from the page they are on
+        if !alreadyOpen {
             guard case .loaded(var project) = projectStore.loadProject(named: folder),
                   var state = Self.object(project.stateJSON), let pages = state["pages"] as? [String: Any] else {
                 throw ToolError("Could not read \(folder). Its files were left unchanged.")
@@ -1195,35 +1322,17 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             }
             await restoreAndWait(project)
         }
-        _ = try await callJS("""
+        let activePage = try await callJS("""
         document.getElementById('projectsHome')?.classList.add('hidden');
         document.getElementById('paperEditor')?.classList.remove('hidden');
-        return true;
+        return window.__paperApp?.activePage ?? null;
         """)
         var info: [String: Any] = ["ok": true, "fileId": fileId, "name": currentProjectName ?? folder, "alreadyOpen": alreadyOpen]
-        info["pageId"] = pageId
+        info["pageId"] = activePage as? String
         return Self.toolResult([["type": "text", "text": Self.json(info)]])
     }
 
-    /// Switches the open project to another page, just as tapping it in the page list does.
-    private func showPage(_ pageId: String) async throws {
-        let result = try await callJS("""
-        const app = window.__paperApp;
-        if (!app) return 'Canvas not ready. Try again in a moment.';
-        const blocked = app.agentEditBlocker();
-        if (blocked) return blocked;
-        const page = app.document.getPage(pageId);
-        if (!page || page.divider) return `Page not found: ${pageId}`;
-        // Shown first, because the page is zoomed to fit the visible canvas
-        document.getElementById('projectsHome')?.classList.add('hidden');
-        document.getElementById('paperEditor')?.classList.remove('hidden');
-        app.switchPage(pageId);
-        return true;
-        """, ["pageId": pageId])
-        if let message = result as? String { throw ToolError(message) }
-    }
-
-    // MARK: - Node capture (PNG, JPG, PDF)
+    // MARK: - Node capture (PNG, JPG, AVIF, PDF, MP4)
 
     private struct CaptureTarget {
         let nodeId: String
@@ -1235,9 +1344,13 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         let url: URL
         let nodeIds: [String]
         let format: String
-        /// Pixels for images, points of the first page for PDFs.
+        /// Pixels for images and videos, points of the first page for PDFs.
         let size: CGSize
         let data: Data
+        /// Only for videos.
+        var seconds: Double?
+        /// Only for PDFs whose quality was asked for: whether their images could be compressed.
+        var isCompressed: Bool?
     }
 
     private struct ExportJob {
@@ -1245,11 +1358,24 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         let format: String
         /// Nil when none was asked for.
         let scale: String?
+        /// Nil keeps the images in a PDF as they are.
+        var pdfImages: (quality: CGFloat, detailed: Bool)?
+        var seconds: Double = 10
+
+        var isVideo: Bool { ["mp4", "webm"].contains(format) }
+        var isNative: Bool { isVideo || ["png", "jpg", "avif", "pdf"].contains(format) }
+        /// What the WebEngine's export needs to know.
+        var settings: [String: Any] { ["format": format].merging(scale.map { ["scale": $0] } ?? [:]) { $1 } }
     }
 
     private static let maxScreenshotSide: CGFloat = 2000
     /// At most 4096 x 4096, or 16 megapixels: 64 MB while drawing. Much more could get the app killed for using too much memory.
     private static let maxExportSide: CGFloat = 4096
+    private static let videoFrameRate: Double = 15
+    private static let maxVideoSide: CGFloat = 1920
+    /// Recording runs in real time, so these keep a call well within the server's 120 second limit.
+    private static let maxVideoSeconds: Double = 10
+    private static let maxTotalVideoSeconds: Double = 60
     /// Larger results are only described, not sent inline.
     private static let maxInlineBytes = 4 * 1024 * 1024
 
@@ -1478,7 +1604,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         guard ["png", "jpg", "jpeg"].contains(format) else { throw ToolError("Unknown format \"\(format)\". Use png or jpeg.") }
         let isPNG = format == "png"
         let scale = min(max(CGFloat((args["scale"] as? Double) ?? 1), 0.5), 2)
-        let (node, image) = try await withCapture(nodeIds: nodeId.map { [$0] } ?? [], defaultToSelection: true) { targets, stage in
+        let (node, image) = try await withCapture(nodeIds: nodeId.map { [$0] } ?? [], pageId: Self.string(args, "pageId"), defaultToSelection: true) { targets, stage in
             var box = targets[0].box
             if let region = args["region"] as? [String: Any],
                let x = region["x"] as? Double, let y = region["y"] as? Double,
@@ -1556,48 +1682,99 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         return try writeExport(pdf.data, baseName: baseName, format: "pdf", nodeIds: pdf.nodeIds, size: pdf.size)
     }
 
-    /// Reads `{nodes: {id: [{format, scale}]}}` or `{nodeIds, format, scale}`.
-    /// Returns nil when the WebEngine should do it: no nodes were given, or a format only it can produce, such as SVG.
-    /// Defaults match the WebEngine's: HTML for `nodeIds`, PNG for an entry of `nodes`, and 2x.
-    private func exportJobs(_ args: [String: Any]) throws -> [ExportJob]? {
-        func scaleText(_ value: Any?) -> String? {
-            (value as? String) ?? (value as? Double).map { "\($0)x" }
-        }
-        var jobs: [ExportJob] = []
-        if let nodes = args["nodes"] as? [String: Any] {
-            for (id, value) in nodes.sorted(by: { $0.key < $1.key }) {
+    /// Reads Paper Desktop's `{type, nodes}`, where `nodes` is `{id: [{format, scale}]}` or "nodes-with-exports-only",
+    /// and the flat `{nodeIds, format, scale}`. Returns nil when the arguments should be passed on as they are:
+    /// no nodes were given, or the flat form asks for something only the WebEngine can produce, such as HTML.
+    /// Defaults match the WebEngine's: HTML for `nodeIds`, PNG for an entry of `nodes`, and 2x. Videos are MP4 at 1x.
+    private func exportJobs(_ args: [String: Any], pageId: String?) async throws -> [ExportJob]? {
+        let type = Self.string(args, "type")?.lowercased()
+        guard type == nil || type == "image" || type == "video" else { throw ToolError("Unknown export type \"\(type ?? "")\". Use \"image\" or \"video\".") }
+        let defaultFormat = type == "video" ? "mp4" : "png"
+        func jobs(_ nodes: [String: Any]) -> [ExportJob] {
+            nodes.sorted { $0.key < $1.key }.flatMap { id, value -> [ExportJob] in
                 let settings = (value as? [[String: Any]]) ?? []
-                for setting in settings.isEmpty ? [[:]] : settings {
-                    jobs.append(ExportJob(nodeId: id, format: (setting["format"] as? String) ?? "png", scale: scaleText(setting["scale"])))
-                }
+                return (settings.isEmpty ? [[:]] : settings).map { Self.exportJob(id, $0, defaultFormat: defaultFormat) }
             }
+        }
+
+        var found: [ExportJob]
+        if let nodes = args["nodes"] as? [String: Any] {
+            found = jobs(nodes)
+        } else if let nodes = args["nodes"], !(nodes is NSNull) {
+            guard nodes as? String == "nodes-with-exports-only" else {
+                throw ToolError("nodes must be \"nodes-with-exports-only\" or an object of node IDs, each with a list of export settings.")
+            }
+            // A node can have settings of both kinds, so only those of the kind asked for count
+            found = jobs(try await nodesWithExports(pageId: pageId)).filter { $0.isVideo == (type == "video") }
         } else {
+            let format = Self.string(args, "format")?.lowercased()
             var ids = try Self.strings(args, "nodeIds")
             if ids.isEmpty, let id = Self.string(args, "nodeId") { ids = [id] }
-            guard !ids.isEmpty else { return nil }
-            jobs = ids.map { ExportJob(nodeId: $0, format: (args["format"] as? String) ?? "html", scale: scaleText(args["scale"])) }
+            if ids.isEmpty {
+                guard type == "video" || ["avif", "mp4", "webm"].contains(format) else { return nil }
+                ids = try await nodesWithExports(pageId: pageId, artboardsOnly: true).keys.sorted()
+            }
+            found = ids.map { Self.exportJob($0, args, defaultFormat: type == "video" ? "mp4" : "html") }
+            if !found.contains(where: \.isNative), type != "video" { return nil }
         }
-        guard !jobs.isEmpty else { throw ToolError("No nodes were given to export.") }
-        jobs = jobs.map { ExportJob(nodeId: $0.nodeId, format: $0.format.lowercased() == "jpeg" ? "jpg" : $0.format.lowercased(), scale: $0.scale) }
-        guard jobs.allSatisfy({ ["png", "jpg", "pdf"].contains($0.format) }) else { return nil }
-        return jobs
+        guard !found.isEmpty else { throw ToolError("There are no nodes to export.") }
+
+        // Everything that can be refused is refused here, before any file is written
+        if found.contains(where: { $0.format == "webm" }) {
+            throw ToolError("WebM can't be made on iPad: iPadOS only encodes MP4 (H.264). Use format \"mp4\", which has an opaque background.")
+        }
+        if let type, let wrong = found.first(where: { $0.isVideo != (type == "video") }) {
+            throw ToolError("\"\(wrong.format)\" is not \(type == "video" ? "a video" : "an image") format. Set type to \"\(wrong.isVideo ? "video" : "image")\" or choose another format.")
+        }
+        if found.contains(where: { $0.format == "avif" }), !Self.canEncodeAVIF {
+            throw ToolError("This version of iPadOS can't write AVIF images. Use png or jpg.")
+        }
+        return found
+    }
+
+    private static func exportJob(_ nodeId: String, _ settings: [String: Any], defaultFormat: String) -> ExportJob {
+        let format = (string(settings, "format") ?? defaultFormat).lowercased()
+        var job = ExportJob(
+            nodeId: nodeId, format: format == "jpeg" ? "jpg" : format,
+            scale: (settings["scale"] as? String) ?? (settings["scale"] as? Double).map { "\($0)x" }
+        )
+        let (quality, resampling) = (string(settings, "pdfQuality"), string(settings, "pdfResampling"))
+        if quality != nil || resampling != nil {
+            job.pdfImages = (["low": 0.45, "medium": 0.72][quality ?? ""] ?? 0.92, resampling != "basic")
+        }
+        if let seconds = settings["durationSeconds"] as? Double { job.seconds = min(max(seconds, 1), maxVideoSeconds) }
+        return job
+    }
+
+    /// Node IDs on a page with their export settings, or every artboard with none when no node has any.
+    /// Settings come from the bridge's optional `mcpGetNodesWithExports(pageId)`, which returns `{nodeId: [{format, scale, ...}]}`.
+    private func nodesWithExports(pageId: String?, artboardsOnly: Bool = false) async throws -> [String: Any] {
+        guard await waitForWebEngine() else { throw ToolError("Canvas not ready. Try again in a moment.") }
+        let result = try await callJS("""
+        const app = window.__paperApp, bridge = window.__paperBridge;
+        if (!app) return JSON.stringify({ error: 'Canvas not ready. Try again in a moment.' });
+        const id = pageId || app.activePage;
+        const page = app.document.getPage(id);
+        if (!page || page.divider) return JSON.stringify({ error: `Page not found: ${id}` });
+        if (!artboardsOnly && typeof bridge?.mcpGetNodesWithExports === 'function') {
+          let nodes = await bridge.mcpGetNodesWithExports(id);
+          if (typeof nodes === 'string') nodes = JSON.parse(nodes);
+          if (nodes && Object.keys(nodes).length) return JSON.stringify({ nodes });
+        }
+        const copy = document.createElement('template');
+        copy.innerHTML = app.pageHtml(id);
+        const boards = [...copy.content.querySelectorAll('.paper-artboard[data-node-id]')];
+        return JSON.stringify({ nodes: Object.fromEntries(boards.map((el) => [el.dataset.nodeId, []])) });
+        """, ["pageId": pageId ?? "", "artboardsOnly": artboardsOnly])
+        guard let info = (result as? String).flatMap(Self.object) else { throw ToolError("Canvas not ready.") }
+        if let message = info["error"] as? String { throw ToolError(message) }
+        return (info["nodes"] as? [String: Any]) ?? [:]
     }
 
     /// Pixels per canvas unit for "2x", "512w", "512h" or "720p" (shortest side).
     /// Without a scale it is 2x, or whatever still fits. A scale that was asked for but doesn't fit is an error.
     private func density(for asked: String?, size: CGSize) throws -> CGFloat {
-        let scale = asked ?? "2x"
-        guard let unit = scale.last, let number = Double(unit.isNumber ? scale : String(scale.dropLast())), number > 0 else {
-            throw ToolError("Invalid scale \"\(scale)\". Use a value like 2x, 512w, 512h or 720p.")
-        }
-        let wanted: CGFloat
-        switch unit {
-        case "w": wanted = number / size.width
-        case "h": wanted = number / size.height
-        case "p": wanted = number / min(size.width, size.height)
-        case "x", "0"..."9": wanted = number
-        default: throw ToolError("Invalid scale \"\(scale)\". Use a value like 2x, 512w, 512h or 720p.")
-        }
+        let wanted = try Self.multiplier(asked ?? "2x", size: size)
         if asked != nil, (max(size.width, size.height) * wanted).rounded() > Self.maxExportSide {
             throw Self.tooLarge(CGSize(width: size.width * wanted, height: size.height * wanted))
         }
@@ -1605,9 +1782,110 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         return min(wanted, 3.5 * max(traitCollection.displayScale, 1), Self.maxExportSide / max(size.width, size.height))
     }
 
+    private static func multiplier(_ scale: String, size: CGSize) throws -> CGFloat {
+        guard let unit = scale.last, let number = Double(unit.isNumber ? scale : String(scale.dropLast())), number > 0 else {
+            throw ToolError("Invalid scale \"\(scale)\". Use a value like 2x, 512w, 512h or 720p.")
+        }
+        switch unit {
+        case "w": return number / size.width
+        case "h": return number / size.height
+        case "p": return number / min(size.width, size.height)
+        case "x", "0"..."9": return number
+        default: throw ToolError("Invalid scale \"\(scale)\". Use a value like 2x, 512w, 512h or 720p.")
+        }
+    }
+
+    private static let canEncodeAVIF = ((CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? []).contains("public.avif")
+
+    private static func encode(_ image: UIImage, as format: String) -> Data? {
+        switch format {
+        case "png": return image.pngData()
+        case "jpg": return image.jpegData(compressionQuality: 0.92)
+        case "avif":
+            let data = NSMutableData()
+            guard let cgImage = image.cgImage,
+                  let writer = CGImageDestinationCreateWithData(data, "public.avif" as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(writer, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+            return CGImageDestinationFinalize(writer) ? data as Data : nil
+        default: return nil
+        }
+    }
+
+    /// Records a node in real time as H.264, so shaders and animations play as they do on the canvas.
+    /// Kept to what fits on screen, since moving the camera between tiles would tear every frame.
+    private func recordVideo(of box: CGRect, seconds: Double, scale: String?, stage: CGSize, to url: URL) async throws -> CGSize {
+        let displayScale = max(traitCollection.displayScale, 1)
+        let density = min(
+            try Self.multiplier(scale ?? "1x", size: box.size), 3.5 * displayScale, Self.maxVideoSide / max(box.width, box.height),
+            displayScale * min(stage.width / box.width, stage.height / box.height)
+        )
+        // H.264 needs even sides, and the encoder refuses tiny ones
+        func side(_ length: CGFloat) -> Int { max(16, Int((length * density / 2).rounded(.down)) * 2) }
+        let (width, height) = (side(box.width), side(box.height))
+
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height
+        ])
+        input.expectsMediaDataInRealTime = true
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height
+        ])
+        writer.add(input)
+        do {
+            let config = WKSnapshotConfiguration()
+            config.rect = try await aimCamera(at: box, zoom: density / displayScale)
+            guard writer.startWriting() else { throw writer.error ?? ToolError("The video could not be started.") }
+            writer.startSession(atSourceTime: .zero)
+
+            let start = CACurrentMediaTime()
+            var frame = 0
+            while Double(frame) / Self.videoFrameRate < seconds {
+                let early = start + Double(frame) / Self.videoFrameRate - CACurrentMediaTime()
+                if early > 0 { try await Task.sleep(nanoseconds: UInt64(early * 1_000_000_000)) }
+                let snapshot = try await webView.takeSnapshot(configuration: config)
+                while !input.isReadyForMoreMediaData, writer.status == .writing { try await Task.sleep(nanoseconds: 5_000_000) }
+                let time = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(Self.videoFrameRate))
+                let added = autoreleasepool { () -> Bool in
+                    guard writer.status == .writing, let pool = adaptor.pixelBufferPool,
+                          let buffer = Self.pixelBuffer(with: snapshot, width: width, height: height, pool: pool) else { return false }
+                    return adaptor.append(buffer, withPresentationTime: time)
+                }
+                guard added else { throw writer.error ?? ToolError("A video frame could not be written.") }
+                // Frames the iPad was too slow for are left out, so the video keeps its real speed
+                frame = max(frame + 1, Int((CACurrentMediaTime() - start) * Self.videoFrameRate))
+            }
+            input.markAsFinished()
+            writer.endSession(atSourceTime: CMTime(seconds: seconds, preferredTimescale: 600))
+            await writer.finishWriting()
+            guard writer.status == .completed else { throw writer.error ?? ToolError("The video could not be written.") }
+        } catch {
+            if writer.status == .writing { writer.cancelWriting() }
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    private static func pixelBuffer(with image: UIImage, width: Int, height: Int, pool: CVPixelBufferPool) -> CVPixelBuffer? {
+        var created: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &created) == kCVReturnSuccess, let buffer = created, let cgImage = image.cgImage else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let context = CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return buffer
+    }
+
     private func runExports(_ jobs: [ExportJob], pageId: String?, name: String?) async throws -> [ExportedFile] {
         let ids = jobs.map(\.nodeId)
         let baseName = currentProjectName ?? "Paper"
+        let secondsEach = Self.maxTotalVideoSeconds / Double(max(1, jobs.filter(\.isVideo).count))
         return try await withCapture(nodeIds: ids, pageId: pageId) { targets, stage in
             var files: [ExportedFile] = []
             for (job, target) in zip(jobs, targets) {
@@ -1616,11 +1894,25 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                     let document = PDFDocument()
                     document.insert(try await self.renderPDFPage(of: target.box, stage: stage), at: 0)
                     guard let data = document.dataRepresentation() else { throw ToolError("The PDF could not be written.") }
-                    files.append(try self.writeExport(data, baseName: name, format: "pdf", nodeIds: [job.nodeId], size: target.box.size))
+                    let compressed = job.pdfImages.flatMap {
+                        // Two pixels per point is as much as the page can show on a Retina display
+                        PDFImageCompressor.compress(data, quality: $0.quality, detailed: $0.detailed, maxSide: 2 * max(target.box.width, target.box.height))
+                    }
+                    var file = try self.writeExport(compressed ?? data, baseName: name, format: "pdf", nodeIds: [job.nodeId], size: target.box.size)
+                    if job.pdfImages != nil { file.isCompressed = compressed != nil }
+                    files.append(file)
+                } else if job.isVideo {
+                    guard let url = self.projectStore.newExportURL(baseName: name, fileExtension: job.format) else {
+                        throw ToolError("Could not create the exports folder.")
+                    }
+                    let seconds = min(job.seconds, secondsEach)
+                    let size = try await self.recordVideo(of: target.box, seconds: seconds, scale: job.scale, stage: stage, to: url)
+                    let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                    files.append(ExportedFile(url: url, nodeIds: [job.nodeId], format: job.format, size: size, data: data, seconds: seconds))
                 } else {
                     let density = try self.density(for: job.scale, size: target.box.size)
                     let image = try await self.renderImage(of: target.box, density: density, stage: stage)
-                    guard let data = job.format == "png" ? image.pngData() : image.jpegData(compressionQuality: 0.92) else {
+                    guard let data = Self.encode(image, as: job.format) else {
                         throw ToolError("\(job.nodeId) could not be encoded as \(job.format).")
                     }
                     files.append(try self.writeExport(data, baseName: name, format: job.format, nodeIds: [job.nodeId], size: image.size))
@@ -1630,23 +1922,35 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         }
     }
 
-    /// Describes every file, and includes the contents of those small enough to send.
+    /// One tool result with the contents of both.
+    private static func merging(_ first: String, _ second: String) -> String {
+        let results = [first, second].compactMap(object)
+        return toolResult(
+            results.flatMap { ($0["content"] as? [[String: Any]]) ?? [] }, isError: results.contains { $0["isError"] as? Bool == true }
+        )
+    }
+
+    /// Describes every file, and includes the contents of those small enough to send. Videos are only described.
     private static func exportResult(_ files: [ExportedFile]) -> String {
         var budget = maxInlineBytes
         var rows: [[String: Any]] = []
         var contents: [[String: Any]] = []
         for file in files {
-            let mimeType = ["png": "image/png", "jpg": "image/jpeg"][file.format] ?? "application/pdf"
-            let inline = file.data.count <= budget
-            rows.append([
+            let mimeType = ["png": "image/png", "jpg": "image/jpeg", "avif": "image/avif", "mp4": "video/mp4"][file.format] ?? "application/pdf"
+            let inline = file.format != "mp4" && file.data.count <= budget
+            var row: [String: Any] = [
                 "nodeIds": file.nodeIds, "fileName": file.url.lastPathComponent, "path": file.url.path, "format": file.format,
                 "mimeType": mimeType, "width": Int(file.size.width.rounded()), "height": Int(file.size.height.rounded()),
                 "bytes": file.data.count, "inline": inline
-            ])
+            ]
+            row["durationSeconds"] = file.seconds
+            row["imagesCompressed"] = file.isCompressed
+            rows.append(row)
             guard inline else { continue }
             budget -= file.data.count
             let base64 = file.data.base64EncodedString()
-            contents.append(file.format == "pdf"
+            // Few clients can show AVIF as an image, and an unsupported one can fail the whole reply
+            contents.append(["pdf", "avif"].contains(file.format)
                 ? ["type": "resource", "resource": ["uri": file.url.absoluteString, "mimeType": mimeType, "blob": base64]]
                 : ["type": "image", "data": base64, "mimeType": mimeType])
         }

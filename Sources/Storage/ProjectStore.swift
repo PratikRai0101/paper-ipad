@@ -84,16 +84,53 @@ final class ProjectStore {
     /// Saves a project snapshot (plain .html for Apple Files inspection + JSON state for lossless restore).
     /// Returns nil on success or a human-readable error message on invalid name / disk failure (never falls back to "Untitled").
     @discardableResult
-    func save(projectName: String, stateJSON: String, plainHTML: String) -> String? {
-        let error = writeProject(projectName: projectName, stateJSON: stateJSON, plainHTML: plainHTML)
+    func save(
+        projectName: String, stateJSON: String, plainHTML: String,
+        tokensCSS: String? = nil, theme: String? = nil, pageBg: String? = nil
+    ) -> String? {
+        let look = Self.pageLook(stateJSON: stateJSON, tokensCSS: tokensCSS, theme: theme, pageBg: pageBg)
+        let error = writeProject(projectName: projectName, stateJSON: stateJSON, plainHTML: plainHTML, look: look)
         if error == nil, let safeFolder = sanitizedFolderName(projectName) {
             defaults.set(safeFolder, forKey: "paper.lastProject")
         }
         return error
     }
 
+    /// What `index.html` needs besides the page's own HTML to look as it does on the canvas.
+    private struct PageLook {
+        var tokensCSS = ""
+        var isDark = false
+        var background = "#EEEEEE"
+    }
+
+    /// Anything the canvas didn't send is taken from the project state, which holds the same tokens, theme and page color.
+    private static func pageLook(stateJSON: String, tokensCSS: String?, theme: String?, pageBg: String?) -> PageLook {
+        let state = (try? JSONSerialization.jsonObject(with: Data(stateJSON.utf8))) as? [String: Any] ?? [:]
+        var look = PageLook()
+        look.isDark = (theme ?? state["theme"] as? String) == "dark"
+
+        let ownColor = (state["activePage"] as? String).flatMap { (state["pageColors"] as? [String: Any])?[$0] as? String }
+        let color = (pageBg ?? ownColor ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSafe = !color.isEmpty && color.rangeOfCharacter(from: CharacterSet(charactersIn: ";{}<>\"\\")) == nil
+        look.background = isSafe ? color : look.isDark ? "#282828" : "#EEEEEE"
+
+        if let given = tokensCSS?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            look.tokensCSS = given.isEmpty || given.contains("{") ? given : ":root { \(given) }"
+        } else {
+            let declarations = ((state["tokens"] as? [Any]) ?? []).compactMap { item -> String? in
+                guard let token = item as? [String: Any], let cssVar = token["cssVar"] as? String, let value = token["value"] as? String,
+                      cssVar.range(of: "^--[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return nil }
+                return "\(cssVar): \(value.components(separatedBy: CharacterSet(charactersIn: ";{}<>")).joined());"
+            }
+            if !declarations.isEmpty { look.tokensCSS = ":root { \(declarations.joined(separator: " ")) }" }
+        }
+        // "<\/" means the same as "</" in CSS but can't end the <style> element
+        look.tokensCSS = look.tokensCSS.replacingOccurrences(of: "</", with: "<\\/")
+        return look
+    }
+
     /// Writes a project to disk without making it the one opened at launch.
-    private func writeProject(projectName: String, stateJSON: String, plainHTML: String) -> String? {
+    private func writeProject(projectName: String, stateJSON: String, plainHTML: String, look: PageLook = PageLook()) -> String? {
         guard let safeFolder = sanitizedFolderName(projectName) else {
             return "Invalid project name \"\(projectName)\"."
         }
@@ -106,20 +143,21 @@ final class ProjectStore {
         let safeTitle = Self.escapeHTML(projectName)
         let fullHTML = """
         <!DOCTYPE html>
-        <html lang="en">
+        <html lang="en" data-theme="\(look.isDark ? "dark" : "light")">
         <head>
           <meta charset="UTF-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>\(safeTitle) — Exported from Paper for iPad</title>
           <style>
-            :root{--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;--font-serif:"New York","Georgia","Times New Roman",serif;--font-mono:"SF Mono",ui-monospace,Menlo,monospace;}
+            :root{--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;--font-display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Inter",sans-serif;--font-serif:"New York","Georgia","Times New Roman",serif;--font-mono:"SF Mono",ui-monospace,Menlo,monospace;}
             *{box-sizing:border-box;margin:0;padding:0;}
-            body{margin:0;padding:32px;background:#EEEEEE;font-family:var(--font-sans);position:relative;min-height:100vh;}
+            body{margin:0;padding:32px;background:\(look.background);color:\(look.isDark ? "#EFEFE4" : "#1C1C1C");color-scheme:\(look.isDark ? "dark" : "light");font-family:var(--font-sans);position:relative;min-height:100vh;}
             .paper-artboard{position:absolute;box-shadow:0 12px 32px rgba(0,0,0,0.08);}
             .ab-label{display:none;}
             [data-shader]{background:linear-gradient(135deg,#243b6b 0%,#81ACEC 48%,#e6a17a 100%) !important;}
             [data-shader] canvas.paper-gl-canvas{display:none;}
           </style>
+          <style id="paper-tokens">\(look.tokensCSS)</style>
         </head>
         <body>
         \(plainHTML)
@@ -289,6 +327,13 @@ final class ProjectStore {
     }
 
     // MARK: - File & folder resources
+
+    /// Names a tool call may use for the folder to list, create in or move to. Paper Desktop's `parentId` comes first.
+    static let parentKeys = ["parentId", "folderId", "targetFolderId"]
+
+    static func parentId(in args: [String: Any]) -> String? {
+        parentKeys.lazy.compactMap { args[$0] as? String }.first { !$0.isEmpty }
+    }
 
     /// One entry of `.paper-resources.json`. Folders exist only in this index; files point at a real project directory.
     private struct Resource: Codable, Equatable {
@@ -566,7 +611,7 @@ final class ProjectStore {
                 if source == nil { throw ResourceError("File to clone not found: \(cloneFileId)") }
             }
             let asked = Self.cleanName(name, limit: Self.maxFileNameLength)
-            let fallback = source.map { Self.cleanName("\($0.name) copy", limit: Self.maxFileNameLength) } ?? "Untitled"
+            let fallback = source.map { Self.cleanName("\($0.name) Copy", limit: Self.maxFileNameLength) } ?? "Untitled"
             let title = try unusedFileName(asked.isEmpty ? fallback : asked)
             guard let folder = sanitizedFolderName(title) else { throw ResourceError("Invalid project name \"\(title)\".") }
 
@@ -661,14 +706,18 @@ final class ProjectStore {
     }
 
     /// Archives or restores items together with everything inside them. Nothing is removed from disk.
+    /// A restored item whose folder stays archived moves to the top level, or it would remain out of sight.
     func setArchivedJSON(resourceIds: [String], archived: Bool) -> String {
         updateResources { resources in
             _ = try checkedIndices(resourceIds, in: resources)
             let ids = withDescendants(Set(resourceIds), in: resources)
+            let stillArchived = archived ? [] : Set(resources.filter { $0.archived && !ids.contains($0.id) }.map(\.id))
             var changed: [[String: Any]] = []
             for i in resources.indices where ids.contains(resources[i].id) {
-                if resources[i].archived != archived {
+                let lift = resources[i].parentId.map(stillArchived.contains) ?? false
+                if resources[i].archived != archived || lift {
                     resources[i].archived = archived
+                    if lift { resources[i].parentId = nil }
                     resources[i].updatedAt = Self.milliseconds()
                 }
                 changed.append(describe(resources[i]))

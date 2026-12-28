@@ -205,6 +205,13 @@ func runResourceTests() {
         let html = try! String(contentsOf: root.appendingPathComponent("Home v2/index.html"), encoding: .utf8)
         expect(html.contains("<title>Home v2 ") && html.contains("<b>hi</b>"), "Cloned HTML must have its own title")
         fails(store.createFileJSON(name: "Y", parentId: nil, cloneFileId: "file_missing"), "Cloning an unknown file must fail")
+        for expected in ["Home Copy", "Home Copy 2"] {
+            let unnamed = ok(store.createFileJSON(name: nil, parentId: nil, cloneFileId: fileId), "clone without a name")
+            expect(unnamed["name"] as? String == expected, "An unnamed clone must be called \(expected), got \(unnamed)")
+        }
+        expect(parseJSON(store.loadProjectState(named: "Home Copy") ?? "")["name"] as? String == "Home Copy", "An unnamed clone must store its own title")
+        let untitled = ok(store.createFileJSON(name: nil, parentId: nil, cloneFileId: nil), "createFile without a name")
+        expect(untitled["name"] as? String == "Untitled", "A file without a name must be called Untitled, got \(untitled)")
 
         expect(ids(list(store, parentId: folderId)) == [fileId], "parentId must list only that folder's items")
         let truncated = ok(store.listResourcesJSON(parentId: nil, includeArchived: false, limit: 2), "limited list")
@@ -278,6 +285,38 @@ func runResourceTests() {
         expect(ids(list(store)) == [outer, inner, file, other], "Unarchiving a folder must restore everything inside it")
         _ = ok(store.moveResourcesJSON(resourceIds: [file], parentId: nil), "move to top level")
         expect(list(store, parentId: inner).isEmpty, "A nil parent must move to the top level")
+
+        // `parentId` is Paper Desktop's name for the folder. The other two are aliases.
+        for key in ["parentId", "folderId", "targetFolderId"] {
+            let args: [String: Any] = ["resourceIds": [file], key: inner]
+            _ = ok(store.moveResourcesJSON(resourceIds: [file], parentId: ProjectStore.parentId(in: args)), "move with \(key)")
+            expect(ids(list(store, parentId: inner)) == [file], "\(key) must name the folder to move into")
+            _ = ok(store.moveResourcesJSON(resourceIds: [file], parentId: nil), "move back")
+        }
+        expect(ProjectStore.parentId(in: ["targetFolderId": outer, "folderId": outer, "parentId": inner]) == inner, "parentId must win over its aliases")
+    }
+
+    // 4b. An item restored out of a folder that stays archived moves to the top level
+    withTemporaryStore { store, _, _ in
+        let outer = ok(store.createFolderJSON(name: "Outer", parentId: nil), "createFolder")["id"] as! String
+        let inner = ok(store.createFolderJSON(name: "Inner", parentId: outer), "createFolder")["id"] as! String
+        let file = ok(store.createFileJSON(name: "Deep", parentId: inner, cloneFileId: nil), "createFile")["id"] as! String
+        func parent(_ id: String) -> Any? { list(store, archived: true).first { $0["id"] as? String == id }?["parentId"] }
+
+        _ = ok(store.setArchivedJSON(resourceIds: [outer], archived: true), "archive")
+        let restored = ok(store.setArchivedJSON(resourceIds: [file], archived: false), "unarchive a nested file")
+        expect((restored["resources"] as? [[String: Any]])?.first?["parentId"] is NSNull, "The result must report the new parentId, got \(restored)")
+        expect(parent(file) is NSNull && ids(list(store)) == [file], "The file must be at the top level and nothing else restored")
+
+        _ = ok(store.moveResourcesJSON(resourceIds: [file], parentId: inner), "move back")
+        _ = ok(store.setArchivedJSON(resourceIds: [outer], archived: true), "archive again")
+        _ = ok(store.setArchivedJSON(resourceIds: [inner], archived: false), "unarchive a nested folder")
+        expect(parent(inner) is NSNull && parent(file) as? String == inner, "Only the restored folder moves; its contents stay inside it")
+
+        _ = ok(store.moveResourcesJSON(resourceIds: [inner], parentId: outer), "move back")
+        _ = ok(store.setArchivedJSON(resourceIds: [outer], archived: true), "archive again")
+        _ = ok(store.setArchivedJSON(resourceIds: [file, inner, outer], archived: false), "unarchive all")
+        expect(parent(inner) as? String == outer && parent(file) as? String == inner, "Folders restored in the same call must keep their items")
     }
 
     // 5. A damaged or tampered index never loses projects or reaches outside the projects folder
@@ -293,6 +332,36 @@ func runResourceTests() {
     }
 
     print("✓ ProjectStore resource tests passed (IDs, create, clone, rename, move, recursive archive, damaged index)")
+}
+
+func runStandaloneHTMLTests() {
+    withTemporaryStore { store, root, _ in
+        func html(_ name: String) -> String { try! String(contentsOf: root.appendingPathComponent("\(name)/index.html"), encoding: .utf8) }
+
+        // 1. Tokens and the dark theme sent by the canvas
+        let css = ":root { --color-primary: #ff0000; }"
+        expect(store.save(projectName: "Dark", stateJSON: "{}", plainHTML: "<b>hi</b>", tokensCSS: css, theme: "dark") == nil, "Save must succeed")
+        let dark = html("Dark")
+        expect(dark.contains(#"<style id="paper-tokens">\#(css)</style>"#), "Tokens must be in index.html")
+        expect(dark.contains("background:#282828") && !dark.contains("background:#EEEEEE"), "Dark theme must have the dark background")
+        expect(dark.contains(#"data-theme="dark""#) && dark.contains("<b>hi</b>"), "Theme and content must be in index.html")
+
+        // 2. A page color wins over the theme, but can't add CSS of its own
+        _ = store.save(projectName: "Bg", stateJSON: "{}", plainHTML: "", theme: "dark", pageBg: "#123456")
+        expect(html("Bg").contains("background:#123456"), "pageBg must be used")
+        _ = store.save(projectName: "Bg", stateJSON: "{}", plainHTML: "", pageBg: "red;}</style><script>")
+        expect(html("Bg").contains("background:#EEEEEE") && !html("Bg").contains("<script>"), "An unsafe pageBg must be ignored")
+        _ = store.save(projectName: "Bg", stateJSON: "{}", plainHTML: "", tokensCSS: "--a: 1</style><script>")
+        expect(html("Bg").components(separatedBy: "</style>").count == 3, "Tokens must not be able to close their <style>")
+
+        // 3. Without them, the saved state has the same information
+        let state = ##"{"theme":"dark","activePage":"p","pageColors":{"p":"#101112"},"tokens":[1,{"cssVar":"--gap","value":"8px"}]}"##
+        _ = store.save(projectName: "State", stateJSON: state, plainHTML: "")
+        expect(html("State").contains("--gap: 8px;") && html("State").contains("background:#101112"), "Tokens and page color must come from the state")
+        _ = store.save(projectName: "Plain", stateJSON: "{}", plainHTML: "")
+        expect(html("Plain").contains("background:#EEEEEE"), "Light must stay the default")
+    }
+    print("✓ Standalone index.html tests passed (tokens, theme, page color, fallback to state)")
 }
 
 /// Records when an event stream answers and when it ends.
@@ -317,7 +386,7 @@ func runMCPTransportTests() {
     let removed = DispatchSemaphore(value: 0)
     var isReady = false
     var removedSession: String?
-    var config = #"{"instructions":"Use the tools.","tools":[{"name":"get_basic_info","inputSchema":{"type":"object"}}]}"#
+    var config = #"{"instructions":"Use the tools.","tools":[{"name":"get_basic_info","title":"Get basic info","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object"}}]}"#
 
     server.onStateChanged = { live, _ in
         if live && !isReady { isReady = true; ready.signal() }
@@ -375,12 +444,13 @@ func runMCPTransportTests() {
     // 2. Tools come from the callbacks, not from this server
     let tools = result(rpc("tools/list", session: session).text)["tools"] as? [[String: Any]] ?? []
     expect(tools.compactMap { $0["name"] as? String } == ["get_basic_info"], "tools/list must return the configured tools, got \(tools)")
+    expect(tools.first?["title"] as? String == "Get basic info" && (tools.first?["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool == true,
+           "tools/list must keep title and annotations, got \(tools)")
     let call = rpc("tools/call", params: #"{"name":"get_node_info","arguments":{"nodeId":"n1"}}"#, session: session)
     expect(firstText(call.text) == "\(session)|get_node_info|n1", "tools/call must pass session, name and arguments, got \(call.text)")
     expect(call.session == session, "Responses must repeat the session ID")
     expect(result(rpc("tools/call", params: #"{"name":"broken"}"#, session: session).text)["isError"] as? Bool == true, "isError must reach the client")
     expect(firstText(rpc("tools/call", params: #"{"name":"plain"}"#, session: session).text) == "just text", "Plain text must be wrapped as content")
-    expect(send(request("GET", accept: "application/json")).text.contains("paper_get_tree") == false, "Discovery must not advertise the built-in tools")
 
     // 3. Notifications, sessionless clients and batches
     expect(send(request("POST", session: session, body: #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)).status == 202, "Notifications expected 202")
@@ -398,15 +468,14 @@ func runMCPTransportTests() {
     expect(send(request("DELETE", session: session, authorized: false)).status == 401, "DELETE without a token expected 401")
     expect(send(request("GET", session: session, authorized: false)).status == 401, "Event stream without a token expected 401")
 
-    // 4b. An event stream needs a matching Accept. Without a session, asking for one explicitly gets 405.
+    // 4b. An event stream needs a matching Accept. Without a session, it is 405.
     for accept in ["application/json", "text/html, application/json;q=0.9", "text/event-stream;q=0, application/json"] {
         expect(send(request("GET", session: session, accept: accept)).status == 406, "GET with a session and Accept \(accept) expected 406")
+        let refused = send(request("GET", accept: accept))
+        expect(refused.status == 406 && !refused.text.contains("paper-for-ipad"), "GET without a session and Accept \(accept) expected 406, not a discovery document")
     }
-    for accept in ["text/event-stream", "application/json, text/event-stream", "Text/Event-Stream; q=0.5"] {
+    for accept in ["*/*", "text/event-stream", "application/json, text/event-stream", "Text/Event-Stream; q=0.5"] {
         expect(send(request("GET", accept: accept)).status == 405, "GET without a session and Accept \(accept) expected 405")
-    }
-    for accept in ["application/json", "*/*"] {
-        expect(send(request("GET", accept: accept)).status == 200, "Discovery with Accept \(accept) expected 200")
     }
     for accept in ["*/*", "application/json, text/event-stream"] {
         let wide = StreamProbe()
@@ -459,6 +528,7 @@ func runLocalMCPServerTests() {
     defer { server.stop() }
     expect(readySem.wait(timeout: .now() + 5.0) == .success, "LocalMCPServer failed to start on port \(testPort)")
 
+    var lastHeaders: [String] = []
     func httpRequest(path: String, method: String = "GET", headers: [String: String] = [:], body: Data? = nil) -> (Int, Data) {
         let sem = DispatchSemaphore(value: 0)
         var status = -1
@@ -472,6 +542,7 @@ func runLocalMCPServerTests() {
                 fputs("URLSession error on \(path): \(err)\n", stderr)
             }
             status = (resp as? HTTPURLResponse)?.statusCode ?? -1
+            lastHeaders = (resp as? HTTPURLResponse)?.allHeaderFields.keys.compactMap { $0 as? String } ?? []
             outData = data ?? Data()
             sem.signal()
         }
@@ -494,6 +565,17 @@ func runLocalMCPServerTests() {
     let (sOrigin, _) = httpRequest(path: "/health", headers: ["Origin": "http://localhost.evil.com"])
     expect(sOrigin == 403, "Evil Origin expected 403, got \(sOrigin)")
 
+    // 3b. No browser may reach MCP: any Origin, even a local one, and every preflight gets 403 without CORS headers
+    let token = "Bearer \(server.sessionToken)"
+    for origin in ["http://localhost:3000", "http://127.0.0.1:\(testPort)", "https://paper.design", "paper-app://local", "null"] {
+        for (method, path) in [("POST", "/mcp"), ("GET", "/mcp"), ("DELETE", "/mcp"), ("OPTIONS", "/mcp"), ("GET", "/mcp/tree"), ("POST", "/")] {
+            let (status, _) = httpRequest(path: path, method: method, headers: ["Origin": origin, "Authorization": token])
+            expect(status == 403, "\(method) \(path) from \(origin) expected 403, got \(status)")
+        }
+    }
+    let (sPreflight, _) = httpRequest(path: "/mcp", method: "OPTIONS")
+    expect(sPreflight == 403 && !lastHeaders.contains { $0.lowercased().hasPrefix("access-control-") }, "OPTIONS /mcp expected 403 without CORS headers, got \(sPreflight)")
+
     // 4. Authenticated /mcp/tree returns 200 + live nodes
     let authHeaders = ["Authorization": "Bearer \(server.sessionToken)", "Content-Type": "application/json"]
     let (sTree, dTree) = httpRequest(path: "/mcp/tree", headers: authHeaders)
@@ -511,7 +593,7 @@ func runLocalMCPServerTests() {
     let (sStream, _) = httpRequest(path: "/mcp", headers: ["Accept": "text/event-stream"])
     expect(sStream == 405, "GET /mcp for an event stream expected 405, got \(sStream)")
     let (sInfo, dInfo) = httpRequest(path: "/mcp")
-    expect(sInfo == 200 && String(data: dInfo, encoding: .utf8)?.contains("paper-for-ipad") == true, "GET /mcp discovery must keep working")
+    expect(sInfo == 405 && !String(decoding: dInfo, as: UTF8.self).contains("paper-for-ipad"), "GET /mcp expected 405 without a discovery document, got \(sInfo)")
 
     // 5c. initialize answers with the client's protocol version when supported, otherwise the newest one here
     func negotiated(_ version: String) -> String? {
@@ -520,7 +602,7 @@ func runLocalMCPServerTests() {
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         return (json["result"] as? [String: Any])?["protocolVersion"] as? String
     }
-    for (asked, expected) in [("2025-06-18", "2025-06-18"), ("2024-11-05", "2024-11-05"), ("2099-01-01", "2025-06-18")] {
+    for (asked, expected) in [("2025-11-25", "2025-11-25"), ("2025-06-18", "2025-06-18"), ("2025-03-26", "2025-03-26"), ("2024-11-05", "2024-11-05"), ("2099-01-01", "2025-11-25")] {
         let got = negotiated(asked)
         expect(got == expected, "initialize for \(asked) expected \(expected), got \(got ?? "nothing")")
     }
@@ -534,7 +616,7 @@ func runLocalMCPServerTests() {
     let id2 = ((try? JSONSerialization.jsonObject(with: dW2) as? [String: Any])?["id"] as? String) ?? ""
     expect(!id1.isEmpty && !id2.isEmpty && id1 != id2, "Same-second artboards must get unique IDs (\(id1) vs \(id2))")
 
-    print("✓ LocalMCPServer Swift HTTP tests passed (/health, 401 /mcp/tree, 403 Origin, auth tree, ping, unique IDs)")
+    print("✓ LocalMCPServer Swift HTTP tests passed (/health, 401 /mcp/tree, 403 Origin and preflight, protocol versions, auth tree, ping, unique IDs)")
 }
 
 @main
@@ -544,6 +626,7 @@ enum PaperPadSwiftTests {
             withTemporaryStore { store, _, _ in runProjectStoreTests(store) }
             runProjectLoadTests()
             runResourceTests()
+            runStandaloneHTMLTests()
             runLocalMCPServerTests()
             runMCPTransportTests()
             exit(0)
