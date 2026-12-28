@@ -1206,7 +1206,10 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             case "archive_resources", "unarchive_resources":
                 return Self.storeResult(projectStore.setArchivedJSON(resourceIds: resourceIds, archived: name == "archive_resources"))
             case "open_file":
-                return try await openFile(args)
+                return try await openFile(args, sessionId: sessionId)
+            case "get_fill_image":
+                try checkFileIsOpen(args)
+                return try await fillImage(args, sessionId: sessionId)
             case "get_screenshot":
                 try checkFileIsOpen(args)
                 return try await screenshot(args)
@@ -1336,7 +1339,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         currentProjectName = project.name // A save of the previous project may have arrived meanwhile
     }
 
-    private func openFile(_ args: [String: Any]) async throws -> String {
+    private func openFile(_ args: [String: Any], sessionId: String) async throws -> String {
         let target = Self.string(args, "fileId", "resourceId", "id").map(ProjectStore.parseOpenFileTarget)
         guard let fileId = target?.fileId, let folder = projectStore.folderName(forFileId: fileId) else {
             throw ToolError("File not found. Use list_resources to find file IDs.")
@@ -1363,6 +1366,13 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         document.getElementById('paperEditor')?.classList.remove('hidden');
         return window.__paperApp?.activePage ?? null;
         """)
+        let openedPage = (activePage as? String) ?? ""
+        var basicArgs: [String: Any] = [:]
+        if !openedPage.isEmpty { basicArgs["pageId"] = openedPage }
+        let basic = try await forwardToWebEngine("get_basic_info", sessionId: sessionId, args: basicArgs, argsJSON: Self.json(basicArgs))
+        if let obj = Self.object(basic), (obj["isError"] as? Bool) != true {
+            return basic
+        }
         var info: [String: Any] = ["ok": true, "fileId": fileId, "name": currentProjectName ?? folder, "alreadyOpen": alreadyOpen]
         info["pageId"] = activePage as? String
         return Self.toolResult([["type": "text", "text": Self.json(info)]])
@@ -1396,23 +1406,65 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             }
         }
         let problem = try await callJS("""
-        document.getElementById('projectsHome')?.classList.add('hidden');
-        document.getElementById('paperEditor')?.classList.remove('hidden');
         const app = window.__paperApp;
         if (!app) return 'Canvas not ready';
         if (pageId) {
           const page = app.document.getPage(pageId);
           if (!page || page.divider) return 'The linked page no longer exists';
-          app.switchPage(pageId);
         }
-        if (nodeId) {
-          const node = app.worldEl.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`);
-          if (!node) return 'The linked layer no longer exists';
-          app.scene.select(node);
-        }
+        const result = app.openDeepLink(pageId || null, nodeId || null);
+        if (pageId && result.page !== pageId) return 'The linked page no longer exists';
+        if (nodeId && !result.selected) return 'The linked layer no longer exists';
         return null;
         """, ["pageId": link.pageId ?? "", "nodeId": link.nodeId ?? ""])
         if let problem = problem as? String { throw ToolError(problem) }
+    }
+
+    /// Reads an embedded data URL or downloads a remote image fill so the answer is an image block, as Paper Desktop returns.
+    private func fillImage(_ args: [String: Any], sessionId: String) async throws -> String {
+        let raw = try await forwardToWebEngine("get_fill_image", sessionId: sessionId, args: args, argsJSON: Self.json(args))
+        guard let obj = Self.object(raw), (obj["isError"] as? Bool) != true,
+              let content = obj["content"] as? [[String: Any]] else { return raw }
+        if content.contains(where: { ($0["type"] as? String) == "image" || ($0["type"] as? String) == "resource" }) { return raw }
+        guard let text = content.compactMap({ $0["text"] as? String }).first,
+              let parsed = Self.object(text),
+              let image = parsed["image"] as? [String: Any],
+              let src = image["src"] as? String, !src.isEmpty else { return raw }
+        let nodeId = (parsed["nodeId"] as? String) ?? (args["nodeId"] as? String) ?? ""
+        var data: Data
+        var sourceMimeType = image["mimeType"] as? String ?? "image/png"
+        if src.lowercased().hasPrefix("data:") {
+            guard let comma = src.firstIndex(of: ",") else { throw ToolError("The embedded image could not be read.") }
+            let header = String(src[..<comma])
+            sourceMimeType = header.dropFirst(5).split(separator: ";").first.map(String.init) ?? "image/png"
+            guard let decoded = Data(base64Encoded: String(src[src.index(after: comma)...])) else {
+                throw ToolError("The embedded image is not valid base64.")
+            }
+            data = decoded
+        } else {
+            guard let url = URL(string: src), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
+                return raw
+            }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 15
+            let (downloaded, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw ToolError("Could not fetch the image at \(src).")
+            }
+            guard downloaded.count <= 16 * 1024 * 1024 else { throw ToolError("The image at \(src) is too large.") }
+            data = downloaded
+            sourceMimeType = http.value(forHTTPHeaderField: "Content-Type")?.split(separator: ";").first.map(String.init) ?? "image/png"
+        }
+        guard let imageData = UIImage(data: data) else { throw ToolError("The image at \(src) could not be read.") }
+        let jpeg = imageData.jpegData(compressionQuality: 0.9) ?? data
+        var info: [String: Any] = parsed
+        info["ok"] = true
+        info["nodeId"] = nodeId
+        info["image"] = ["mimeType": "image/jpeg", "sourceMimeType": sourceMimeType, "src": src, "bytes": jpeg.count, "width": Int(imageData.size.width), "height": Int(imageData.size.height)]
+        return Self.toolResult([
+            ["type": "image", "data": jpeg.base64EncodedString(), "mimeType": "image/jpeg"],
+            ["type": "text", "text": Self.json(info)]
+        ])
     }
 
     // MARK: - Node capture (PNG, JPG, AVIF, PDF, MP4)
@@ -2053,7 +2105,21 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 ? ["type": "resource", "resource": ["uri": file.url.absoluteString, "mimeType": mimeType, "blob": base64]]
                 : ["type": "image", "data": base64, "mimeType": mimeType])
         }
-        let summary = json(["ok": true, "savedTo": "Files app > Paper > PaperProjects > _exports", "files": rows])
+        let exports: [[String: Any]] = rows.map { row in
+            let ids = row["nodeIds"] as? [String] ?? []
+            return [
+                "nodeId": ids.first ?? "",
+                "nodeIds": ids,
+                "filePath": row["path"] ?? row["fileName"] ?? "",
+                "fileName": row["fileName"] ?? "",
+                "format": row["format"] ?? "",
+                "mimeType": row["mimeType"] ?? "application/octet-stream",
+                "width": row["width"] ?? 0,
+                "height": row["height"] ?? 0,
+                "bytes": row["bytes"] ?? 0
+            ]
+        }
+        let summary = json(["ok": true, "savedTo": "Files app > Paper > PaperProjects > _exports", "files": rows, "exports": exports])
         return toolResult([["type": "text", "text": summary]] + contents)
     }
 }

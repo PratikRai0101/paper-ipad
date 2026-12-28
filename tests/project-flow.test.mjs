@@ -567,8 +567,8 @@ flow('elements that parse differently once inserted are removed', {}, async (p) 
 
 // ─── Theme tokens ────────────────────────────────────────────────────────────
 
-const brand = { group: 'Color', name: 'color-brand', cssVar: '--tok-primary', value: '#FF0000', type: 'color' };
-const primary = (p) => p.run(() => document.documentElement.style.getPropertyValue('--tok-primary'));
+const brand = { group: 'Color', name: '--color-brand', cssVar: '--color-primary', value: '#FF0000', type: 'color' };
+const primary = (p) => p.run(() => document.documentElement.style.getPropertyValue('--color-primary'));
 
 flow('theme tokens stay with their project', { disk: { Alpha: project('Alpha', 'A', { tokens: [brand] }), Beta: project('Beta', 'B') }, launch: 'Alpha' }, async (p) => {
   assert.equal(await primary(p), '#FF0000');

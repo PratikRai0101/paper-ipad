@@ -170,7 +170,7 @@ flow('a component without text props does not offer them, and prop edits can be 
 flow('a layer coloured with a token follows the token', async (p) => {
   await select(p, 'plain');
   await p.run(() => { document.querySelector('[data-ltab="theme"]')?.click(); document.querySelector('#colorTokenDropdown .td-item').click(); });
-  assert.match(await style(p, 'plain', 'background-color'), /^var\(--tok-/);
+  assert.match(await style(p, 'plain', 'background-color'), /^var\(--/);
   await p.run(() => {
     const input = document.querySelector('.tok-row[data-tok-type="color"] input[type="color"]');
     input.value = '#123456';
@@ -179,7 +179,7 @@ flow('a layer coloured with a token follows the token', async (p) => {
   });
   assert.equal(await computed(p, 'plain', 'background-color'), 'rgb(18, 52, 86)');
   await p.waitFor(() => window.__host.disk.Alpha.includes('#123456'));
-  assert.match(await code(p, 'html', 'plain'), /--tok-[\w-]+:\s*#123456/);
+  assert.match(await code(p, 'html', 'plain'), /--[\w-]+:\s*#123456/);
   assert.match(await code(p, 'tailwind', 'plain'), /bg-\[#123456\]/);
 });
 

@@ -53,6 +53,8 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 - **Theme Tokens & Fill Token Dropdown:** Switch the Left Panel to **Theme** -> tap **`+`** to add new Color/Radius/Spacing tokens. On any selected box, tap the **`⊞`** icon in **Fill** to apply a color token from the dropdown.
 - **Shadow & Blur:** Adjust **Shadow (`None / Soft / Deep`)** and the **Blur** slider under the Shadow/Filters section.
 - **Code Drawer:** Tap the **`</>`** icon at the bottom of the vertical tool rail to inspect and copy live **JSX + Tailwind**, **Source `.html`**, **Raw CSS**, or **Paper MCP JSON**.
+- **Copy link:** Copies a `paper://open/<project>?page=<id>&node=<id>` link. Opening it on the iPad restores that project, switches to the page, selects the layer, and centers it. In the browser preview the same target is read from the URL query string.
+- **Token names:** Default and user-created tokens use real CSS custom property names (`--color-primary`, `--radius-card`), and legacy `--tok-*` tokens from older projects still load and resolve.
 
 ## 6. Smarter Sketch-to-DOM & Quick Tool Wheel
 - Tap the **Pen Nib icon** (*Sketch — Draw Boxes & Splits*) on the vertical rail:

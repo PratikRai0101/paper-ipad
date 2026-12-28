@@ -1176,17 +1176,139 @@ export class PaperDocument {
     return `${text.slice(0, Math.max(0, previewLength - 1))}…`;
   }
 
-  _threadSummary(thread, previewLength) {
-    const preview = this._threadPreview(thread, previewLength);
+  commentPageName(pageId) {
+    const page = this.getPage(pageId);
+    return page ? page.title : null;
+  }
+
+  /** { id, name, component } for the layer a thread is pinned to, parsed from the saved page markup. */
+  commentNodeContext(pageId, nodeId) {
+    if (nodeId == null || nodeId === '') return null;
+    const page = this.getPage(pageId);
+    if (!page || page.divider) return null;
+    const id = String(nodeId);
+    if (id === page.id) return { id: page.id, name: '(page root)', component: 'PageRoot' };
+    const html = typeof page.html === 'string' ? page.html : '';
+    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const tag = new RegExp(`<([a-z][\\w:-]*)\\b[^>]*\\bdata-node-id\\s*=\\s*["']${escaped}["'][^>]*>`, 'i').exec(html);
+    if (!tag) return { id, name: id, component: 'Node' };
+    const attrs = tag[0];
+    const label = /\bdata-label\s*=\s*"([^"]*)"|\bdata-label\s*=\s*'([^']*)'/i.exec(attrs);
+    const shader = /\bdata-shader\s*=\s*["']([^"']+)["']/i.exec(attrs);
+    const component = /\bdata-component-ref\s*=\s*["']([^"']+)["']/i.exec(attrs);
+    const name = (label && (label[1] ?? label[2])) || id;
+    let kind = 'Node';
+    if (shader) kind = 'Shader';
+    else if (component) kind = 'Instance';
+    else if (/\bclass\s*=\s*["'][^"']*\bpaper-artboard\b/.test(attrs)) kind = 'Frame';
+    else if (/^(h[1-6]|p|span|strong|em|b|i|small|a|li|label|button)$/i.test(tag[1])) kind = 'Text';
+    else if (/^(img|svg)$/i.test(tag[1])) kind = tag[1].toLowerCase() === 'img' ? 'Image' : 'SVG';
+    return { id, name, component: kind };
+  }
+
+  _truncateMessage(text, max) {
+    const value = String(text ?? '');
+    if (!max || value.length <= max) return { text: value, truncated: false };
+    let cut = value.slice(0, Math.max(0, max - 15));
+    const last = cut.charCodeAt(cut.length - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) cut = cut.slice(0, -1);
+    return { text: `${cut}... [truncated]`, truncated: true };
+  }
+
+  _serializeCommentMessage(msg, previewLength = 0) {
+    const raw = typeof msg.text === 'string' ? msg.text : '';
+    const clipped = previewLength && raw.length > previewLength
+      ? this._truncateMessage(raw, previewLength)
+      : { text: raw, truncated: false };
+    // The preview path truncates to previewLength characters (including the marker), like Paper Desktop.
+    let text = clipped.text;
+    if (previewLength && raw.length > previewLength) {
+      let cut = raw.slice(0, Math.max(0, previewLength - 15));
+      const last = cut.charCodeAt(cut.length - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) cut = cut.slice(0, -1);
+      text = `${cut}... [truncated]`;
+    }
+    const author = typeof msg.author === 'string' && msg.author.trim() ? msg.author.trim() : 'You';
     return {
-      ...cloneThread(thread),
-      messageCount: Array.isArray(thread.messages) ? thread.messages.length : 0,
-      preview,
-      firstMessagePreview: preview
+      messageId: msg.id,
+      id: msg.id,
+      authorUserId: msg.authorUserId || authorUserIdFor(author),
+      authorDisplayName: author,
+      author,
+      text,
+      ...(previewLength ? { truncated: clipped.truncated } : {}),
+      mentions: Array.isArray(msg.mentions) ? msg.mentions : [],
+      reactions: Array.isArray(msg.reactions) ? msg.reactions : [],
+      attachments: Array.isArray(msg.attachments) ? msg.attachments : [],
+      createdAt: msg.createdAt,
+      updatedAt: msg.updatedAt || msg.createdAt
     };
   }
 
-  listCommentThreads(options = {}) {
+  commentThreadSummary(thread, previewLength = 240) {
+    const messages = Array.isArray(thread.messages) ? thread.messages : [];
+    const first = messages[0];
+    const preview = first ? this._serializeCommentMessage(first, previewLength) : null;
+    const author = typeof thread.author === 'string' && thread.author.trim() ? thread.author.trim() : 'You';
+    const previewText = preview ? preview.text : '';
+    return {
+      commentThreadId: thread.id,
+      id: thread.id,
+      pageId: thread.pageId,
+      pageName: this.commentPageName(thread.pageId),
+      nodeId: thread.nodeId,
+      node: this.commentNodeContext(thread.pageId, thread.nodeId),
+      status: thread.status,
+      x: thread.x,
+      y: thread.y,
+      createdAt: thread.createdAt,
+      updatedAt: thread.updatedAt || thread.createdAt,
+      messageCount: messages.length,
+      replyCount: Math.max(0, messages.length - 1),
+      authorUserId: thread.authorUserId || authorUserIdFor(author),
+      authorDisplayName: author,
+      author,
+      firstMessagePreview: preview,
+      preview: previewText,
+      messages: preview ? [preview] : [],
+      _previewText: previewText,
+      _preview: preview
+    };
+  }
+
+  commentThreadDetail(thread) {
+    const messages = (Array.isArray(thread.messages) ? thread.messages : []).map((msg) => this._serializeCommentMessage(msg, 0));
+    const author = typeof thread.author === 'string' && thread.author.trim() ? thread.author.trim() : 'You';
+    return {
+      commentThreadId: thread.id,
+      id: thread.id,
+      pageId: thread.pageId,
+      pageName: this.commentPageName(thread.pageId),
+      nodeId: thread.nodeId,
+      node: this.commentNodeContext(thread.pageId, thread.nodeId),
+      status: thread.status,
+      xOffset: thread.x,
+      yOffset: thread.y,
+      x: thread.x,
+      y: thread.y,
+      createdAt: thread.createdAt,
+      updatedAt: thread.updatedAt || thread.createdAt,
+      authorUserId: thread.authorUserId || authorUserIdFor(author),
+      authorDisplayName: author,
+      author,
+      messageCount: messages.length,
+      replyCount: Math.max(0, messages.length - 1),
+      messages
+    };
+  }
+
+  _threadSummary(thread, previewLength) {
+    const summary = this.commentThreadSummary(thread, previewLength);
+    const { _previewText, _preview, ...clean } = summary;
+    return clean;
+  }
+
+  listCommentThreadsPage(options = {}) {
     const opts = typeof options === 'string' ? { pageId: options } : (isPlainObject(options) ? options : {});
     const status = opts.status == null || opts.status === '' ? 'open' : opts.status;
     const statusList = Array.isArray(status) ? status.map((value) => String(value)) : null;
@@ -1294,9 +1416,17 @@ export class PaperDocument {
       return sortDirection === 'desc' ? -diff : diff;
     });
 
-    return filtered
-      .slice(offset, offset + limit)
-      .map(({ thread }) => this._threadSummary(thread, previewLength));
+    const page = filtered.slice(offset, offset + limit).map(({ thread }) => thread);
+    return {
+      threads: page,
+      count: filtered.length,
+      offset,
+      truncated: offset + page.length < filtered.length
+    };
+  }
+
+  listCommentThreads(options = {}) {
+    return this.listCommentThreadsPage(options).threads;
   }
 
   /** Legacy alias; keeps historical default of listing every status. */
@@ -1329,18 +1459,23 @@ export class PaperDocument {
         entry = {
           userId,
           displayName,
+          threadsStarted: 0,
           threadCount: 0,
           messageCount: 0,
           firstSeenAt: null,
+          lastActivityAt: null,
           lastSeenAt: null
         };
         authors.set(userId, entry);
       }
-      if (kind === 'thread') entry.threadCount += 1;
+      if (kind === 'thread') { entry.threadCount += 1; entry.threadsStarted += 1; }
       else entry.messageCount += 1;
       if (time) {
         if (!entry.firstSeenAt || time < entry.firstSeenAt) entry.firstSeenAt = time;
-        if (!entry.lastSeenAt || time > entry.lastSeenAt) entry.lastSeenAt = time;
+        if (!entry.lastSeenAt || time > entry.lastSeenAt) {
+          entry.lastSeenAt = time;
+          entry.lastActivityAt = time;
+        }
       }
     };
     for (const thread of this.commentThreads.values()) {

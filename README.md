@@ -131,7 +131,10 @@ The server also offers the 49 tools of Paper Desktop `0.5.20`, such as `get_basi
 - `fileId` is optional, because the iPad works on the file that is open. Only `open_file` needs it.
 - `export` takes every format Desktop lists, but the iPad can't write all of them. It answers with an error for those.
 - Wrong or unknown arguments are refused, and the error names the one at fault, such as `updates[0].styles`.
+- Results follow Paper Desktop's shapes: `get_basic_info` includes pages with `isActive`, node counts, token items and guides; node tools return `id`, `component`, `textContent`, `worldX/worldY` and `artboardId`; token and comment tools return their Desktop summaries and counts; exports include an `exports` list.
 - Each edit on the open page is one undo step. A call that fails changes nothing.
+- `Copy link` makes a `paper://open/<project>?page=…&node=…` link. The iPad app registers the `paper` URL scheme and opens the project, page and layer; the web preview reads the same target from `?project=…&page=…&node=…`.
+- Font lookups are honest about the host: system fonts are checked locally, while Google Fonts are only reported available in the online web preview, not in the offline `paper-app://` iPad host.
 
 Agents should call `get_guide` first to learn how the tools fit together.
 

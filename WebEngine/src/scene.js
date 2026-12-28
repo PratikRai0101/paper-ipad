@@ -10,18 +10,18 @@ import { SHADER_CATALOG } from './shaders/gl-engine.js';
 import { escapeHtml, isSafeSrcset, isSafeUrl } from './codegen.js';
 
 export const DEFAULT_TOKENS = [
-  { group: 'Color', name: 'color-background', cssVar: '--tok-bg', value: '#FFFFFF', type: 'color' },
-  { group: 'Color', name: 'color-surface', cssVar: '--tok-surface', value: '#F7F7F6', type: 'color' },
-  { group: 'Color', name: 'color-canvas', cssVar: '--tok-canvas', value: '#EAE8E1', type: 'color' },
-  { group: 'Color', name: 'color-foreground', cssVar: '--tok-fg', value: '#181818', type: 'color' },
-  { group: 'Color', name: 'color-primary', cssVar: '--tok-primary', value: '#679EEE', type: 'color' },
-  { group: 'Color', name: 'color-component', cssVar: '--tok-comp', value: '#E052B4', type: 'color' },
-  { group: 'Color', name: 'color-teal', cssVar: '--tok-teal', value: '#68E5B3', type: 'color' },
-  { group: 'Color', name: 'color-teal-deep', cssVar: '--tok-teal-deep', value: '#268C64', type: 'color' },
-  { group: 'Radius', name: 'radius-card', cssVar: '--tok-r-card', value: '18px', type: 'radius' },
-  { group: 'Radius', name: 'radius-pill', cssVar: '--tok-r-pill', value: '999px', type: 'radius' },
-  { group: 'Spacing', name: 'space-gap', cssVar: '--tok-gap', value: '12px', type: 'spacing' },
-  { group: 'Spacing', name: 'space-pad', cssVar: '--tok-pad', value: '16px', type: 'spacing' }
+  { group: 'Color', name: '--color-background', cssVar: '--color-background', value: '#FFFFFF', type: 'color' },
+  { group: 'Color', name: '--color-surface', cssVar: '--color-surface', value: '#F7F7F6', type: 'color' },
+  { group: 'Color', name: '--color-canvas', cssVar: '--color-canvas', value: '#EAE8E1', type: 'color' },
+  { group: 'Color', name: '--color-foreground', cssVar: '--color-foreground', value: '#181818', type: 'color' },
+  { group: 'Color', name: '--color-primary', cssVar: '--color-primary', value: '#679EEE', type: 'color' },
+  { group: 'Color', name: '--color-component', cssVar: '--color-component', value: '#E052B4', type: 'color' },
+  { group: 'Color', name: '--color-teal', cssVar: '--color-teal', value: '#68E5B3', type: 'color' },
+  { group: 'Color', name: '--color-teal-deep', cssVar: '--color-teal-deep', value: '#268C64', type: 'color' },
+  { group: 'Radius', name: '--radius-card', cssVar: '--radius-card', value: '18px', type: 'radius' },
+  { group: 'Radius', name: '--radius-pill', cssVar: '--radius-pill', value: '999px', type: 'radius' },
+  { group: 'Spacing', name: '--spacing-gap', cssVar: '--spacing-gap', value: '12px', type: 'spacing' },
+  { group: 'Spacing', name: '--spacing-pad', cssVar: '--spacing-pad', value: '16px', type: 'spacing' }
 ];
 
 let uidCounter = 100;
@@ -250,18 +250,18 @@ export class PaperScene {
 
   addToken(kind) {
     const presets = {
-      color: { group: 'Color', name: `color-accent-${this.tokens.length}`, value: '#81ACEC', type: 'color' },
-      radius: { group: 'Radius', name: `radius-${this.tokens.length}`, value: '12px', type: 'radius' },
-      spacing: { group: 'Spacing', name: `space-${this.tokens.length}`, value: '20px', type: 'spacing' },
-      fontSize: { group: 'Typography', name: `text-display`, value: '36px', type: 'fontSize' },
-      letterSpacing: { group: 'Typography', name: `tracking-tight`, value: '-0.03em', type: 'letterSpacing' }
+      color: { group: 'Color', name: `--color-accent-${this.tokens.length}`, value: '#81ACEC', type: 'color' },
+      radius: { group: 'Radius', name: `--radius-${this.tokens.length}`, value: '12px', type: 'radius' },
+      spacing: { group: 'Spacing', name: `--spacing-${this.tokens.length}`, value: '20px', type: 'spacing' },
+      fontSize: { group: 'Typography', name: `--text-display`, value: '36px', type: 'fontSize' },
+      letterSpacing: { group: 'Typography', name: `--tracking-tight`, value: '-0.03em', type: 'letterSpacing' }
     };
     const p = presets[kind] || presets.color;
     const taken = new Set(this.tokens.map((t) => t.cssVar));
     let name = p.name;
-    for (let n = 2; taken.has(`--tok-${name}`); n += 1) name = `${p.name}-${n}`;
+    for (let n = 2; taken.has(name); n += 1) name = `${p.name}-${n}`;
     this.snapshot();
-    this.tokens.push({ ...p, name, cssVar: `--tok-${name}` });
+    this.tokens.push({ ...p, name, cssVar: name });
     this.applyTokenVars();
     this.onChange('tokens');
   }
@@ -289,8 +289,11 @@ export class PaperScene {
   /** Renames a token. Its CSS variable stays, so layers already using it stay linked. False when the name is empty or taken. */
   renameToken(cssVar, rawName) {
     const token = this.tokens.find((t) => t.cssVar === cssVar);
-    const name = String(rawName ?? '').trim();
-    if (!token || !name || this.tokens.some((t) => t !== token && t.name === name)) return false;
+    const raw = String(rawName ?? '').trim();
+    if (!token || !raw) return false;
+    const name = raw.startsWith('--') ? raw : `--${raw.replace(/^--+/, '')}`;
+    if (!/^--[A-Za-z0-9_-]+$/.test(name)) return false;
+    if (this.tokens.some((t) => t !== token && (t.name.toLowerCase() === name.toLowerCase() || t.cssVar.toLowerCase() === name.toLowerCase()))) return false;
     if (token.name === name) return true;
     this.snapshot();
     for (const t of this.tokens) if (t.aliasOf === token.name) t.aliasOf = name;

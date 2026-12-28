@@ -274,9 +274,9 @@ void main() {
   float beam = pow(rays * 0.65 + rays2 * 0.35, mix(1.4, 3.2, u_tilt));
   float falloff = exp(-dist * mix(1.1, 2.2, u_tilt));
 
-  vec3 bg = vec3(0.06, 0.075, 0.11);
-  vec3 shaft = mix(vec3(0.51, 0.68, 0.93), vec3(0.97, 0.95, 0.88), beam);
-  vec3 col = bg + shaft * beam * falloff * 1.45;
+  vec3 bg = vec3(0.055, 0.035, 0.085);
+  vec3 shaft = mix(vec3(1.0, 0.52, 0.16), vec3(1.0, 0.95, 0.76), beam);
+  vec3 col = bg + shaft * beam * falloff * 1.65 + vec3(1.0, 0.86, 0.52) * pow(falloff, 3.0) * 0.25;
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`,
 
@@ -308,7 +308,8 @@ float noise(vec2 p) {
 }
 
 void main() {
-  vec2 p = v_uv * vec2(18.0, 18.0);
+  vec2 uv = v_uv;
+  vec2 p = uv * vec2(18.0, 18.0);
   float f1 = noise(p * 1.8);
   float f2 = noise(p * 5.2 + 4.1);
   float fiber = f1 * 0.6 + f2 * 0.4;
@@ -317,10 +318,18 @@ void main() {
   vec2 light = vec2(cos(rad), sin(rad));
   float nx = noise((p + vec2(0.08, 0.0)) * 4.5) - noise((p - vec2(0.08, 0.0)) * 4.5);
   float ny = noise((p + vec2(0.0, 0.08)) * 4.5) - noise((p - vec2(0.0, 0.08)) * 4.5);
-  float relief = dot(vec2(nx, ny), light) * mix(0.25, 0.95, u_tilt);
+  float relief = dot(vec2(nx, ny), light) * mix(0.35, 1.25, u_tilt);
 
-  vec3 base = vec3(0.935, 0.928, 0.892);
-  vec3 col = base + (fiber - 0.5) * 0.07 + relief * 0.24;
+  // Broad deckle folds give the sheet a visible raking-light topography even at small sizes.
+  float foldPhase = dot(uv - 0.5, light) * 5.2 + sin(uv.x * 4.1 + uv.y * 2.7) * 0.7;
+  float fold = sin(foldPhase) * 0.55 + sin(foldPhase * 1.9 + 1.4) * 0.25;
+  float crumple = noise(p * 0.75 + light * 3.0) - 0.5;
+  float deckle = smoothstep(0.55, 1.0, max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 1.55);
+
+  vec3 base = vec3(0.86, 0.80, 0.67);
+  vec3 col = base + (fiber - 0.5) * 0.16 + relief * 0.34;
+  col += fold * mix(0.035, 0.085, u_tilt) * vec3(1.0, 0.84, 0.62) + crumple * 0.09;
+  col -= deckle * vec3(0.10, 0.085, 0.06);
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`,
 
@@ -1581,15 +1590,15 @@ void main() {
   float contour = abs(fract(bandCoord) - 0.5);
   float line = 1.0 - smoothstep(0.0, 0.025 + fwidth(bandCoord) * 1.5, contour);
 
-  vec3 deep = vec3(0.04, 0.06, 0.12);
-  vec3 teal = vec3(0.10, 0.52, 0.58);
-  vec3 cobalt = vec3(0.24, 0.46, 0.96);
-  vec3 cream = vec3(1.0, 0.94, 0.80);
-  vec3 col = mix(deep, teal, smoothstep(0.18, 0.55, h));
-  col = mix(col, cobalt, smoothstep(0.5, 0.82, h) * 0.75);
-  col = mix(col, cream, smoothstep(0.78, 0.98, h) * 0.72);
-  col += vec3(0.95, 0.86, 0.64) * pow(max(h - 0.6, 0.0) * 2.5, 3.0) * 0.65;
-  col += vec3(0.55, 0.66, 1.0) * line * (0.12 + 0.3 * power);
+  vec3 deep = vec3(0.075, 0.025, 0.085);
+  vec3 plum = vec3(0.46, 0.14, 0.48);
+  vec3 coral = vec3(0.98, 0.34, 0.30);
+  vec3 gold = vec3(1.0, 0.82, 0.40);
+  vec3 col = mix(deep, plum, smoothstep(0.16, 0.52, h));
+  col = mix(col, coral, smoothstep(0.48, 0.80, h) * 0.82);
+  col = mix(col, gold, smoothstep(0.76, 0.98, h) * 0.78);
+  col += vec3(1.0, 0.78, 0.42) * pow(max(h - 0.58, 0.0) * 2.5, 3.0) * 0.72;
+  col += vec3(1.0, 0.86, 0.58) * line * (0.16 + 0.36 * power);
   col *= 0.82 + 0.26 * power;
   col *= 1.0 - 0.24 * smoothstep(0.5, 1.1, length(p));
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
