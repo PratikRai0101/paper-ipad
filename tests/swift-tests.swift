@@ -126,6 +126,264 @@ func runProjectLoadTests() {
     print("✓ ProjectStore load tests passed (copied folders, unreadable files, launch fallback)")
 }
 
+func parseJSON(_ text: String) -> [String: Any] {
+    (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
+}
+
+func runResourceTests() {
+    let fm = FileManager.default
+    func ok(_ json: String, _ message: String) -> [String: Any] {
+        let result = parseJSON(json)
+        expect(result["ok"] as? Bool == true, "\(message): \(json)")
+        return result
+    }
+    func fails(_ json: String, _ message: String) {
+        let result = parseJSON(json)
+        expect(result["ok"] as? Bool == false && (result["error"] as? String)?.isEmpty == false, "\(message): \(json)")
+    }
+    func list(_ store: ProjectStore, parentId: String? = nil, archived: Bool = false, limit: Int? = nil) -> [[String: Any]] {
+        ok(store.listResourcesJSON(parentId: parentId, includeArchived: archived, limit: limit), "list must succeed")["resources"] as? [[String: Any]] ?? []
+    }
+    func ids(_ rows: [[String: Any]]) -> Set<String> { Set(rows.compactMap { $0["id"] as? String }) }
+    func matches(_ id: String, _ pattern: String) -> Bool { id.range(of: pattern, options: .regularExpression) != nil }
+
+    // 1. Existing project folders are indexed with IDs that survive a relaunch
+    withTemporaryStore { store, root, defaults in
+        expect(store.save(projectName: "Login / Signup", stateJSON: #"{"name":"Login / Signup"}"#, plainHTML: "") == nil, "Save must succeed")
+        try! fm.createDirectory(at: root.appendingPathComponent("_exports"), withIntermediateDirectories: true)
+        let rows = list(store)
+        expect(rows.count == 1, "Only real projects are indexed, got \(rows)")
+        let id = rows[0]["id"] as! String
+        expect(matches(id, "^file_[0-9a-f]{8}$"), "Unexpected file ID \(id)")
+        expect(rows[0]["name"] as? String == "Login / Signup" && rows[0]["folderName"] as? String == "Login - Signup", "Title and directory must both be kept")
+        expect(rows[0]["parentId"] is NSNull && rows[0]["archived"] as? Bool == false && rows[0]["updatedAt"] is Int, "Missing resource fields")
+        expect(ids(list(ProjectStore(rootDir: root, defaults: defaults))) == [id], "IDs must be stable across launches")
+
+        expect(store.renameProject(from: "Login / Signup", to: "Auth") == nil, "Rename must succeed")
+        expect(store.folderName(forFileId: id) == "Auth", "renameProject must keep the ID")
+        store.deleteProject(named: "Auth")
+        expect(list(store).isEmpty, "A deleted project must leave the list")
+        _ = store.save(projectName: "Auth", stateJSON: #"{"name":"Auth"}"#, plainHTML: "")
+        expect(!ids(list(store)).contains(id), "A new project must not inherit a deleted one's ID")
+    }
+
+    // 2. Create folders and files, clone, and never overwrite
+    withTemporaryStore { store, root, defaults in
+        let folder = ok(store.createFolderJSON(name: "  Clients ", parentId: nil), "createFolder")
+        let folderId = folder["id"] as! String
+        expect(matches(folderId, "^folder_[0-9a-f]{8}$") && folder["name"] as? String == "Clients", "Unexpected folder \(folder)")
+        fails(store.createFolderJSON(name: "X", parentId: "folder_missing"), "Unknown parent must fail")
+
+        defaults.set("Current", forKey: "paper.lastProject")
+        let file = ok(store.createFileJSON(name: "Home", parentId: folderId, cloneFileId: nil), "createFile")
+        let fileId = file["id"] as! String
+        expect(file["parentId"] as? String == folderId, "File must be created inside the folder")
+        expect(parseJSON(store.loadProjectState(named: "Home") ?? "")["pages"] is [String: Any], "A blank file must be loadable by the canvas")
+        fails(store.createFolderJSON(name: "X", parentId: fileId), "A file can't be a parent")
+        fails(store.createFileJSON(name: "../escape", parentId: nil, cloneFileId: nil), "Traversal names must fail")
+
+        defaults.set("Current", forKey: "paper.lastProject")
+        _ = store.createFileJSON(name: "Other", parentId: nil, cloneFileId: nil)
+        expect(defaults.string(forKey: "paper.lastProject") == "Current", "Creating a file must not change what opens at launch")
+        let second = ok(store.createFileJSON(name: "Home", parentId: nil, cloneFileId: nil), "createFile with a taken name")
+        expect(second["name"] as? String == "Home 2", "A taken name must get a number, got \(second)")
+
+        _ = store.save(projectName: "Home", stateJSON: #"{"name":"Home","pages":{"page1":"<b>hi</b>"},"tokens":[1]}"#, plainHTML: "<b>hi</b>")
+        let clone = ok(store.createFileJSON(name: "Home v2", parentId: nil, cloneFileId: fileId), "clone")
+        expect(clone["id"] as? String != fileId, "A clone needs its own ID")
+        let cloned = parseJSON(store.loadProjectState(named: "Home v2") ?? "")
+        expect(cloned["name"] as? String == "Home v2" && (cloned["pages"] as? [String: String])?["page1"] == "<b>hi</b>" && cloned["tokens"] != nil, "Clone must copy content under its own name")
+        let html = try! String(contentsOf: root.appendingPathComponent("Home v2/index.html"), encoding: .utf8)
+        expect(html.contains("<title>Home v2 ") && html.contains("<b>hi</b>"), "Cloned HTML must have its own title")
+        fails(store.createFileJSON(name: "Y", parentId: nil, cloneFileId: "file_missing"), "Cloning an unknown file must fail")
+
+        expect(ids(list(store, parentId: folderId)) == [fileId], "parentId must list only that folder's items")
+        let truncated = ok(store.listResourcesJSON(parentId: nil, includeArchived: false, limit: 2), "limited list")
+        expect((truncated["resources"] as? [Any])?.count == 2 && truncated["truncated"] as? Bool == true, "limit must truncate")
+    }
+
+    // 3. Rename keeps the ID, moves the directory and refuses collisions
+    withTemporaryStore { store, _, _ in
+        let a = ok(store.createFileJSON(name: "A", parentId: nil, cloneFileId: nil), "create A")["id"] as! String
+        _ = ok(store.createFileJSON(name: "B", parentId: nil, cloneFileId: nil), "create B")
+        fails(store.renameResourceJSON(resourceId: a, name: "B"), "Renaming onto another project must fail")
+        fails(store.renameResourceJSON(resourceId: a, name: ".."), "Renaming to a bad name must fail")
+        fails(store.renameResourceJSON(resourceId: "file_missing", name: "C"), "Renaming an unknown ID must fail")
+        expect(store.loadProjectState(named: "A") != nil && store.loadProjectState(named: "B") != nil, "Refused renames must leave both projects")
+        let renamed = ok(store.renameResourceJSON(resourceId: a, name: "Cart / Checkout"), "rename")
+        expect(renamed["id"] as? String == a && renamed["folderName"] as? String == "Cart - Checkout", "Unexpected rename \(renamed)")
+        expect(describe(store.loadProject(named: "Cart - Checkout")) == "loaded Cart / Checkout", "The new title must be stored in the project")
+        expect(store.loadProjectState(named: "A") == nil, "The old directory must be gone")
+        let folder = ok(store.createFolderJSON(name: nil, parentId: nil), "unnamed folder")["id"] as! String
+        expect(ok(store.renameResourceJSON(resourceId: folder, name: "Work"), "rename folder")["name"] as? String == "Work", "Folders must be renamable")
+        expect(ok(store.renameResourceJSON(resourceId: folder, name: " "), "empty rename")["name"] as? String == "Work", "An empty name must change nothing")
+    }
+
+    // 4. Move is all or nothing and can't create a loop. Archiving covers everything nested.
+    withTemporaryStore { store, _, _ in
+        func folder(_ name: String, in parent: String? = nil) -> String { ok(store.createFolderJSON(name: name, parentId: parent), name)["id"] as! String }
+        let outer = folder("Outer")
+        let inner = folder("Inner", in: outer)
+        let file = ok(store.createFileJSON(name: "Deep", parentId: nil, cloneFileId: nil), "create")["id"] as! String
+        let other = ok(store.createFileJSON(name: "Other", parentId: nil, cloneFileId: nil), "create")["id"] as! String
+
+        fails(store.moveResourcesJSON(resourceIds: [file, "file_missing"], parentId: inner), "One bad ID must fail the whole move")
+        expect(list(store, parentId: inner).isEmpty, "Nothing may move when one ID is bad")
+        fails(store.moveResourcesJSON(resourceIds: [outer], parentId: inner), "A folder can't go inside its own child")
+        fails(store.moveResourcesJSON(resourceIds: [], parentId: inner), "An empty move must fail")
+        let moved = ok(store.moveResourcesJSON(resourceIds: [file], parentId: inner), "move")
+        expect((moved["moved"] as? [Any])?.count == 1 && ids(list(store, parentId: inner)) == [file], "File must be in the folder")
+        let again = ok(store.moveResourcesJSON(resourceIds: [file], parentId: inner), "repeat move")
+        expect((again["alreadyInFolder"] as? [Any])?.count == 1, "Items already there must be reported")
+
+        _ = ok(store.setArchivedJSON(resourceIds: [outer], archived: true), "archive")
+        expect(ids(list(store)) == [other], "Archiving a folder must hide everything inside it")
+        expect(ids(list(store, archived: true)) == [outer, inner, file, other], "includeArchived must list everything")
+        expect(store.loadProjectState(named: "Deep") != nil, "Archiving must not delete files")
+        _ = ok(store.setArchivedJSON(resourceIds: [outer], archived: false), "unarchive")
+        expect(ids(list(store)) == [outer, inner, file, other], "Unarchiving a folder must restore everything inside it")
+        _ = ok(store.moveResourcesJSON(resourceIds: [file], parentId: nil), "move to top level")
+        expect(list(store, parentId: inner).isEmpty, "A nil parent must move to the top level")
+    }
+
+    // 5. A damaged or tampered index never loses projects or reaches outside the projects folder
+    withTemporaryStore { store, root, _ in
+        _ = store.createFileJSON(name: "Safe", parentId: nil, cloneFileId: nil)
+        let index = root.appendingPathComponent(".paper-resources.json")
+        try! Data("{broken".utf8).write(to: index)
+        expect(list(store).first?["name"] as? String == "Safe", "A damaged index must be rebuilt")
+        let backups = try! fm.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".paper-resources.damaged-") }
+        expect(backups.count == 1, "A damaged index must be kept for recovery")
+        try! Data(#"{"version":1,"resources":[{"id":"file_00000001","type":"file","name":"x","archived":false,"updatedAt":0,"folderName":"../Outside"}]}"#.utf8).write(to: index)
+        expect(store.folderName(forFileId: "file_00000001") == nil, "An index entry must not point outside the projects folder")
+    }
+
+    print("✓ ProjectStore resource tests passed (IDs, create, clone, rename, move, recursive archive, damaged index)")
+}
+
+/// Records when an event stream answers and when it ends.
+final class StreamProbe: NSObject, URLSessionDataDelegate {
+    let opened = DispatchSemaphore(value: 0)
+    let closed = DispatchSemaphore(value: 0)
+    var response: HTTPURLResponse?
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        self.response = response as? HTTPURLResponse
+        opened.signal()
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { closed.signal() }
+}
+
+func runMCPTransportTests() {
+    let port: UInt16 = 4398
+    let server = LocalMCPServer(port: port)
+    let ready = DispatchSemaphore(value: 0)
+    let removed = DispatchSemaphore(value: 0)
+    var isReady = false
+    var removedSession: String?
+    var config = #"{"instructions":"Use the tools.","tools":[{"name":"get_basic_info","inputSchema":{"type":"object"}}]}"#
+
+    server.onStateChanged = { live, _ in
+        if live && !isReady { isReady = true; ready.signal() }
+    }
+    server.onGetServerConfig = { $0(config) }
+    server.onCallTool = { sessionId, name, argsJSON, completion in
+        if name == "plain" { return completion("just text") }
+        let echo = "\(sessionId)|\(name)|\((parseJSON(argsJSON)["nodeId"] as? String) ?? "")"
+        let result: [String: Any] = ["content": [["type": "text", "text": echo]], "isError": name == "broken"]
+        completion(String(decoding: try! JSONSerialization.data(withJSONObject: result), as: UTF8.self))
+        completion("a second answer must be ignored")
+    }
+    server.onRemoveSession = { removedSession = $0; removed.signal() }
+    _ = server.start()
+    defer { server.stop() }
+    expect(ready.wait(timeout: .now() + 5) == .success, "MCP server failed to start on port \(port)")
+
+    func request(_ method: String, session: String? = nil, body: String? = nil, accept: String = "application/json, text/event-stream", authorized: Bool = true) -> URLRequest {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/mcp")!)
+        req.httpMethod = method
+        req.httpBody = body.map { Data($0.utf8) }
+        req.setValue(accept, forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if authorized { req.setValue("Bearer \(server.sessionToken)", forHTTPHeaderField: "Authorization") }
+        if let session { req.setValue(session, forHTTPHeaderField: "Mcp-Session-Id") }
+        return req
+    }
+    func send(_ req: URLRequest) -> (status: Int, session: String?, text: String) {
+        let sem = DispatchSemaphore(value: 0)
+        var out: (Int, String?, String) = (-1, nil, "")
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            let http = resp as? HTTPURLResponse
+            out = (http?.statusCode ?? -1, http?.value(forHTTPHeaderField: "Mcp-Session-Id"), String(decoding: data ?? Data(), as: UTF8.self))
+            sem.signal()
+        }.resume()
+        expect(sem.wait(timeout: .now() + 5) == .success, "MCP request timed out")
+        return out
+    }
+    func rpc(_ method: String, params: String = "{}", session: String? = nil) -> (status: Int, session: String?, text: String) {
+        send(request("POST", session: session, body: #"{"jsonrpc":"2.0","id":1,"method":"\#(method)","params":\#(params)}"#))
+    }
+    func result(_ text: String) -> [String: Any] { parseJSON(text)["result"] as? [String: Any] ?? [:] }
+    func firstText(_ text: String) -> String? { (result(text)["content"] as? [[String: Any]])?.first?["text"] as? String }
+
+    // 1. Every initialize opens its own session and passes on the WebEngine's instructions
+    let first = rpc("initialize", params: #"{"protocolVersion":"2025-03-26"}"#)
+    let second = rpc("initialize")
+    expect(first.session.flatMap(UUID.init(uuidString:)) != nil && first.session != second.session, "Each client needs its own session ID")
+    expect(result(first.text)["protocolVersion"] as? String == "2025-03-26", "2025-03-26 must be supported")
+    expect(result(first.text)["instructions"] as? String == "Use the tools.", "Instructions must reach the client")
+    let invented = rpc("initialize", session: "made-up")
+    expect(invented.session != "made-up", "Clients must not be able to choose a session ID")
+    let session = first.session!
+
+    // 2. Tools come from the callbacks, not from this server
+    let tools = result(rpc("tools/list", session: session).text)["tools"] as? [[String: Any]] ?? []
+    expect(tools.compactMap { $0["name"] as? String } == ["get_basic_info"], "tools/list must return the configured tools, got \(tools)")
+    let call = rpc("tools/call", params: #"{"name":"get_node_info","arguments":{"nodeId":"n1"}}"#, session: session)
+    expect(firstText(call.text) == "\(session)|get_node_info|n1", "tools/call must pass session, name and arguments, got \(call.text)")
+    expect(call.session == session, "Responses must repeat the session ID")
+    expect(result(rpc("tools/call", params: #"{"name":"broken"}"#, session: session).text)["isError"] as? Bool == true, "isError must reach the client")
+    expect(firstText(rpc("tools/call", params: #"{"name":"plain"}"#, session: session).text) == "just text", "Plain text must be wrapped as content")
+    expect(send(request("GET", accept: "application/json")).text.contains("paper_get_tree") == false, "Discovery must not advertise the built-in tools")
+
+    // 3. Notifications, sessionless clients and batches
+    expect(send(request("POST", session: session, body: #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)).status == 202, "Notifications expected 202")
+    let sessionless = rpc("ping")
+    expect(sessionless.status == 200 && sessionless.session != nil && rpc("ping", session: sessionless.session).status == 200, "Clients without a session must keep working")
+    let batch = send(request("POST", session: session, body: #"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/x"},{"jsonrpc":"2.0","id":2,"method":"nope"}]"#))
+    let answers = (try? JSONSerialization.jsonObject(with: Data(batch.text.utf8)) as? [[String: Any]]) ?? []
+    expect(answers.compactMap { $0["id"] as? Int } == [1, 2] && answers.last?["error"] != nil, "Batch must answer each request, got \(batch.text)")
+
+    // 4. Unknown sessions get 404, so clients know to initialize again
+    let unknown = UUID().uuidString.lowercased()
+    expect(send(request("GET", session: unknown, accept: "text/event-stream")).status == 404, "GET with an unknown session expected 404")
+    expect(rpc("ping", session: unknown).status == 404, "POST with an unknown session expected 404")
+    expect(send(request("DELETE", session: unknown)).status == 404, "DELETE with an unknown session expected 404")
+    expect(send(request("DELETE", session: session, authorized: false)).status == 401, "DELETE without a token expected 401")
+    expect(send(request("GET", session: session, authorized: false)).status == 401, "Event stream without a token expected 401")
+
+    // 5. A session has an event stream, and DELETE ends both
+    let probe = StreamProbe()
+    let streams = URLSession(configuration: .ephemeral, delegate: probe, delegateQueue: nil)
+    streams.dataTask(with: request("GET", session: session, accept: "text/event-stream")).resume()
+    expect(probe.opened.wait(timeout: .now() + 5) == .success, "Event stream must open")
+    expect(probe.response?.statusCode == 200 && probe.response?.value(forHTTPHeaderField: "Content-Type") == "text/event-stream", "Event stream expected 200 text/event-stream")
+    expect(probe.closed.wait(timeout: .now() + 0.3) == .timedOut, "Event stream must stay open")
+    expect(send(request("DELETE", session: session)).status == 202, "DELETE expected 202")
+    expect(removed.wait(timeout: .now() + 5) == .success && removedSession == session, "onRemoveSession must receive the session")
+    expect(probe.closed.wait(timeout: .now() + 5) == .success, "DELETE must end the event stream")
+    expect(rpc("ping", session: session).status == 404, "A deleted session must be gone")
+    expect(rpc("ping", session: second.session).status == 200, "Other sessions must stay open")
+
+    // 6. Without a usable config the built-in tools are offered
+    config = ""
+    expect(rpc("tools/list").text.contains("paper_get_tree"), "An empty config must fall back to the built-in tools")
+
+    print("✓ MCP transport tests passed (sessions, event stream, DELETE, batch, generic tools/list and tools/call)")
+}
+
 func runLocalMCPServerTests() {
     let testPort: UInt16 = 4399
     let server = LocalMCPServer(port: testPort)
@@ -233,7 +491,9 @@ enum PaperPadSwiftTests {
         DispatchQueue.global(qos: .userInitiated).async {
             withTemporaryStore { store, _, _ in runProjectStoreTests(store) }
             runProjectLoadTests()
+            runResourceTests()
             runLocalMCPServerTests()
+            runMCPTransportTests()
             exit(0)
         }
         dispatchMain()

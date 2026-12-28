@@ -13,6 +13,7 @@ final class ProjectStore {
             .appendingPathComponent("PaperProjects", isDirectory: true)
         self.defaults = defaults
         try? fm.createDirectory(at: self.rootDir, withIntermediateDirectories: true)
+        _ = syncedResources()
     }
 
     /// Validates and sanitizes a project folder name.
@@ -87,6 +88,15 @@ final class ProjectStore {
     /// Returns nil on success or a human-readable error message on invalid name / disk failure (never falls back to "Untitled").
     @discardableResult
     func save(projectName: String, stateJSON: String, plainHTML: String) -> String? {
+        let error = writeProject(projectName: projectName, stateJSON: stateJSON, plainHTML: plainHTML)
+        if error == nil, let safeFolder = sanitizedFolderName(projectName) {
+            defaults.set(safeFolder, forKey: "paper.lastProject")
+        }
+        return error
+    }
+
+    /// Writes a project to disk without making it the one opened at launch.
+    private func writeProject(projectName: String, stateJSON: String, plainHTML: String) -> String? {
         guard let safeFolder = sanitizedFolderName(projectName) else {
             return "Invalid project name \"\(projectName)\"."
         }
@@ -123,7 +133,6 @@ final class ProjectStore {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             try Data(stateJSON.utf8).write(to: stateURL, options: .atomic)
             try Data(fullHTML.utf8).write(to: htmlURL, options: .atomic)
-            defaults.set(safeFolder, forKey: "paper.lastProject")
             return nil
         } catch {
             return "Could not save \"\(projectName)\": \(error.localizedDescription)"
@@ -153,6 +162,7 @@ final class ProjectStore {
         do {
             try fm.moveItem(at: oldDir, to: newDir)
             defaults.set(safeNew, forKey: "paper.lastProject")
+            relinkResource(fromFolder: safeOld, toFolder: safeNew, name: newName)
             return nil
         } catch {
             return "Could not rename project: \(error.localizedDescription)"
@@ -230,6 +240,8 @@ final class ProjectStore {
         let dir = rootDir.appendingPathComponent(safe, isDirectory: true).standardizedFileURL
         guard dir.deletingLastPathComponent() == rootDir.standardizedFileURL else { return }
         try? fm.removeItem(at: dir)
+        // Drops the deleted project's ID now, so a new project with the same name never inherits it
+        _ = syncedResources()
     }
 
     func listProjectSummariesJSON() -> String {
@@ -277,5 +289,388 @@ final class ProjectStore {
             return "[]"
         }
         return json
+    }
+
+    // MARK: - File & folder resources
+
+    /// One entry of `.paper-resources.json`. Folders exist only in this index; files point at a real project directory.
+    private struct Resource: Codable, Equatable {
+        var id: String
+        var type: String
+        var name: String
+        var parentId: String?
+        var archived: Bool
+        var updatedAt: Int
+        var folderName: String?
+
+        var isFolder: Bool { type == "folder" }
+    }
+
+    private struct ResourceIndex: Codable {
+        var version = 1
+        var resources: [Resource]
+    }
+
+    private struct ResourceError: Error {
+        let message: String
+        init(_ message: String) { self.message = message }
+    }
+
+    private static let defaultListLimit = 50
+    private static let maxListLimit = 200
+    private static let maxNameLength = 500
+    /// Leaves room for a " 2" suffix within the 255-byte limit of a directory name.
+    private static let maxFileNameLength = 200
+
+    private var resourceIndexURL: URL { rootDir.appendingPathComponent(".paper-resources.json") }
+
+    private static func milliseconds(_ date: Date = Date()) -> Int {
+        Int(date.timeIntervalSince1970 * 1000)
+    }
+
+    private func stateURL(inFolder folder: String) -> URL {
+        rootDir.appendingPathComponent(folder, isDirectory: true).appendingPathComponent("project.paper.json")
+    }
+
+    /// Returns nil when an index exists but can't be read right now, so callers never replace it with an empty one.
+    private func readResourceIndex() -> [Resource]? {
+        guard fm.fileExists(atPath: resourceIndexURL.path) else { return [] }
+        guard let data = try? Data(contentsOf: resourceIndexURL) else { return nil }
+        if let index = try? JSONDecoder().decode(ResourceIndex.self, from: data) { return index.resources }
+        // Damaged index: keep a copy for recovery and rebuild from the folders on disk
+        let backup = rootDir.appendingPathComponent(".paper-resources.damaged-\(Self.milliseconds()).json")
+        do { try fm.moveItem(at: resourceIndexURL, to: backup) } catch { return nil }
+        return []
+    }
+
+    private func writeResourceIndex(_ resources: [Resource]) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(ResourceIndex(resources: resources)) else { return false }
+        return (try? data.write(to: resourceIndexURL, options: .atomic)) != nil
+    }
+
+    private func newResourceID(_ prefix: String, in resources: [Resource]) -> String {
+        while true {
+            let id = "\(prefix)_" + String(format: "%08x", UInt32.random(in: .min ... .max))
+            if !resources.contains(where: { $0.id == id }) { return id }
+        }
+    }
+
+    /// Loads the index and brings it in line with the project folders on disk, including changes made in Apple Files.
+    private func syncedResources() -> [Resource]? {
+        guard let stored = readResourceIndex(),
+              let items = try? fm.contentsOfDirectory(at: rootDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+            return nil
+        }
+        var onDisk: [String: Int] = [:]
+        for url in items {
+            let folder = url.lastPathComponent
+            guard let date = (try? fm.attributesOfItem(atPath: stateURL(inFolder: folder).path))?[.modificationDate] as? Date else { continue }
+            onDisk[folder] = Self.milliseconds(date)
+        }
+
+        var seenFolders = Set<String>()
+        var seenIDs = Set<String>()
+        var resources: [Resource] = []
+        for var item in stored where seenIDs.insert(item.id).inserted {
+            if !item.isFolder {
+                // Only names found in the directory listing are kept, so an edited index can't point outside `rootDir`
+                guard let folder = item.folderName, let modified = onDisk[folder], seenFolders.insert(folder).inserted else { continue }
+                if modified > item.updatedAt {
+                    item.updatedAt = modified
+                    item.name = titleOnDisk(folder: folder)
+                }
+            }
+            resources.append(item)
+        }
+        for (folder, modified) in onDisk.sorted(by: { $0.key < $1.key }) where !seenFolders.contains(folder) {
+            resources.append(Resource(
+                id: newResourceID("file", in: resources), type: "file", name: titleOnDisk(folder: folder),
+                parentId: nil, archived: false, updatedAt: modified, folderName: folder
+            ))
+        }
+        let folderIDs = Set(resources.filter(\.isFolder).map(\.id))
+        for i in resources.indices {
+            if let parent = resources[i].parentId, !folderIDs.contains(parent) { resources[i].parentId = nil }
+        }
+        if resources != stored { _ = writeResourceIndex(resources) }
+        return resources
+    }
+
+    private func titleOnDisk(folder: String) -> String {
+        guard let state = try? String(contentsOf: stateURL(inFolder: folder), encoding: .utf8) else { return folder }
+        return displayName(inState: state, folder: folder)
+    }
+
+    /// Keeps a project's ID when its directory is renamed.
+    private func relinkResource(fromFolder old: String, toFolder new: String, name: String) {
+        guard var resources = readResourceIndex() else { return }
+        resources.removeAll { $0.folderName == new }
+        guard let i = resources.firstIndex(where: { $0.folderName == old }) else { return }
+        resources[i].folderName = new
+        resources[i].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        resources[i].updatedAt = Self.milliseconds()
+        _ = writeResourceIndex(resources)
+    }
+
+    /// Runs one change against a fresh index. The index is written only if `change` doesn't throw.
+    private func updateResources(_ change: (inout [Resource]) throws -> [String: Any]) -> String {
+        do {
+            guard var resources = syncedResources() else { throw ResourceError("Could not read the project list. Nothing was changed.") }
+            let before = resources
+            var result = try change(&resources)
+            if resources != before, !writeResourceIndex(resources) {
+                throw ResourceError("Could not save the project list.")
+            }
+            result["ok"] = true
+            return Self.encode(result)
+        } catch {
+            let message = (error as? ResourceError)?.message ?? error.localizedDescription
+            return Self.encode(["ok": false, "error": message])
+        }
+    }
+
+    private static func encode(_ object: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else {
+            return #"{"ok":false,"error":"Could not encode the result"}"#
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func describe(_ item: Resource) -> [String: Any] {
+        var row: [String: Any] = [
+            "id": item.id, "type": item.type, "name": item.name,
+            "parentId": item.parentId ?? NSNull(), "archived": item.archived, "updatedAt": item.updatedAt
+        ]
+        if let folder = item.folderName { row["folderName"] = folder }
+        return row
+    }
+
+    private func checkedParent(_ parentId: String?, in resources: [Resource]) throws -> String? {
+        guard let parentId, !parentId.isEmpty else { return nil }
+        guard let parent = resources.first(where: { $0.id == parentId }) else { throw ResourceError("Folder not found: \(parentId)") }
+        guard parent.isFolder else { throw ResourceError("\(parentId) is a file, not a folder.") }
+        return parentId
+    }
+
+    private func checkedIndices(_ ids: [String], in resources: [Resource]) throws -> [Int] {
+        guard !ids.isEmpty else { throw ResourceError("No resource IDs were given.") }
+        var seen = Set<String>()
+        return try ids.filter { seen.insert($0).inserted }.map { id in
+            guard let i = resources.firstIndex(where: { $0.id == id }) else {
+                throw ResourceError("Resource not found: \(id). Nothing was changed.")
+            }
+            return i
+        }
+    }
+
+    /// The given IDs plus everything nested inside them.
+    private func withDescendants(_ ids: Set<String>, in resources: [Resource]) -> Set<String> {
+        var found = ids
+        var grew = true
+        while grew {
+            grew = false
+            for item in resources {
+                if let parent = item.parentId, found.contains(parent), found.insert(item.id).inserted { grew = true }
+            }
+        }
+        return found
+    }
+
+    private static func cleanName(_ name: String?, limit: Int) -> String {
+        let trimmed = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Adds " 2", " 3"... until the name maps to a directory that doesn't exist yet.
+    private func unusedFileName(_ base: String) throws -> String {
+        guard sanitizedFolderName(base) != nil else { throw ResourceError("Invalid project name \"\(base)\".") }
+        var candidate = base
+        var n = 2
+        while let folder = sanitizedFolderName(candidate), fm.fileExists(atPath: rootDir.appendingPathComponent(folder).path) {
+            candidate = "\(base) \(n)"
+            n += 1
+        }
+        return candidate
+    }
+
+    /// Replaces the title stored inside a project's JSON, leaving everything else as it was.
+    private func state(_ stateJSON: Data, renamedTo name: String) -> Data? {
+        guard var parsed = (try? JSONSerialization.jsonObject(with: stateJSON)) as? [String: Any] else { return nil }
+        parsed["name"] = name
+        return try? JSONSerialization.data(withJSONObject: parsed, options: [.withoutEscapingSlashes])
+    }
+
+    /// The directory name to pass to `loadProject(named:)` for a file resource.
+    func folderName(forFileId fileId: String) -> String? {
+        syncedResources()?.first { $0.id == fileId && !$0.isFolder }?.folderName
+    }
+
+    /// The file resource ID for a project name, if that project has been saved.
+    func fileId(forProject name: String) -> String? {
+        guard let folder = sanitizedFolderName(name) else { return nil }
+        return syncedResources()?.first { $0.folderName == folder }?.id
+    }
+
+    /// A new, unused file URL in `_exports/`, or nil when the folder can't be created.
+    func newExportURL(baseName: String, fileExtension: String) -> URL? {
+        let dir = rootDir.appendingPathComponent("_exports", isDirectory: true)
+        guard (try? fm.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { return nil }
+        let base = String((sanitizedFolderName(baseName) ?? "Export").prefix(Self.maxFileNameLength))
+        var url = dir.appendingPathComponent("\(base).\(fileExtension)")
+        var n = 2
+        while fm.fileExists(atPath: url.path) {
+            url = dir.appendingPathComponent("\(base) \(n).\(fileExtension)")
+            n += 1
+        }
+        return url
+    }
+
+    /// Lists resources, most recently updated first. Without `parentId`, items from every folder are included.
+    func listResourcesJSON(parentId: String?, includeArchived: Bool, limit: Int?) -> String {
+        updateResources { resources in
+            let parent = try checkedParent(parentId, in: resources)
+            let matches = resources
+                .filter { (includeArchived || !$0.archived) && (parent == nil || $0.parentId == parent) }
+                .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
+            let count = min(max(limit ?? Self.defaultListLimit, 1), Self.maxListLimit)
+            var result: [String: Any] = ["resources": matches.prefix(count).map(describe)]
+            if matches.count > count { result["truncated"] = true }
+            return result
+        }
+    }
+
+    func createFolderJSON(name: String?, parentId: String?) -> String {
+        updateResources { resources in
+            let parent = try checkedParent(parentId, in: resources)
+            let clean = Self.cleanName(name, limit: Self.maxNameLength)
+            let folder = Resource(
+                id: newResourceID("folder", in: resources), type: "folder", name: clean.isEmpty ? "Untitled project" : clean,
+                parentId: parent, archived: false, updatedAt: Self.milliseconds(), folderName: nil
+            )
+            resources.append(folder)
+            return describe(folder)
+        }
+    }
+
+    /// Creates a blank project, or a copy of `cloneFileId`. A name that is already taken gets a number added.
+    func createFileJSON(name: String?, parentId: String?, cloneFileId: String?) -> String {
+        updateResources { resources in
+            let parent = try checkedParent(parentId, in: resources)
+            var source: Resource?
+            if let cloneFileId, !cloneFileId.isEmpty {
+                source = resources.first { $0.id == cloneFileId && !$0.isFolder }
+                if source == nil { throw ResourceError("File to clone not found: \(cloneFileId)") }
+            }
+            let asked = Self.cleanName(name, limit: Self.maxFileNameLength)
+            let fallback = source.map { Self.cleanName("\($0.name) copy", limit: Self.maxFileNameLength) } ?? "Untitled"
+            let title = try unusedFileName(asked.isEmpty ? fallback : asked)
+            guard let folder = sanitizedFolderName(title) else { throw ResourceError("Invalid project name \"\(title)\".") }
+
+            if let source, let sourceFolder = source.folderName {
+                guard let original = try? Data(contentsOf: stateURL(inFolder: sourceFolder)),
+                      let copy = state(original, renamedTo: title) else {
+                    throw ResourceError("Could not read \"\(source.name)\", so it was not cloned.")
+                }
+                let from = rootDir.appendingPathComponent(sourceFolder, isDirectory: true)
+                let to = rootDir.appendingPathComponent(folder, isDirectory: true)
+                do {
+                    try fm.copyItem(at: from, to: to)
+                    try copy.write(to: stateURL(inFolder: folder), options: .atomic)
+                    let htmlURL = to.appendingPathComponent("index.html")
+                    if var html = try? String(contentsOf: htmlURL, encoding: .utf8),
+                       let open = html.range(of: "<title>"),
+                       let close = html.range(of: "</title>", range: open.upperBound..<html.endIndex) {
+                        html.replaceSubrange(open.upperBound..<close.lowerBound, with: "\(Self.escapeHTML(title)) — Exported from Paper for iPad")
+                        try Data(html.utf8).write(to: htmlURL, options: .atomic)
+                    }
+                } catch {
+                    try? fm.removeItem(at: to) // `folder` was unused before this call
+                    throw ResourceError("Could not clone \"\(source.name)\": \(error.localizedDescription)")
+                }
+            } else {
+                let blank = Self.encode([
+                    "version": 1, "name": title, "theme": "light", "activePage": "page1",
+                    "pageMeta": [["id": "page1", "title": "Page 1"]], "pages": ["page1": ""]
+                ])
+                if let error = writeProject(projectName: title, stateJSON: blank, plainHTML: "") { throw ResourceError(error) }
+            }
+            let file = Resource(
+                id: newResourceID("file", in: resources), type: "file", name: title,
+                parentId: parent, archived: false, updatedAt: Self.milliseconds(), folderName: folder
+            )
+            resources.append(file)
+            return describe(file)
+        }
+    }
+
+    /// Renames a file (and its directory) or a folder. Like `renameProject`, never overwrites another project.
+    func renameResourceJSON(resourceId: String, name: String) -> String {
+        updateResources { resources in
+            let i = try checkedIndices([resourceId], in: resources)[0]
+            let isFolder = resources[i].isFolder
+            let clean = Self.cleanName(name, limit: isFolder ? Self.maxNameLength : Self.maxFileNameLength)
+            guard !clean.isEmpty, clean != resources[i].name else { return describe(resources[i]) }
+
+            if !isFolder, let old = resources[i].folderName {
+                guard let new = sanitizedFolderName(clean) else { throw ResourceError("Invalid project name \"\(clean)\".") }
+                let oldDir = rootDir.appendingPathComponent(old, isDirectory: true)
+                let newDir = rootDir.appendingPathComponent(new, isDirectory: true)
+                if new != old {
+                    guard !fm.fileExists(atPath: newDir.path) else { throw ResourceError("A project named \"\(new)\" already exists.") }
+                    do { try fm.moveItem(at: oldDir, to: newDir) } catch {
+                        throw ResourceError("Could not rename project: \(error.localizedDescription)")
+                    }
+                    if defaults.string(forKey: "paper.lastProject") == old { defaults.set(new, forKey: "paper.lastProject") }
+                }
+                // An unreadable state file is left alone: the directory name is then used as the title
+                if let data = try? Data(contentsOf: stateURL(inFolder: new)), let renamed = state(data, renamedTo: clean) {
+                    try? renamed.write(to: stateURL(inFolder: new), options: .atomic)
+                }
+                resources[i].folderName = new
+            }
+            resources[i].name = clean
+            resources[i].updatedAt = Self.milliseconds()
+            return describe(resources[i])
+        }
+    }
+
+    /// Moves items into a folder, or to the top level when `parentId` is nil. Moves everything or nothing.
+    func moveResourcesJSON(resourceIds: [String], parentId: String?) -> String {
+        updateResources { resources in
+            let parent = try checkedParent(parentId, in: resources)
+            let indices = try checkedIndices(resourceIds, in: resources)
+            if let parent, withDescendants(Set(resourceIds), in: resources).contains(parent) {
+                throw ResourceError("A folder can't be moved into itself or a folder inside it. Nothing was moved.")
+            }
+            let (already, moving) = (indices.filter { resources[$0].parentId == parent }, indices.filter { resources[$0].parentId != parent })
+            for i in moving {
+                resources[i].parentId = parent
+                resources[i].updatedAt = Self.milliseconds()
+            }
+            return [
+                "parentId": parent ?? NSNull(),
+                "moved": moving.map { describe(resources[$0]) },
+                "alreadyInFolder": already.map { describe(resources[$0]) }
+            ]
+        }
+    }
+
+    /// Archives or restores items together with everything inside them. Nothing is removed from disk.
+    func setArchivedJSON(resourceIds: [String], archived: Bool) -> String {
+        updateResources { resources in
+            _ = try checkedIndices(resourceIds, in: resources)
+            let ids = withDescendants(Set(resourceIds), in: resources)
+            var changed: [[String: Any]] = []
+            for i in resources.indices where ids.contains(resources[i].id) {
+                if resources[i].archived != archived {
+                    resources[i].archived = archived
+                    resources[i].updatedAt = Self.milliseconds()
+                }
+                changed.append(describe(resources[i]))
+            }
+            return ["archived": archived, "resources": changed]
+        }
     }
 }

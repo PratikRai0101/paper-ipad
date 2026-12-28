@@ -31,8 +31,11 @@ final class WebEngineSchemeHandler: NSObject, WKURLSchemeHandler {
             relPath.removeFirst()
         }
 
-        let fileURL = webRootURL.appendingPathComponent(relPath).standardizedFileURL
-        guard fileURL.path.hasPrefix(webRootURL.standardizedFileURL.path),
+        // Symlinks are resolved on both sides, and the "/" keeps a sibling like "WebEngine-old" from passing as "WebEngine"
+        let rootPath = webRootURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let fileURL = webRootURL.appendingPathComponent(relPath).standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedPath = fileURL.path
+        guard resolvedPath == rootPath || resolvedPath.hasPrefix(rootPath + "/"),
               let data = try? Data(contentsOf: fileURL) else {
             let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil)!
             urlSchemeTask.didReceive(response)

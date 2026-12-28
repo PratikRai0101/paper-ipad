@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency JSON-RPC 2.0 stdio MCP bridge for Paper for iPad (port 4318).
- * Passes the per-session Bearer token shown in Paper for iPad's "MCP live" modal.
+ * Zero-dependency stdio MCP relay for Paper for iPad (port 4318).
+ * Passes every JSON-RPC message to the iPad's Streamable HTTP endpoint unchanged, so the tools always match the app.
+ * Needs the per-session Bearer token shown in Paper for iPad's "MCP live" modal.
  *
  * Usage:
  *   PAPER_MCP_TOKEN=paper_xxxx node scripts/paper-ipad-mcp.mjs <IPAD_LAN_IP> [PORT]
@@ -17,151 +18,128 @@ const port = isPortArg ? arg3 : (process.env.PAPER_IPAD_PORT || '4318');
 const token = (!isPortArg && arg3) ? arg3 : (process.argv[4] || process.env.PAPER_MCP_TOKEN || '');
 const baseUrl = `http://${host}:${port}`;
 
-const TOOLS = [
-  {
-    name: 'paper_get_tree',
-    description: 'Inspect the live DOM layer tree and artboards currently open on Paper for iPad.',
-    inputSchema: { type: 'object', properties: {} }
-  },
-  {
-    name: 'paper_get_selection',
-    description: 'Inspect the exact node currently selected, force-drilled, or hovered by Apple Pencil 2 on Paper for iPad, including computed CSS styles and 3D hover telemetry.',
-    inputSchema: { type: 'object', properties: {} }
-  },
-  {
-    name: 'paper_write_html',
-    description: 'Create or update an artboard on the Paper for iPad canvas using sanitized HTML & inline CSS.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string', description: 'Stable artboard ID (updates existing artboard if matched)' },
-        name: { type: 'string', description: 'Artboard title shown above the frame' },
-        html: { type: 'string', description: 'HTML/CSS markup rendered live on the iPad DOM canvas' }
-      },
-      required: ['name', 'html']
-    }
-  },
-  {
-    name: 'paper_update_styles',
-    description: 'Apply CSS style overrides (camelCase JS style keys) to an explicit nodeId on the Paper for iPad canvas.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        nodeId: { type: 'string', description: 'Target nodeId from paper_get_tree or paper_get_selection' },
-        styles: { type: 'object', description: 'CSS style properties, e.g. {"gap":"12px","borderRadius":"20px"}' }
-      },
-      required: ['nodeId', 'styles']
-    }
-  },
-  {
-    name: 'paper_apply_shader',
-    description: 'Attach one of the 8 zero-dependency WebGL2 Paper shaders to an explicit nodeId on the iPad canvas.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        nodeId: { type: 'string' },
-        shader: {
-          type: 'string',
-          enum: ['fluted-glass', 'liquid-metal', 'mesh-gradient', 'halftone-dither', 'grain-gradient', 'halftone-cmyk', 'god-rays', 'paper-texture', 'none']
-        },
-        angle: { type: 'number', description: 'Angle in degrees (0-360)' },
-        tilt: { type: 'number', description: 'Tilt/refraction intensity (0-100)' }
-      },
-      required: ['nodeId', 'shader']
-    }
-  }
-];
+// Longer than the iPad's own 120s tool limit, so its error arrives instead of ours
+const REQUEST_TIMEOUT_MS = 130_000;
+const CLOSE_TIMEOUT_MS = 2_000;
+
+let sessionId = null;
+let protocolVersion = null;
+/** The client's own handshake, repeated if the iPad no longer knows the session (e.g. Paper was reopened). */
+let initializeMessage = null;
+let reconnecting = null;
 
 function send(msg) {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
 }
 
-async function callIpad(path, method = 'GET', payload = null) {
-  const headers = {};
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  if (payload) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${baseUrl}${path}`, {
-    method,
-    headers,
-    body: payload ? JSON.stringify(payload) : undefined,
-    signal: AbortSignal.timeout(15000)
+function headers() {
+  const h = { Accept: 'application/json, text/event-stream' };
+  if (token) h.Authorization = `Bearer ${token}`;
+  if (sessionId) h['Mcp-Session-Id'] = sessionId;
+  if (protocolVersion) h['MCP-Protocol-Version'] = protocolVersion;
+  return h;
+}
+
+function post(body) {
+  return fetch(`${baseUrl}/mcp`, {
+    method: 'POST',
+    headers: { ...headers(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   });
+}
+
+/** Reads the JSON-RPC messages in a response, whether it came as plain JSON or as an event stream. */
+async function readMessages(res) {
   const text = await res.text();
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${text}`);
-  return text;
+  if (res.status === 202 || !text.trim()) return [];
+  if (!res.headers.get('content-type')?.includes('text/event-stream')) return [JSON.parse(text)];
+  return text.split(/\r?\n\r?\n/)
+    .map((event) => event.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n'))
+    .filter(Boolean)
+    .map((data) => JSON.parse(data));
+}
+
+async function initialize(message) {
+  sessionId = null;
+  protocolVersion = null;
+  const res = await post(message);
+  const replies = await readMessages(res);
+  sessionId = res.headers.get('mcp-session-id');
+  protocolVersion = replies.find((r) => r.result?.protocolVersion)?.result.protocolVersion ?? null;
+  initializeMessage = message;
+  return replies;
+}
+
+async function relay(message) {
+  if (message.method === 'initialize') return initialize(message);
+  const usedSession = sessionId;
+  let res = await post(message);
+  if (res.status === 404 && usedSession && initializeMessage) {
+    await res.body?.cancel();
+    if (sessionId === usedSession) {
+      reconnecting ??= initialize(initializeMessage).finally(() => { reconnecting = null; });
+    }
+    await reconnecting;
+    res = await post(message);
+  }
+  return readMessages(res);
+}
+
+function describeError(err) {
+  const cause = err?.cause?.code || err?.cause?.message;
+  return `Could not reach Paper for iPad at ${baseUrl}: ${err?.message || err}${cause ? ` (${cause})` : ''}`;
+}
+
+async function handle(message) {
+  try {
+    (await relay(message)).forEach(send);
+  } catch (err) {
+    // JSON-RPC 2.0: never reply to notifications (messages without an `id`) or to responses
+    const requests = (Array.isArray(message) ? message : [message])
+      .filter((m) => m && m.method && m.id !== undefined && m.id !== null);
+    if (!requests.length) process.stderr.write(`${describeError(err)}\n`);
+    for (const { id } of requests) send({ jsonrpc: '2.0', id, error: { code: -32000, message: describeError(err) } });
+  }
+}
+
+const inFlight = new Set();
+let handshake = Promise.resolve();
+let closing = false;
+
+/** Lets running requests finish when `drain` is set, then ends the session on the iPad. */
+async function close(drain) {
+  if (closing) return;
+  closing = true;
+  if (drain) await Promise.allSettled([...inFlight]);
+  if (sessionId) {
+    try {
+      await fetch(`${baseUrl}/mcp`, { method: 'DELETE', headers: headers(), signal: AbortSignal.timeout(CLOSE_TIMEOUT_MS) });
+    } catch {}
+  }
+  // Exit only after stdout is flushed, or a large last reply could be cut off
+  process.stdout.write('', () => process.exit(0));
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
-rl.on('line', async (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  let req;
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let message;
   try {
-    req = JSON.parse(trimmed);
+    message = JSON.parse(line);
   } catch {
+    send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
     return;
   }
-
-  const { id, method, params } = req;
-  // JSON-RPC 2.0: never reply to notifications (requests without an `id`)
-  if (id === undefined || id === null || (typeof method === 'string' && method.startsWith('notifications/'))) return;
-
-  try {
-    if (method === 'ping') {
-      send({ jsonrpc: '2.0', id, result: {} });
-      return;
-    }
-
-    if (method === 'initialize') {
-      send({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          protocolVersion: '2024-11-05',
-          capabilities: { tools: {} },
-          serverInfo: { name: 'paper-ipad-mcp', version: '0.3.0' }
-        }
-      });
-      return;
-    }
-
-    if (method === 'tools/list') {
-      send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
-      return;
-    }
-
-    if (method === 'tools/call') {
-      const name = params?.name;
-      const args = params?.arguments || {};
-      let resultText = '';
-      if (name === 'paper_get_tree') {
-        resultText = await callIpad('/mcp/tree', 'GET');
-      } else if (name === 'paper_get_selection') {
-        resultText = await callIpad('/mcp/selection', 'GET');
-      } else if (name === 'paper_write_html') {
-        resultText = await callIpad('/mcp/write_html', 'POST', args);
-      } else if (name === 'paper_update_styles') {
-        resultText = await callIpad('/mcp/update_styles', 'POST', args);
-      } else if (name === 'paper_apply_shader') {
-        resultText = await callIpad('/mcp/apply_shader', 'POST', args);
-      } else {
-        throw new Error(`Unknown tool: ${name}`);
-      }
-      send({
-        jsonrpc: '2.0',
-        id,
-        result: { content: [{ type: 'text', text: resultText }] }
-      });
-      return;
-    }
-
-    send({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } });
-  } catch (err) {
-    send({
-      jsonrpc: '2.0',
-      id,
-      result: { isError: true, content: [{ type: 'text', text: String(err.message || err) }] }
-    });
-  }
+  // Everything after `initialize` waits for the session ID it returns; other requests run side by side
+  const task = handshake.then(() => handle(message));
+  if (message?.method === 'initialize') handshake = task;
+  inFlight.add(task);
+  task.finally(() => inFlight.delete(task));
 });
+
+rl.on('close', () => close(true));
+process.on('SIGINT', () => close(false));
+process.on('SIGTERM', () => close(false));

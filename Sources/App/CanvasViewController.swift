@@ -1,4 +1,5 @@
 import MetalKit
+import PDFKit
 import PhotosUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
@@ -99,6 +100,12 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private let projectStore = ProjectStore()
     private var mcpEndpointURL: String = "http://127.0.0.1:4318/mcp"
     private var isWebReady = false
+    /// The project the canvas is showing, as far as native knows. Autosaves are written under this name.
+    private var currentProjectName: String?
+    /// Old directory name -> new name, while the canvas may still send saves under a name an agent just changed.
+    private var renamedProjects: [String: String] = [:]
+    /// Captures move the camera, so they run one at a time.
+    private var lastCapture: Task<Void, Never>?
     private var lastHoverPoint: CGPoint = CGPoint(x: 540, y: 380)
     private var lastHoverDispatchTime: CFTimeInterval = 0
     private var lastValidAzimuthDeg: CGFloat = 132.0
@@ -401,7 +408,6 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             let js = "window.__paperBridge && window.__paperBridge.setNativeMetrics(120, \(self.jsString(url)), \(self.jsString(self.mcpServer.sessionToken)), \(isLive ? "true" : "false"));"
             self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
-        mcpEndpointURL = mcpServer.start()
         mcpServer.onWriteHTML = { [weak self] id, name, html, completion in
             guard let self, self.isWebReady else {
                 completion(false, "Canvas not ready")
@@ -458,6 +464,22 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 }
             }
         }
+        mcpServer.onGetServerConfig = { [weak self] completion in
+            Task { @MainActor in completion(await self?.serverConfigJSON() ?? "") }
+        }
+        mcpServer.onCallTool = { [weak self] sessionId, name, argsJSON, completion in
+            Task { @MainActor in
+                guard let self else { return completion(Self.toolError("Paper for iPad is closing.")) }
+                completion(await self.runTool(name, sessionId: sessionId, argsJSON: argsJSON))
+            }
+        }
+        mcpServer.onRemoveSession = { [weak self] sessionId in
+            guard let self, self.isWebReady else { return }
+            let js = "window.__paperBridge && window.__paperBridge.mcpRemoveSession && window.__paperBridge.mcpRemoveSession(\(self.jsString(sessionId))); true"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+        // Started last, so no request can arrive before the callbacks above exist
+        mcpEndpointURL = mcpServer.start()
     }
 
     private func loadWebEngine() {
@@ -560,9 +582,10 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         case "panelsChanged":
             pencilOverlay.panelsHidden = (body["hidden"] as? Bool) ?? false
         case "saveProject":
-            if let name = body["name"] as? String,
+            if let name = (body["name"] as? String).map(currentName(for:)),
                let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
+                currentProjectName = name
                 if let err = projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML) {
                     let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString(err)));"
                     webView.evaluateJavaScript(js, completionHandler: nil)
@@ -581,12 +604,13 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                     let js = "window.__paperBridge && window.__paperBridge.renameFailed(\(jsString(oldName)), \(jsString(err)));"
                     webView.evaluateJavaScript(js, completionHandler: nil)
                 } else {
+                    currentProjectName = newName
                     let js = "window.__paperBridge && window.__paperBridge.renameSucceeded(\(jsString(newName)));"
                     webView.evaluateJavaScript(js, completionHandler: nil)
                 }
             }
         case "captureThumbnailAndGoHome":
-            let name = (body["name"] as? String) ?? ""
+            let name = currentName(for: (body["name"] as? String) ?? "")
             if let stateJSON = body["stateJSON"] as? String,
                let plainHTML = body["plainHTML"] as? String {
                 if let err = projectStore.save(projectName: name, stateJSON: stateJSON, plainHTML: plainHTML) {
@@ -613,6 +637,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 case .unreadable:
                     reportUnreadableProject(name)
                 case .missing:
+                    currentProjectName = name
                     let js = "window.__paperBridge && window.__paperBridge.openNewProject(\(jsString(name)));"
                     webView.evaluateJavaScript(js, completionHandler: nil)
                 }
@@ -636,7 +661,18 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 let fileURL = projectStore.htmlFileURL(named: name)
                 presentShareSheet(items: [fileURL])
             }
+        case "shareFile":
+            // Only the last path component is used, so a name can't write outside the temporary folder
+            if let raw = body["name"] as? String,
+               let base64 = body["base64"] as? String,
+               let data = Data(base64Encoded: base64) {
+                let file = (raw as NSString).lastPathComponent
+                let name = file.isEmpty || file.hasPrefix(".") || file == "/" ? "Paper export" : file
+                shareTemporaryFile(data, named: name)
+            }
         case "shareSnapshot":
+            let isJPG = (body["format"] as? String) == "jpg"
+            let imageName = (body["name"] as? String) ?? "Paper"
             let rectDict = body["rect"] as? [String: Double]
             let snapConfig = WKSnapshotConfiguration()
             if let r = rectDict,
@@ -647,7 +683,24 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 guard let self else { return }
                 self.webView.evaluateJavaScript("window.__paperBridge && window.__paperBridge.finishCapture();", completionHandler: nil)
                 guard let image else { return }
-                self.presentShareSheet(items: [image])
+                if isJPG, let data = image.jpegData(compressionQuality: 0.92) {
+                    self.shareTemporaryFile(data, named: "\((imageName as NSString).lastPathComponent).jpg")
+                } else {
+                    self.presentShareSheet(items: [image])
+                }
+            }
+        case "exportPDF":
+            let nodeIds = (body["nodeIds"] as? [String]) ?? (body["nodeId"] as? String).map { [$0] } ?? []
+            let name = (body["name"] as? String) ?? currentProjectName ?? "Paper"
+            Task { @MainActor in
+                do {
+                    let file = try await self.exportCombinedPDF(nodeIds: nodeIds, baseName: name)
+                    self.presentShareSheet(items: [file.url])
+                } catch {
+                    let message = "Could not export PDF: \(Self.describe(error))"
+                    _ = try? await self.callJS("window.__paperBridge?.showToast(message); return true;", ["message": message])
+                }
+                _ = try? await self.callJS("window.__paperBridge?.finishCapture(); return true;")
             }
         case "pickPhoto":
             presentPhotoPicker()
@@ -751,6 +804,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     }
 
     private func restoreInCanvas(_ project: ProjectStore.LoadedProject) {
+        currentProjectName = project.name
         let js = "window.__paperBridge && window.__paperBridge.restoreProject(\(jsString(project.stateJSON)), \(jsString(project.name)));"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
@@ -774,6 +828,17 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             if let jpeg = thumb.jpegData(compressionQuality: 0.78) {
                 self.projectStore.saveThumbnail(projectName: projectName, jpegData: jpeg)
             }
+        }
+    }
+
+    private func shareTemporaryFile(_ data: Data, named name: String) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try data.write(to: url, options: .atomic)
+            presentShareSheet(items: [url])
+        } catch {
+            let js = "window.__paperBridge && window.__paperBridge.showToast(\(jsString("Could not export \(name): \(error.localizedDescription)")));"
+            webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 
@@ -835,5 +900,543 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             return "\"\""
         }
         return String(arr.dropFirst().dropLast())
+    }
+
+    // MARK: - MCP tools
+
+    private struct ToolError: Error {
+        let message: String
+        init(_ message: String) { self.message = message }
+    }
+
+    private static func describe(_ error: Error) -> String {
+        (error as? ToolError)?.message ?? error.localizedDescription
+    }
+
+    private static func json(_ object: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func object(_ json: String) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+    }
+
+    private static func toolResult(_ content: [[String: Any]], isError: Bool = false) -> String {
+        json(["content": content, "isError": isError])
+    }
+
+    private static func toolError(_ message: String) -> String {
+        toolResult([["type": "text", "text": message]], isError: true)
+    }
+
+    /// Wraps a `ProjectStore` result, whose `ok` says whether it worked.
+    private static func storeResult(_ result: String) -> String {
+        toolResult([["type": "text", "text": result]], isError: object(result)?["ok"] as? Bool != true)
+    }
+
+    /// Runs an async function body in the page. The body must return a value, never `undefined`.
+    private func callJS(_ body: String, _ arguments: [String: Any] = [:]) async throws -> Any {
+        try await withCheckedThrowingContinuation { continuation in
+            webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { continuation.resume(with: $0) }
+        }
+    }
+
+    /// A client can connect while the page is still loading, so give it a moment.
+    private func waitForWebEngine() async -> Bool {
+        for _ in 0..<50 where !isWebReady {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return isWebReady
+    }
+
+    /// Returns "" when the WebEngine has no tool registry, which makes the server offer its built-in tools.
+    private func serverConfigJSON() async -> String {
+        guard await waitForWebEngine() else { return "" }
+        let result = try? await callJS("""
+        const b = window.__paperBridge;
+        if (!b || typeof b.mcpGetServerConfig !== 'function') return '';
+        const config = await b.mcpGetServerConfig();
+        return typeof config === 'string' ? config : JSON.stringify(config ?? null);
+        """)
+        return (result as? String) ?? ""
+    }
+
+    private func runTool(_ name: String, sessionId: String, argsJSON: String) async -> String {
+        let args = Self.object(argsJSON) ?? [:]
+        let parentId = args["parentId"] as? String
+        let resourceIds = (args["resourceIds"] as? [String]) ?? []
+        do {
+            switch name {
+            case "list_resources":
+                let list = projectStore.listResourcesJSON(
+                    parentId: parentId, includeArchived: (args["includeArchived"] as? Bool) ?? false, limit: args["limit"] as? Int
+                )
+                return Self.storeResult(markingOpenFile(in: list))
+            case "create_folder":
+                return Self.storeResult(projectStore.createFolderJSON(name: args["name"] as? String, parentId: parentId))
+            case "create_file":
+                let cloneFileId = args["cloneFileId"] as? String
+                if let cloneFileId, isOpen(fileId: cloneFileId) { await waitForAutosave() }
+                let result = projectStore.createFileJSON(name: args["name"] as? String, parentId: parentId, cloneFileId: cloneFileId)
+                refreshProjectsList()
+                return Self.storeResult(result)
+            case "rename_resource":
+                return Self.storeResult(await renameResource((args["resourceId"] as? String) ?? "", to: (args["name"] as? String) ?? ""))
+            case "move_resources":
+                return Self.storeResult(projectStore.moveResourcesJSON(resourceIds: resourceIds, parentId: parentId))
+            case "archive_resources", "unarchive_resources":
+                return Self.storeResult(projectStore.setArchivedJSON(resourceIds: resourceIds, archived: name == "archive_resources"))
+            case "open_file":
+                return try await openFile(args)
+            case "get_screenshot":
+                try checkFileIsOpen(args)
+                return try await screenshot(args)
+            case "export_combined_pdf":
+                try checkFileIsOpen(args)
+                guard let nodeIds = args["nodeIds"] as? [String], !nodeIds.isEmpty else { throw ToolError("Expected nodeIds with at least one node ID.") }
+                let file = try await exportCombinedPDF(nodeIds: nodeIds, baseName: currentProjectName ?? "Paper")
+                return Self.exportResult([file])
+            case "export":
+                if let jobs = try exportJobs(args) {
+                    try checkFileIsOpen(args)
+                    return Self.exportResult(try await runExports(jobs))
+                }
+            default:
+                break
+            }
+            return try await forwardToWebEngine(name, sessionId: sessionId, args: args, argsJSON: argsJSON)
+        } catch {
+            return Self.toolError(Self.describe(error))
+        }
+    }
+
+    private func forwardToWebEngine(_ name: String, sessionId: String, args: [String: Any], argsJSON: String) async throws -> String {
+        guard await waitForWebEngine() else { throw ToolError("Canvas not ready. Try again in a moment.") }
+        let result = try await callJS("""
+        if (typeof window.__paperBridge?.mcpCallTool !== 'function') return null;
+        const result = await window.__paperBridge.mcpCallTool(sid, name, args);
+        return typeof result === 'string' ? result : JSON.stringify(result ?? { content: [] });
+        """, ["sid": sessionId, "name": name, "args": argsJSON])
+        if let json = result as? String { return json }
+
+        // This WebEngine has no tool registry yet: only the built-in paper_* tools can run
+        return await withCheckedContinuation { continuation in
+            if !mcpServer.callLegacyTool(name, args: args, completion: { continuation.resume(returning: $0) }) {
+                continuation.resume(returning: Self.toolError("Unknown tool: \(name)"))
+            }
+        }
+    }
+
+    // MARK: - MCP files
+
+    /// The name saves should go to, following a rename the canvas hasn't caught up with.
+    private func currentName(for name: String) -> String {
+        guard let folder = projectStore.sanitizedFolderName(name) else { return name }
+        return renamedProjects[folder] ?? name
+    }
+
+    private func isOpen(fileId: String) -> Bool {
+        guard let currentProjectName else { return false }
+        return projectStore.fileId(forProject: currentProjectName) == fileId
+    }
+
+    /// Canvas tools only act on the open file, so refuse a call meant for another one.
+    private func checkFileIsOpen(_ args: [String: Any]) throws {
+        guard let fileId = args["fileId"] as? String, projectStore.folderName(forFileId: fileId) != nil, !isOpen(fileId: fileId) else { return }
+        throw ToolError("\(fileId) is not open on the iPad. Call open_file first.")
+    }
+
+    /// The canvas saves 450 ms after an edit. Waiting that out puts the latest edits on disk.
+    private func waitForAutosave() async {
+        try? await Task.sleep(nanoseconds: 650_000_000)
+    }
+
+    private func refreshProjectsList() {
+        let js = "window.__paperBridge && window.__paperBridge.receiveProjectsList(\(jsString(projectStore.listProjectSummariesJSON())));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func markingOpenFile(in list: String) -> String {
+        guard let currentProjectName, let openId = projectStore.fileId(forProject: currentProjectName),
+              var result = Self.object(list), var rows = result["resources"] as? [[String: Any]],
+              let i = rows.firstIndex(where: { $0["id"] as? String == openId }) else { return list }
+        rows[i]["open"] = true
+        result["resources"] = rows
+        return Self.json(result)
+    }
+
+    private func renameResource(_ resourceId: String, to name: String) async -> String {
+        let wasOpen = isOpen(fileId: resourceId)
+        if wasOpen { await waitForAutosave() }
+        let oldFolder = projectStore.folderName(forFileId: resourceId)
+        let result = projectStore.renameResourceJSON(resourceId: resourceId, name: name)
+        guard Self.object(result)?["ok"] as? Bool == true, let oldFolder,
+              let newFolder = projectStore.folderName(forFileId: resourceId) else { return result }
+
+        // Reload the open project so the canvas saves to the new directory. Until it has, redirect saves sent to the old one.
+        if wasOpen, case .loaded(let project) = projectStore.loadProject(named: newFolder), project.name != currentProjectName {
+            renamedProjects[oldFolder] = project.name
+            await restoreAndWait(project)
+            renamedProjects[oldFolder] = nil
+        }
+        refreshProjectsList()
+        return result
+    }
+
+    private func restoreAndWait(_ project: ProjectStore.LoadedProject) async {
+        currentProjectName = project.name
+        _ = try? await callJS(
+            "window.__paperBridge?.restoreProject(state, name); return true;",
+            ["state": project.stateJSON, "name": project.name]
+        )
+        currentProjectName = project.name // A save of the previous project may have arrived meanwhile
+    }
+
+    private func openFile(_ args: [String: Any]) async throws -> String {
+        guard let fileId = args["fileId"] as? String, let folder = projectStore.folderName(forFileId: fileId) else {
+            throw ToolError("File not found. Use list_resources to find file IDs.")
+        }
+        guard await waitForWebEngine() else { throw ToolError("Canvas not ready. Try again in a moment.") }
+        let alreadyOpen = isOpen(fileId: fileId)
+        if !alreadyOpen {
+            guard case .loaded(var project) = projectStore.loadProject(named: folder),
+                  var state = Self.object(project.stateJSON), let pages = state["pages"] as? [String: Any] else {
+                throw ToolError("Could not read \(folder). Its files were left unchanged.")
+            }
+            if let pageId = args["pageId"] as? String {
+                guard pages[pageId] != nil else { throw ToolError("Page not found: \(pageId)") }
+                state["activePage"] = pageId
+                project = ProjectStore.LoadedProject(stateJSON: Self.json(state), name: project.name)
+            }
+            await restoreAndWait(project)
+        }
+        _ = try await callJS("""
+        document.getElementById('projectsHome')?.classList.add('hidden');
+        document.getElementById('paperEditor')?.classList.remove('hidden');
+        return true;
+        """)
+        let info: [String: Any] = ["ok": true, "fileId": fileId, "name": currentProjectName ?? folder, "alreadyOpen": alreadyOpen]
+        return Self.toolResult([["type": "text", "text": Self.json(info)]])
+    }
+
+    // MARK: - Node capture (PNG, JPG, PDF)
+
+    private struct CaptureTarget {
+        let nodeId: String
+        /// In canvas units, so independent of the current zoom.
+        var box: CGRect
+    }
+
+    private struct ExportedFile {
+        let url: URL
+        let nodeIds: [String]
+        let format: String
+        /// Pixels for images, points of the first page for PDFs.
+        let size: CGSize
+        let data: Data
+    }
+
+    private struct ExportJob {
+        let nodeId: String
+        let format: String
+        let scale: String
+    }
+
+    private static let maxScreenshotSide: CGFloat = 2000
+    private static let maxExportSide: CGFloat = 8192
+    /// Larger results are only described, not sent inline.
+    private static let maxInlineBytes = 4 * 1024 * 1024
+
+    /// Prepares the canvas for a clean capture, runs `body`, then puts the user's view back.
+    private func withCapture<T>(nodeIds: [String], _ body: @escaping ([CaptureTarget], CGSize) async throws -> T) async throws -> T {
+        let previous = lastCapture
+        let task = Task { @MainActor () throws -> T in
+            await previous?.value
+            guard await self.waitForWebEngine() else { throw ToolError("Canvas not ready. Try again in a moment.") }
+            do {
+                let (targets, stage) = try await self.beginCapture(nodeIds: nodeIds)
+                let result = try await body(targets, stage)
+                await self.endCapture()
+                return result
+            } catch {
+                await self.endCapture()
+                throw error
+            }
+        }
+        lastCapture = Task { @MainActor in _ = try? await task.value }
+        return try await task.value
+    }
+
+    private func beginCapture(nodeIds: [String]) async throws -> ([CaptureTarget], CGSize) {
+        let result = try await callJS("""
+        const stage = document.getElementById('canvasStage'), world = document.getElementById('canvasWorld');
+        const editor = document.getElementById('paperEditor'), home = document.getElementById('projectsHome');
+        const bridge = window.__paperBridge;
+        if (!stage || !world || !bridge) return JSON.stringify({ error: 'Canvas not ready.' });
+        const wasHome = Boolean(editor?.classList.contains('hidden'));
+        if (wasHome) { editor.classList.remove('hidden'); home?.classList.add('hidden'); }
+        const m = new DOMMatrixReadOnly(getComputedStyle(world).transform);
+        // Modals, toasts and popovers can lie over the canvas, so hide every layer stacked beside it or its ancestors
+        const hidden = [];
+        for (let el = stage; el && el !== document.body; el = el.parentElement) {
+          for (const other of el.parentElement?.children ?? []) {
+            if (other === el || !other.style || !['fixed', 'absolute'].includes(getComputedStyle(other).position)) continue;
+            hidden.push([other, ['transition', 'opacity'].map((k) => [k, other.style.getPropertyValue(k), other.style.getPropertyPriority(k)])]);
+            other.style.setProperty('transition', 'none', 'important');
+            other.style.setProperty('opacity', '0', 'important');
+          }
+        }
+        window.__paperCapture = { wasHome, camera: [m.e, m.f, m.a], moved: null, hidden };
+        stage.classList.add('capturing-thumb');
+        const sr = stage.getBoundingClientRect();
+        const ids = nodeIds.length ? nodeIds : [...world.querySelectorAll('.paper-artboard[data-node-id]')].map((el) => el.dataset.nodeId);
+        const boxes = [];
+        for (const id of ids) {
+          const el = world.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+          let r = el?.getBoundingClientRect();
+          if (!r && typeof bridge.mcpGetNodeRect === 'function') {
+            r = await bridge.mcpGetNodeRect(id);
+            if (typeof r === 'string') r = JSON.parse(r);
+            r = r?.rect ?? r;
+          }
+          const x = r?.left ?? r?.x, y = r?.top ?? r?.y, w = r?.width ?? r?.w, h = r?.height ?? r?.h;
+          if (![x, y, w, h].every(Number.isFinite)) return JSON.stringify({ error: `Node not found on the current page: ${id}` });
+          if (w <= 0 || h <= 0) return JSON.stringify({ error: `Node has no visible size: ${id}` });
+          boxes.push({ id, x: (x - sr.left - m.e) / m.a, y: (y - sr.top - m.f) / m.a, w: w / m.a, h: h / m.a });
+        }
+        return JSON.stringify({ boxes, stageW: sr.width, stageH: sr.height });
+        """, ["nodeIds": nodeIds])
+        guard let info = (result as? String).flatMap(Self.object) else { throw ToolError("Canvas not ready.") }
+        if let message = info["error"] as? String { throw ToolError(message) }
+        let targets = ((info["boxes"] as? [[String: Any]]) ?? []).compactMap { box -> CaptureTarget? in
+            guard let id = box["id"] as? String, let x = box["x"] as? Double, let y = box["y"] as? Double,
+                  let w = box["w"] as? Double, let h = box["h"] as? Double else { return nil }
+            return CaptureTarget(nodeId: id, box: CGRect(x: x, y: y, width: w, height: h))
+        }
+        guard !targets.isEmpty else { throw ToolError("There is nothing to capture on this page.") }
+        let stage = CGSize(width: (info["stageW"] as? Double) ?? 0, height: (info["stageH"] as? Double) ?? 0)
+        guard stage.width > 40, stage.height > 40 else { throw ToolError("The canvas is not visible.") }
+        return (targets, stage)
+    }
+
+    /// Puts `box` at the top left of the stage and returns where it is in web view coordinates, once it has been drawn.
+    private func aimCamera(at box: CGRect, zoom: CGFloat) async throws -> CGRect {
+        let result = try await callJS("""
+        const stage = document.getElementById('canvasStage'), world = document.getElementById('canvasWorld');
+        window.__paperBridge.camera(-x * zoom, -y * zoom, zoom);
+        if (window.__paperCapture) window.__paperCapture.moved = world.style.transform;
+        await new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+          setTimeout(resolve, 400);
+        });
+        const sr = stage.getBoundingClientRect();
+        return JSON.stringify({ x: sr.left, y: sr.top });
+        """, ["x": box.minX, "y": box.minY, "zoom": zoom])
+        guard let origin = (result as? String).flatMap(Self.object), let x = origin["x"] as? Double, let y = origin["y"] as? Double else {
+            throw ToolError("Canvas not ready.")
+        }
+        return CGRect(x: x, y: y, width: box.width * zoom, height: box.height * zoom)
+    }
+
+    private func endCapture() async {
+        _ = try? await callJS("""
+        const c = window.__paperCapture;
+        if (!c) return true;
+        delete window.__paperCapture;
+        for (const [el, styles] of c.hidden) for (const [key, value, priority] of styles) {
+          el.style.removeProperty(key);
+          if (value) el.style.setProperty(key, value, priority);
+        }
+        // If the user moved the canvas meanwhile, keep their view
+        if (c.moved !== null && document.getElementById('canvasWorld').style.transform === c.moved) window.__paperBridge.camera(...c.camera);
+        document.getElementById('canvasStage').classList.remove('capturing-thumb');
+        if (c.wasHome) {
+          document.getElementById('paperEditor').classList.add('hidden');
+          document.getElementById('projectsHome')?.classList.remove('hidden');
+        }
+        return true;
+        """)
+    }
+
+    /// Renders `box` at `density` pixels per canvas unit, in several tiles when it is larger than the stage.
+    private func renderImage(of box: CGRect, density: CGFloat, stage: CGSize) async throws -> UIImage {
+        let displayScale = max(traitCollection.displayScale, 1)
+        let zoom = density / displayScale
+        // Tiles are laid out in whole pixels, so no seam shows where two of them meet
+        let tile = CGSize(width: (stage.width * displayScale).rounded(.down), height: (stage.height * displayScale).rounded(.down))
+        let pixels = CGSize(width: max(1, (box.width * density).rounded()), height: max(1, (box.height * density).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+
+        var tiles: [(UIImage, CGRect)] = []
+        for y in stride(from: 0, to: pixels.height, by: tile.height) {
+            for x in stride(from: 0, to: pixels.width, by: tile.width) {
+                let rect = CGRect(x: x, y: y, width: min(tile.width, pixels.width - x), height: min(tile.height, pixels.height - y))
+                let area = CGRect(
+                    x: box.minX + x / density, y: box.minY + y / density, width: rect.width / density, height: rect.height / density
+                )
+                let config = WKSnapshotConfiguration()
+                config.rect = try await aimCamera(at: area, zoom: zoom)
+                tiles.append((try await webView.takeSnapshot(configuration: config), rect))
+            }
+        }
+        return UIGraphicsImageRenderer(size: pixels, format: format).image { _ in
+            for (image, rect) in tiles { image.draw(in: rect) }
+        }
+    }
+
+    /// Renders one node as a vector page at its real size, whatever zoom was needed to fit it on screen.
+    private func renderPDFPage(of box: CGRect, stage: CGSize) async throws -> PDFPage {
+        let zoom = min(1, stage.width / box.width, stage.height / box.height)
+        let config = WKPDFConfiguration()
+        config.rect = try await aimCamera(at: box, zoom: zoom)
+        let data: Data = try await withCheckedThrowingContinuation { continuation in
+            webView.createPDF(configuration: config) { continuation.resume(with: $0) }
+        }
+        guard let source = PDFDocument(data: data)?.page(at: 0) else { throw ToolError("The page could not be rendered as PDF.") }
+        let bounds = source.bounds(for: .mediaBox)
+        let page = CGRect(origin: .zero, size: box.size)
+        let resized = UIGraphicsPDFRenderer(bounds: page).pdfData { context in
+            context.beginPage()
+            let cg = context.cgContext
+            cg.translateBy(x: 0, y: page.height)
+            cg.scaleBy(x: page.width / bounds.width, y: -page.height / bounds.height)
+            cg.translateBy(x: -bounds.minX, y: -bounds.minY)
+            source.draw(with: .mediaBox, to: cg)
+        }
+        guard let result = PDFDocument(data: resized)?.page(at: 0) else { throw ToolError("The page could not be rendered as PDF.") }
+        return result
+    }
+
+    private func screenshot(_ args: [String: Any]) async throws -> String {
+        guard let nodeId = args["nodeId"] as? String, !nodeId.isEmpty else { throw ToolError("Missing nodeId.") }
+        let scale = min(max(CGFloat((args["scale"] as? Double) ?? 1), 0.5), 2)
+        let png = try await withCapture(nodeIds: [nodeId]) { targets, stage in
+            var box = targets[0].box
+            if let region = args["region"] as? [String: Any],
+               let x = region["x"] as? Double, let y = region["y"] as? Double,
+               let w = region["width"] as? Double, let h = region["height"] as? Double {
+                let clipped = CGRect(x: box.minX + x, y: box.minY + y, width: w, height: h).intersection(box)
+                guard !clipped.isNull, clipped.width >= 1, clipped.height >= 1 else { throw ToolError("The region is outside the node.") }
+                box = clipped
+            }
+            let density = min(scale, Self.maxScreenshotSide / max(box.width, box.height))
+            return try await self.renderImage(of: box, density: density, stage: stage).pngData()
+        }
+        guard let png else { throw ToolError("The screenshot could not be encoded.") }
+        return Self.toolResult([["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]])
+    }
+
+    private func writeExport(_ data: Data, baseName: String, format: String, nodeIds: [String], size: CGSize) throws -> ExportedFile {
+        guard let url = projectStore.newExportURL(baseName: baseName, fileExtension: format) else {
+            throw ToolError("Could not create the exports folder.")
+        }
+        try data.write(to: url, options: .atomic)
+        return ExportedFile(url: url, nodeIds: nodeIds, format: format, size: size, data: data)
+    }
+
+    /// One page per node, ordered top to bottom, then left to right. No IDs means every artboard on the page.
+    private func exportCombinedPDF(nodeIds: [String], baseName: String) async throws -> ExportedFile {
+        try await withCapture(nodeIds: nodeIds) { targets, stage in
+            let ordered = targets.sorted { ($0.box.minY, $0.box.minX) < ($1.box.minY, $1.box.minX) }
+            let document = PDFDocument()
+            for target in ordered {
+                document.insert(try await self.renderPDFPage(of: target.box, stage: stage), at: document.pageCount)
+            }
+            guard let data = document.dataRepresentation() else { throw ToolError("The PDF could not be written.") }
+            return try self.writeExport(data, baseName: baseName, format: "pdf", nodeIds: ordered.map(\.nodeId), size: ordered[0].box.size)
+        }
+    }
+
+    /// Reads `{nodes: {id: [{format, scale}]}}` or `{nodeIds, format, scale}`.
+    /// Returns nil when any part needs a format only the WebEngine can produce, such as SVG.
+    private func exportJobs(_ args: [String: Any]) throws -> [ExportJob]? {
+        func scaleText(_ value: Any?) -> String {
+            (value as? String) ?? (value as? Double).map { "\($0)x" } ?? "1x"
+        }
+        var jobs: [ExportJob] = []
+        if let nodes = args["nodes"] as? [String: Any] {
+            for (id, value) in nodes.sorted(by: { $0.key < $1.key }) {
+                let settings = (value as? [[String: Any]]) ?? []
+                for setting in settings.isEmpty ? [[:]] : settings {
+                    jobs.append(ExportJob(nodeId: id, format: (setting["format"] as? String) ?? "png", scale: scaleText(setting["scale"])))
+                }
+            }
+        } else if let ids = (args["nodeIds"] as? [String]) ?? (args["nodeId"] as? String).map({ [$0] }) {
+            jobs = ids.map { ExportJob(nodeId: $0, format: (args["format"] as? String) ?? "png", scale: scaleText(args["scale"])) }
+        } else {
+            return nil
+        }
+        guard !jobs.isEmpty else { throw ToolError("No nodes were given to export.") }
+        jobs = jobs.map { ExportJob(nodeId: $0.nodeId, format: $0.format.lowercased() == "jpeg" ? "jpg" : $0.format.lowercased(), scale: $0.scale) }
+        guard jobs.allSatisfy({ ["png", "jpg", "pdf"].contains($0.format) }) else { return nil }
+        return jobs
+    }
+
+    /// Pixels per canvas unit for "2x", "512w", "512h" or "720p" (shortest side).
+    private func density(for scale: String, size: CGSize) throws -> CGFloat {
+        guard let unit = scale.last, let number = Double(unit.isNumber ? scale : String(scale.dropLast())), number > 0 else {
+            throw ToolError("Invalid scale \"\(scale)\". Use a value like 2x, 512w, 512h or 720p.")
+        }
+        let wanted: CGFloat
+        switch unit {
+        case "w": wanted = number / size.width
+        case "h": wanted = number / size.height
+        case "p": wanted = number / min(size.width, size.height)
+        case "x", "0"..."9": wanted = number
+        default: throw ToolError("Invalid scale \"\(scale)\". Use a value like 2x, 512w, 512h or 720p.")
+        }
+        // The bridge's own pinch zoom stops at 3.5, which keeps text and layout reliable
+        return min(wanted, 3.5 * max(traitCollection.displayScale, 1), Self.maxExportSide / max(size.width, size.height))
+    }
+
+    private func runExports(_ jobs: [ExportJob]) async throws -> [ExportedFile] {
+        let ids = jobs.map(\.nodeId)
+        let baseName = currentProjectName ?? "Paper"
+        return try await withCapture(nodeIds: ids) { targets, stage in
+            var files: [ExportedFile] = []
+            for (job, target) in zip(jobs, targets) {
+                let name = "\(baseName) \(job.nodeId)"
+                if job.format == "pdf" {
+                    let document = PDFDocument()
+                    document.insert(try await self.renderPDFPage(of: target.box, stage: stage), at: 0)
+                    guard let data = document.dataRepresentation() else { throw ToolError("The PDF could not be written.") }
+                    files.append(try self.writeExport(data, baseName: name, format: "pdf", nodeIds: [job.nodeId], size: target.box.size))
+                } else {
+                    let density = try self.density(for: job.scale, size: target.box.size)
+                    let image = try await self.renderImage(of: target.box, density: density, stage: stage)
+                    guard let data = job.format == "png" ? image.pngData() : image.jpegData(compressionQuality: 0.92) else {
+                        throw ToolError("\(job.nodeId) could not be encoded as \(job.format).")
+                    }
+                    files.append(try self.writeExport(data, baseName: name, format: job.format, nodeIds: [job.nodeId], size: image.size))
+                }
+            }
+            return files
+        }
+    }
+
+    /// Describes every file, and includes the contents of those small enough to send.
+    private static func exportResult(_ files: [ExportedFile]) -> String {
+        var budget = maxInlineBytes
+        var rows: [[String: Any]] = []
+        var contents: [[String: Any]] = []
+        for file in files {
+            let mimeType = ["png": "image/png", "jpg": "image/jpeg"][file.format] ?? "application/pdf"
+            let inline = file.data.count <= budget
+            rows.append([
+                "nodeIds": file.nodeIds, "fileName": file.url.lastPathComponent, "path": file.url.path, "format": file.format,
+                "mimeType": mimeType, "width": Int(file.size.width.rounded()), "height": Int(file.size.height.rounded()),
+                "bytes": file.data.count, "inline": inline
+            ])
+            guard inline else { continue }
+            budget -= file.data.count
+            let base64 = file.data.base64EncodedString()
+            contents.append(file.format == "pdf"
+                ? ["type": "resource", "resource": ["uri": file.url.absoluteString, "mimeType": mimeType, "blob": base64]]
+                : ["type": "image", "data": base64, "mimeType": mimeType])
+        }
+        let summary = json(["ok": true, "savedTo": "Files app > Paper > PaperProjects > _exports", "files": rows])
+        return toolResult([["type": "text", "text": summary]] + contents)
     }
 }
