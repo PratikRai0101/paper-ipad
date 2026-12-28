@@ -1,10 +1,23 @@
 /**
  * Zero-dependency WebGL2 Paper Shader Engine (GLSL 300 es)
- * Implements 4 flagship Paper-style shaders with live Apple Pencil 2 azimuth & tilt uniforms:
+ * Implements 17 flagship Paper-style shaders with live Apple Pencil 2 azimuth & tilt uniforms:
  * - fluted-glass    (ribbed optical refraction steered by azimuth & tilt)
  * - liquid-metal    (brushed titanium-mercury chrome steered by directional light vector)
  * - mesh-gradient   (wide-gamut organic warped gradient)
  * - halftone-dither (ordered Bayer 4x4 + dot matrix reactive to tilt)
+ * - grain-gradient  (analog film grain wash)
+ * - halftone-cmyk   (retro four-plate print dots)
+ * - god-rays        (volumetric light shafts)
+ * - paper-texture   (deckled fiber raking light)
+ * - dot-orbit       (animated orbital dot clusters)
+ * - dot-grid        (architectural precision dot grid)
+ * - warp            (organic domain-warped fluid ribbons)
+ * - spiral          (anti-aliased logarithmic optical spiral)
+ * - water           (refractive caustic water ripples)
+ * - perlin-noise    (layered FBM topographic contours)
+ * - voronoi         (lit cellular Voronoi facets)
+ * - neuro-noise     (glowing neural interference filaments)
+ * - metaballs       (smooth-min glowing liquid metaballs)
  */
 
 const VERT_SRC = `#version 300 es
@@ -309,14 +322,726 @@ void main() {
   vec3 base = vec3(0.935, 0.928, 0.892);
   vec3 col = base + (fiber - 0.5) * 0.07 + relief * 0.24;
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'dot-orbit': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  float ca = cos(rad);
+  float sa = sin(rad);
+  vec2 lightDir = vec2(ca, sa);
+  vec2 perp = vec2(-sa, ca);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * mix(0.35, 0.8, power);
+
+  // Rotate coordinates with azimuth so the whole orbital field turns seamlessly 0..360°
+  vec2 pr = vec2(dot(p, lightDir), dot(p, perp));
+  float ang = atan(pr.y, pr.x);
+  float r = length(pr) + 1e-4;
+
+  float arms = floor(mix(8.0, 15.0, tilt));
+  float rings = mix(6.0, 11.5, tilt);
+  float band = r * rings - t * 0.85;
+  float ringIdx = floor(band);
+  float fy = fract(band) - 0.5;
+
+  float orbitAngle = (ang + rad + t * 0.28) * arms / 6.2831853;
+  float ax = fract(orbitAngle + ringIdx * 0.5) - 0.5;
+
+  // Convert angular and radial cell offsets back to isotropic physical space
+  float arc = ax * (6.2831853 * max(r, 0.06) / arms);
+  float radOff = fy / rings;
+  vec2 cell = vec2(arc, radOff);
+  float d = length(cell);
+
+  float cluster = 0.5 + 0.5 * sin(ringIdx * 2.37 + rad + t * 1.2);
+  float pulse = smoothstep(0.15, 0.85, cluster);
+  float dotR = mix(0.016, 0.052, tilt) * (0.55 + 0.75 * pulse);
+  float aa = fwidth(d) * 1.4 + 1e-4;
+  float dotMask = smoothstep(dotR + aa, dotR - aa, d);
+  float halo = exp(-d * mix(26.0, 12.0, tilt)) * 0.35;
+
+  float facing = 0.5 + 0.5 * dot(normalize(pr + vec2(1e-4)), lightDir);
+  vec3 dotCol = mix(vec3(0.98, 0.80, 0.48), vec3(0.36, 0.66, 1.0), facing);
+  dotCol = mix(dotCol, vec3(0.96, 0.94, 0.88), pulse * 0.4);
+
+  vec3 col = vec3(0.045, 0.052, 0.082);
+  col += vec3(0.10, 0.17, 0.30) * exp(-r * 2.4) * (0.5 + 0.5 * facing);
+  col += (dotCol * dotMask * (0.55 + 1.25 * pulse) + dotCol * halo * (0.4 + 0.8 * pulse)) * (0.65 + 0.75 * power);
+  col *= 1.0 - 0.28 * smoothstep(0.55, 1.05, r);
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'dot-grid': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  float rad = radians(u_angle);
+  vec2 lightDir = vec2(cos(rad), sin(rad));
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.55;
+
+  // Architectural pixel-precise grid whose cell size & dot radius respond to Pencil tilt
+  float cell = mix(20.0, 64.0, tilt);
+  vec2 g = (uv * u_res) / cell;
+  vec2 id = floor(g);
+  vec2 f = fract(g) - 0.5;
+
+  float sweepPos = dot(uv - 0.5, lightDir) * mix(1.8, 3.6, tilt) + 0.28 * sin(t * 0.8);
+  float sweep = exp(-sweepPos * sweepPos * 3.6);
+  float rimBand = sweepPos - 0.48;
+  float fine = exp(-rimBand * rimBand * 6.0) * 0.6;
+
+  float shimmer = 0.5 + 0.5 * sin(id.x * 0.73 + id.y * 0.91 - t * 0.7);
+  float radius = mix(0.085, 0.30, tilt) * (0.72 + 0.40 * shimmer) * (0.85 + 0.35 * sweep);
+  float d = length(f);
+  float aa = fwidth(d) * 1.2 + 1e-4;
+  float dotMask = smoothstep(radius + aa, radius - aa, d);
+  float halo = exp(-d * mix(13.0, 7.0, tilt)) * 0.20;
+
+  // Hairline architectural construction grid
+  float lineX = 1.0 - smoothstep(0.0, 0.014, abs(f.x));
+  float lineY = 1.0 - smoothstep(0.0, 0.014, abs(f.y));
+  float gridLine = max(lineX, lineY) * 0.06;
+
+  vec3 bg = mix(vec3(0.035, 0.045, 0.07), vec3(0.075, 0.095, 0.135), uv.y);
+  vec3 dotCol = mix(vec3(0.95, 0.92, 0.84), vec3(0.36, 0.67, 1.0), clamp(0.25 + 0.75 * sweep + 0.15 * tilt, 0.0, 1.0));
+  dotCol = mix(dotCol, vec3(0.98, 0.62, 0.36), fine * 0.55);
+
+  vec3 col = bg;
+  col += vec3(0.30, 0.50, 0.88) * gridLine * (0.4 + 0.6 * tilt);
+  col += dotCol * (dotMask * (0.38 + 0.85 * sweep + 0.22 * tilt) + halo * (0.25 + 0.85 * sweep));
+  col += dotCol * fine * dotMask * 0.45;
+  col *= 0.72 + 0.45 * power;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'warp': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  float rad = radians(u_angle);
+  float ca = cos(rad);
+  float sa = sin(rad);
+  vec2 lightDir = vec2(ca, sa);
+  vec2 perp = vec2(-sa, ca);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.34;
+
+  vec2 q = uv - 0.5;
+  vec2 rot = vec2(dot(q, lightDir), dot(q, perp));
+  vec2 p = rot * mix(3.2, 5.8, tilt) + vec2(0.0, t * 0.35);
+
+  // Two-stage domain warp for silky organic fluid ribbons
+  vec2 w1 = vec2(
+    sin(p.y * 1.45 + t + rot.x * 4.1) * 0.65 + cos(p.x * 1.1 - t * 0.7 + rot.y * 3.4) * 0.35,
+    cos(p.x * 1.55 - t * 0.85 + rot.y * 4.4) * 0.6 + sin(p.y * 1.2 + t * 0.6 - rot.x * 3.2) * 0.4
+  );
+  vec2 p1 = p + w1 * mix(0.45, 1.65, tilt);
+  vec2 w2 = vec2(
+    sin(p1.y * 1.85 - t * 0.55 + rot.x * 5.2),
+    cos(p1.x * 1.7 + t * 0.72 + rot.y * 4.5)
+  );
+  vec2 p2 = p1 + w2 * (0.32 + 0.62 * tilt);
+
+  float ribbon = sin(p2.x * 1.15 + p2.y * 0.95 + t * 0.6 + rot.x * 2.6);
+  float flow = 0.5 + 0.5 * sin((p2.x - p2.y * 0.7) * 1.35 + sin(p2.y * 1.4 - t * 0.4) * 1.8 + t);
+  float sheen = pow(max(0.0, 1.0 - abs(ribbon)), 9.0);
+
+  vec3 deep = vec3(0.035, 0.06, 0.15);
+  vec3 cobalt = vec3(0.18, 0.45, 0.94);
+  vec3 magenta = vec3(0.87, 0.24, 0.66);
+  vec3 emerald = vec3(0.12, 0.72, 0.58);
+  vec3 cream = vec3(0.97, 0.86, 0.58);
+
+  vec3 col = mix(deep, cobalt, smoothstep(-0.65, 0.85, ribbon));
+  col = mix(col, magenta, smoothstep(0.18, 0.95, flow) * 0.64);
+  col = mix(col, emerald, smoothstep(0.55, 0.0, abs(ribbon + 0.35)) * 0.34 * tilt);
+  col += cream * sheen * (0.32 + 0.5 * tilt);
+  col += cobalt * pow(max(0.0, sin(p2.y * 1.1 + t * 0.8 + rot.x * 2.4)), 5.0) * 0.25;
+
+  float vignette = smoothstep(1.15, 0.32, length(q * vec2(1.05, 1.0)));
+  col *= 0.75 + 0.42 * power;
+  col *= 0.45 + 0.55 * vignette;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'spiral': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 p = (v_uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  float ca = cos(rad);
+  float sa = sin(rad);
+  vec2 lightDir = vec2(ca, sa);
+  vec2 perp = vec2(-sa, ca);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.4;
+
+  // Rotate space by azimuth -> optical spiral rotates seamlessly 0..360°
+  vec2 rp = vec2(dot(p, lightDir), dot(p, perp));
+  float r = length(rp);
+  float a = atan(rp.y, rp.x);
+
+  float tighten = mix(2.2, 4.8, tilt);
+  float swirl = a + tighten * log(r + 0.035) + t;
+  float phase = swirl * 6.0;
+  float wave = sin(phase);
+  float aa = fwidth(wave) * 1.6 + 0.002;
+  float line = smoothstep(0.70 - aa, 0.92 + aa, wave);
+  float hairline = smoothstep(0.985 - aa, 0.999, wave);
+
+  float envelope = exp(-r * mix(1.5, 2.6, tilt));
+  float core = exp(-r * 16.0);
+  float rimGlow = exp(-abs(r - 0.34) * 14.0) * 0.5;
+
+  float hue = 0.5 + 0.5 * sin(r * 6.5 - t * 1.2 + rad + a);
+  vec3 cool = vec3(0.28, 0.64, 1.0);
+  vec3 warm = vec3(1.0, 0.70, 0.34);
+  vec3 magenta = vec3(0.92, 0.30, 0.72);
+  vec3 ink = vec3(0.035, 0.04, 0.075);
+
+  vec3 col = ink + cool * exp(-r * 2.2) * 0.14;
+  vec3 armCol = mix(cool, warm, smoothstep(0.15, 0.9, hue));
+  armCol = mix(armCol, magenta, smoothstep(0.55, 1.0, hue) * 0.4);
+  col += armCol * line * (envelope * 1.25 + rimGlow * 0.55) * (0.65 + 0.55 * power);
+  col += vec3(0.98, 0.96, 0.90) * hairline * envelope * 0.45;
+  col += vec3(0.95, 0.97, 1.0) * core * (0.85 + 0.35 * tilt);
+  col += armCol * 0.07 * (1.0 - smoothstep(0.0, 0.9, r));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'water': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 p = (v_uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 lightDir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-lightDir.y, lightDir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.72;
+
+  float freq = mix(8.0, 15.0, tilt);
+  vec2 q = p * freq;
+  float dirPhase = dot(p, lightDir) * 3.4;
+  float crossPhase = dot(p, perp) * 2.7;
+
+  float h1 = sin(q.x + t + sin(q.y * 0.85 + t * 0.6) * 1.4 + dirPhase);
+  float h2 = cos(q.y * 0.92 - t * 0.8 + sin(q.x * 0.75 - t * 0.5) * 1.2 + crossPhase);
+  float h3 = sin((q.x + q.y) * 0.72 + t * 0.45 + dirPhase * 0.5);
+  float height = h1 * 0.5 + h2 * 0.36 + h3 * 0.18;
+
+  // Caustic network: bright refracted filaments where ripples interfere
+  float c1 = sin(q.x * 1.12 + t + sin(q.y * 1.25 + t * 0.7) * 1.7 + dirPhase * 0.8);
+  float c2 = cos(q.y * 1.18 - t * 0.85 + sin(q.x * 1.15 - t * 0.55) * 1.5 + crossPhase * 0.8);
+  float caustic = pow(max(0.0, 1.0 - abs(c1 + c2) * 0.5), mix(3.0, 6.5, tilt));
+  float causticFine = pow(max(0.0, 1.0 - abs(c1 * c2) * 3.2), 4.0) * 0.55;
+
+  // Specular glint from azimuth-steered normal
+  vec3 n = normalize(vec3((c1 - c2) * 0.28, (h1 - h2) * 0.35, 1.0));
+  vec3 lightVec = normalize(vec3(lightDir * 0.85, 0.9));
+  float spec = pow(max(0.0, dot(n, lightVec)), mix(42.0, 96.0, tilt));
+  float sheen = pow(max(0.0, dot(normalize(vec3(lightDir, 0.6)), n)), 8.0) * 0.22;
+
+  vec3 abyss = vec3(0.012, 0.065, 0.12);
+  vec3 lagoon = vec3(0.05, 0.36, 0.48);
+  vec3 sea = mix(abyss, lagoon, 0.45 + 0.35 * height + 0.12 * (1.0 - length(p)));
+  sea += vec3(0.12, 0.58, 0.66) * caustic * (0.5 + 0.5 * tilt);
+  sea += vec3(0.55, 0.90, 0.92) * causticFine * (0.35 + 0.45 * power);
+  sea += vec3(0.98, 0.99, 0.95) * spec * (1.25 + 0.65 * tilt);
+  sea += vec3(0.65, 0.86, 0.98) * sheen * (0.6 + 0.4 * power);
+  sea *= 0.82 + 0.26 * power;
+  outColor = vec4(clamp(sea, 0.0, 1.0), 1.0);
+}`,
+
+  'perlin-noise': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+vec2 hashGrad(vec2 p) {
+  vec2 h = vec2(
+    dot(p, vec2(127.1, 311.7)),
+    dot(p, vec2(269.5, 183.3))
+  );
+  return fract(sin(h) * 43758.5453) * 2.0 - 1.0;
+}
+
+float perlin(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float a = dot(hashGrad(i), f);
+  float b = dot(hashGrad(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+  float c = dot(hashGrad(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+  float d = dot(hashGrad(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float amp = 0.55;
+  mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+  for (int i = 0; i < 5; i++) {
+    v += amp * perlin(p);
+    p = m * p * 2.03 + vec2(11.7, 5.3);
+    amp *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  float ca = cos(rad);
+  float sa = sin(rad);
+  vec2 lightDir = vec2(ca, sa);
+  vec2 perp = vec2(-sa, ca);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.14;
+
+  vec2 rp = vec2(dot(p, lightDir), dot(p, perp));
+  vec2 q = rp * mix(3.4, 6.2, tilt) + vec2(t, -t * 0.55);
+
+  float h = fbm(q) * 1.25 + 0.5;
+  float levels = mix(7.0, 13.0, tilt);
+  float x = h * levels + t * 0.9;
+  float dLine = abs(fract(x + 0.5) - 0.5);
+  float aa = fwidth(x) * 1.4 + 1e-4;
+  float contour = 1.0 - smoothstep(0.015, 0.035 + aa, dLine);
+  float contourSoft = exp(-dLine * 18.0) * 0.35;
+
+  // Cheap topographic hillshade from screen-space derivatives of the height field
+  vec2 grad = vec2(dFdx(h), dFdy(h)) * 160.0;
+  float shade = clamp(0.5 + dot(grad, lightDir) * 0.65, 0.0, 1.0);
+
+  vec3 valley = vec3(0.035, 0.065, 0.13);
+  vec3 cobalt = vec3(0.12, 0.34, 0.58);
+  vec3 sage = vec3(0.34, 0.62, 0.56);
+  vec3 sand = vec3(0.92, 0.84, 0.66);
+  vec3 paper = vec3(0.97, 0.95, 0.89);
+
+  vec3 col = mix(valley, cobalt, smoothstep(0.18, 0.55, h));
+  col = mix(col, sage, smoothstep(0.45, 0.72, h) * 0.75);
+  col = mix(col, sand, smoothstep(0.70, 0.88, h) * 0.85);
+  col = mix(col, paper, smoothstep(0.88, 1.02, h));
+  col *= 0.62 + 0.72 * shade;
+  col += vec3(0.95, 0.93, 0.86) * contour * (0.32 + 0.38 * tilt);
+  col += vec3(0.55, 0.75, 0.95) * contourSoft * (0.30 + 0.25 * power);
+  col *= 0.85 + 0.22 * power;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'voronoi': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+vec2 hash22(vec2 p) {
+  vec2 n = vec2(
+    dot(p, vec2(127.1, 311.7)),
+    dot(p, vec2(269.5, 183.3))
+  );
+  return fract(sin(n) * 43758.5453);
+}
+
+void main() {
+  vec2 uv = v_uv;
+  float rad = radians(u_angle);
+  vec2 lightDir = vec2(cos(rad), sin(rad));
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.42;
+
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0) * mix(4.4, 9.5, tilt) + vec2(0.37, 0.61);
+  vec2 n = floor(p);
+  vec2 f = fract(p);
+
+  float f1 = 8.0;
+  float f2 = 8.0;
+  vec2 mr = vec2(0.0);
+  vec2 mg = vec2(0.0);
+
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = vec2(float(i), float(j));
+      vec2 o = hash22(n + g);
+      o = 0.5 + 0.5 * sin(t + 6.2831853 * o + vec2(0.0, 1.5707963));
+      vec2 r = g + o - f;
+      float d = dot(r, r);
+      if (d < f1) {
+        f2 = f1;
+        f1 = d;
+        mr = r;
+        mg = g;
+      } else if (d < f2) {
+        f2 = d;
+      }
+    }
+  }
+
+  float d1 = sqrt(f1);
+  float d2 = sqrt(f2);
+  float edge = d2 - d1;
+  float aa = fwidth(edge) * 1.5 + 1e-4;
+  float ridge = 1.0 - smoothstep(0.015, 0.05 + aa, edge);
+
+  vec2 cellId = n + mg;
+  vec2 rnd = hash22(cellId);
+  vec2 toCenter = normalize(-mr + vec2(1e-4));
+  float lit = clamp(0.5 + 0.5 * dot(toCenter, lightDir), 0.0, 1.0);
+  float facet = pow(lit, 1.4) * (0.55 + 0.45 * rnd.x);
+  float bevel = pow(max(0.0, 1.0 - edge * 2.4), 2.0);
+
+  vec3 shadowCol = vec3(0.055, 0.07, 0.12);
+  vec3 cobalt = vec3(0.24, 0.50, 0.92);
+  vec3 magenta = vec3(0.80, 0.30, 0.68);
+  vec3 gold = vec3(0.98, 0.82, 0.48);
+  vec3 cream = vec3(0.96, 0.95, 0.90);
+
+  vec3 base = mix(shadowCol, cobalt, facet * 0.85);
+  base = mix(base, magenta, smoothstep(0.55, 0.95, rnd.y) * lit * 0.55);
+  base = mix(base, gold, pow(max(0.0, (lit - 0.55) / 0.45), 2.0) * 0.65);
+  base += cream * pow(max(0.0, lit), 6.0) * 0.42;
+  base *= 0.72 + 0.35 * bevel;
+  base += vec3(0.86, 0.93, 1.0) * ridge * (0.42 + 0.38 * tilt);
+  base *= 0.82 + 0.26 * power;
+
+  vec2 v = uv - 0.5;
+  base *= 0.58 + 0.42 * smoothstep(0.82, 0.28, length(v));
+  outColor = vec4(clamp(base, 0.0, 1.0), 1.0);
+}`,
+
+  'neuro-noise': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  float ca = cos(rad);
+  float sa = sin(rad);
+  vec2 lightDir = vec2(ca, sa);
+  vec2 perp = vec2(-sa, ca);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.38;
+
+  // Azimuth-rotated frame keeps the neuro-web seamless across 0..360°
+  vec2 rp = vec2(dot(p, lightDir), dot(p, perp));
+  float freq = mix(3.0, 4.8, tilt);
+  vec2 q = rp * freq;
+
+  float n1 = sin(q.x * 2.1 + t + sin(q.y * 1.9 - t * 0.8) * 1.75);
+  float n2 = cos(q.y * 2.3 - t * 0.9 + cos(q.x * 2.0 + t * 0.7) * 1.55);
+  float fieldA = n1 + n2;
+  float filA = abs(fieldA);
+  float aaA = fwidth(fieldA) * 1.2 + 0.004;
+  float filamentA = 1.0 - smoothstep(0.02, 0.075 + aaA, filA);
+  float glowA = exp(-filA * mix(2.6, 5.2, tilt));
+
+  float n3 = sin(q.x * 1.35 + q.y * 1.15 + sin(q.y * 1.5 - q.x * 1.1 + t * 0.6) * 2.1 + t * 0.55);
+  float n4 = cos(q.y * 1.45 - q.x * 1.25 + sin(q.x * 1.6 + q.y * 1.05 - t * 0.75) * 1.9 - t * 0.4);
+  float fieldB = n3 + n4 * 0.85;
+  float filB = abs(fieldB);
+  float aaB = fwidth(fieldB) * 1.2 + 0.004;
+  float filamentB = 1.0 - smoothstep(0.015, 0.065 + aaB, filB);
+  float glowB = exp(-filB * mix(3.2, 6.0, tilt));
+
+  float hub = exp(-length(rp) * mix(5.0, 9.0, tilt));
+  float hue = 0.5 + 0.5 * dot(normalize(rp + vec2(1e-4)), lightDir);
+  vec3 cool = vec3(0.20, 0.72, 1.0);
+  vec3 warm = vec3(0.96, 0.28, 0.74);
+  vec3 cream = vec3(0.97, 0.96, 0.90);
+  vec3 accent = mix(cool, warm, hue);
+
+  vec3 col = vec3(0.018, 0.026, 0.052) + vec3(0.05, 0.075, 0.14) * exp(-length(p) * 2.2);
+  col += accent * (glowA * 0.65 + glowB * 0.55) * (0.5 + 0.65 * power);
+  col += accent * hub * 0.35;
+  col += cream * (filamentA * 0.65 + filamentB * 0.8) * (0.55 + 0.45 * power);
+  col += cool * exp(-abs(fieldB) * 11.0) * 0.32;
+  col *= 0.82 + 0.26 * power;
+  col *= 1.0 - 0.25 * smoothstep(0.62, 1.05, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'metaballs': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float smin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  float ca = cos(rad);
+  float sa = sin(rad);
+  vec2 dir = vec2(ca, sa);
+  vec2 perp = vec2(-sa, ca);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.62;
+
+  vec2 c1 = dir * 0.23 + vec2(sin(t * 0.82), cos(t * 0.71)) * 0.065;
+  vec2 c2 = perp * 0.21 + vec2(cos(t * 0.63), sin(t * 0.94)) * 0.05;
+  vec2 c3 = -dir * 0.19 + vec2(sin(t * 0.54 + 2.1), cos(t * 0.67 + 1.2)) * 0.06;
+  vec2 c4 = -perp * 0.17 + vec2(cos(t * 0.74 + 3.2), sin(t * 0.51 + 2.4)) * 0.045;
+  vec2 c5 = vec2(sin(t * 0.45 + 1.4), cos(t * 0.58 + 0.6)) * mix(0.10, 0.17, tilt);
+
+  float rBase = mix(0.105, 0.15, tilt);
+  float d = length(p - c1) - rBase;
+  d = smin(d, length(p - c2) - rBase * (0.74 + 0.20 * sin(t * 0.9)), 0.13);
+  d = smin(d, length(p - c3) - rBase * 0.92, 0.12);
+  d = smin(d, length(p - c4) - rBase * 0.76, 0.11);
+  d = smin(d, length(p - c5) - rBase * 0.66, 0.10);
+
+  float aa = fwidth(d) * 1.6 + 0.001;
+  float body = 1.0 - smoothstep(-aa, aa, d);
+  float rim = exp(-abs(d + 0.01) * 44.0);
+  float outerGlow = exp(-max(d, 0.0) * mix(7.5, 10.5, tilt)) * 0.55;
+
+  vec2 nrm2 = normalize(vec2(dFdx(d), dFdy(d)) + vec2(1e-5));
+  vec3 lightVec = normalize(vec3(dir * 0.8, 0.95));
+  float spec = pow(max(0.0, dot(vec3(nrm2, 0.0) + vec3(dir * 0.35, 0.95), lightVec)), 26.0);
+  float facing = clamp(0.5 + 0.5 * dot(nrm2, dir), 0.0, 1.0);
+
+  vec3 abyss = vec3(0.035, 0.045, 0.085);
+  vec3 cobalt = vec3(0.10, 0.44, 0.96);
+  vec3 magenta = vec3(0.90, 0.26, 0.70);
+  vec3 amber = vec3(1.0, 0.78, 0.42);
+  vec3 liquid = mix(cobalt, magenta, facing * 0.85);
+  liquid = mix(liquid, amber, pow(max(0.0, 1.0 - length(p) * 1.9), 3.0) * 0.42);
+  liquid += vec3(0.95, 0.98, 1.0) * spec * 1.35;
+  liquid *= 0.72 + 0.34 * (0.5 + 0.5 * sin(d * 30.0 + t * 1.6));
+
+  vec3 bg = abyss + vec3(0.10, 0.14, 0.24) * exp(-length(p) * 2.3);
+  vec3 halo = (cobalt * 0.55 + magenta * 0.45) * outerGlow * (0.45 + 0.55 * power);
+  vec3 col = bg + halo;
+  col = mix(col, clamp(liquid, 0.0, 1.0), body);
+  col += vec3(0.98, 0.96, 0.92) * rim * (0.28 + 0.34 * tilt);
+  col *= 0.82 + 0.24 * power;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`
 };
 
+/** Unified catalog of all 17 Paper-style WebGL2 shaders with component names and safe defaults. */
+export const SHADER_CATALOG = [
+  {
+    id: 'fluted-glass',
+    componentName: 'FlutedGlass',
+    label: 'Fluted Glass',
+    desc: 'Ribbed optical refraction',
+    defaults: { angle: 132, tilt: 0.58, speed: 1, intensity: 0.58, tintHex: null }
+  },
+  {
+    id: 'liquid-metal',
+    componentName: 'LiquidMetal',
+    label: 'Liquid Metal',
+    desc: 'Brushed titanium specular',
+    defaults: { angle: 42, tilt: 0.64, speed: 1, intensity: 0.55, tintHex: null }
+  },
+  {
+    id: 'mesh-gradient',
+    componentName: 'MeshGradient',
+    label: 'Mesh Gradient',
+    desc: 'Wide-gamut warped mesh',
+    defaults: { angle: 110, tilt: 0.48, speed: 1, intensity: 0.6, tintHex: null }
+  },
+  {
+    id: 'halftone-dither',
+    componentName: 'HalftoneDither',
+    label: 'Halftone Dither',
+    desc: 'Bayer 4×4 ordered matrix',
+    defaults: { angle: 90, tilt: 0.52, speed: 1, intensity: 0.6, tintHex: null }
+  },
+  {
+    id: 'grain-gradient',
+    componentName: 'GrainGradient',
+    label: 'Grain Gradient',
+    desc: 'Analog film grain wash',
+    defaults: { angle: 35, tilt: 0.5, speed: 1, intensity: 0.6, tintHex: null }
+  },
+  {
+    id: 'halftone-cmyk',
+    componentName: 'HalftoneCMYK',
+    label: 'Halftone CMYK',
+    desc: 'Retro 4-plate print dots',
+    defaults: { angle: 24, tilt: 0.42, speed: 1, intensity: 0.6, tintHex: null }
+  },
+  {
+    id: 'god-rays',
+    componentName: 'GodRays',
+    label: 'God Rays',
+    desc: 'Volumetric light shafts',
+    defaults: { angle: 125, tilt: 0.55, speed: 1, intensity: 0.6, tintHex: null }
+  },
+  {
+    id: 'paper-texture',
+    componentName: 'PaperTexture',
+    label: 'Paper Texture',
+    desc: 'Deckled fiber raking light',
+    defaults: { angle: 140, tilt: 0.6, speed: 1, intensity: 0.6, tintHex: null }
+  },
+  {
+    id: 'dot-orbit',
+    componentName: 'DotOrbit',
+    label: 'Dot Orbit',
+    desc: 'Animated orbital dot clusters',
+    defaults: { angle: 132, tilt: 0.52, speed: 1, intensity: 0.62, tintHex: null }
+  },
+  {
+    id: 'dot-grid',
+    componentName: 'DotGrid',
+    label: 'Dot Grid',
+    desc: 'Architectural precision dot grid',
+    defaults: { angle: 118, tilt: 0.48, speed: 1, intensity: 0.58, tintHex: null }
+  },
+  {
+    id: 'warp',
+    componentName: 'Warp',
+    label: 'Warp',
+    desc: 'Domain-warped fluid ribbons',
+    defaults: { angle: 210, tilt: 0.55, speed: 1, intensity: 0.64, tintHex: null }
+  },
+  {
+    id: 'spiral',
+    componentName: 'Spiral',
+    label: 'Spiral',
+    desc: 'Logarithmic optical spiral',
+    defaults: { angle: 132, tilt: 0.48, speed: 1, intensity: 0.6, tintHex: null }
+  },
+  {
+    id: 'water',
+    componentName: 'Water',
+    label: 'Water',
+    desc: 'Refractive caustic ripples',
+    defaults: { angle: 96, tilt: 0.52, speed: 1, intensity: 0.6, tintHex: null }
+  },
+  {
+    id: 'perlin-noise',
+    componentName: 'PerlinNoise',
+    label: 'Perlin Noise',
+    desc: 'Layered FBM topographic contours',
+    defaults: { angle: 225, tilt: 0.45, speed: 1, intensity: 0.58, tintHex: null }
+  },
+  {
+    id: 'voronoi',
+    componentName: 'Voronoi',
+    label: 'Voronoi',
+    desc: 'Lit cellular Voronoi facets',
+    defaults: { angle: 45, tilt: 0.55, speed: 1, intensity: 0.62, tintHex: null }
+  },
+  {
+    id: 'neuro-noise',
+    componentName: 'NeuroNoise',
+    label: 'Neuro Noise',
+    desc: 'Glowing neural interference filaments',
+    defaults: { angle: 300, tilt: 0.5, speed: 1, intensity: 0.64, tintHex: null }
+  },
+  {
+    id: 'metaballs',
+    componentName: 'Metaballs',
+    label: 'Metaballs',
+    desc: 'Smooth-min glowing liquid metaballs',
+    defaults: { angle: 150, tilt: 0.52, speed: 1, intensity: 0.62, tintHex: null }
+  }
+];
+
 export const SHADER_TYPES = Object.keys(FRAG_SHADERS);
+export { FRAG_SHADERS };
+
+/** Browsers drop the oldest WebGL context past 16 per page, so canvases beyond this many share one. */
+const MAX_OWN_CONTEXTS = 12;
+const CONTEXT_OPTIONS = {
+  alpha: false,
+  antialias: false,
+  depth: false,
+  stencil: false,
+  powerPreference: 'high-performance',
+  preserveDrawingBuffer: false
+};
 
 export class PaperShaderEngine {
   constructor() {
     this.instances = new Map();
+    this._shared = null;
     this.lastDrawMs = 0.6;
     this.startTime = performance.now();
     this._io = typeof IntersectionObserver !== 'undefined'
@@ -344,8 +1069,9 @@ export class PaperShaderEngine {
     if (!canvas) return null;
     const existing = this.instances.get(canvas);
     if (existing) {
-      if (config.type && config.type !== existing.type) {
-        existing.type = config.type;
+      const nextType = this.#resolveType(config.type);
+      if (nextType && nextType !== existing.type) {
+        existing.type = nextType;
         if (existing.useWebGL && existing.gl && !existing.gl.isContextLost()) {
           this.#compileProgram(existing, existing.type);
         }
@@ -354,20 +1080,23 @@ export class PaperShaderEngine {
       if (config.tilt != null) { existing.tilt = config.tilt; existing.targetTilt = config.tilt; }
       if (config.intensity != null) existing.intensity = config.intensity;
       if (config.speed != null) existing.speed = Math.max(0, Math.min(3, Number(config.speed)));
+      if (config.scale != null) existing.scale = Math.max(0.25, Math.min(4, Number(config.scale)));
       if (config.tintHex !== undefined) this.#applyTintHex(existing, config.tintHex);
+      else if (config.color !== undefined) this.#applyTintHex(existing, config.color);
       return existing;
     }
 
     const inst = {
       canvas,
-      type: config.type || 'fluted-glass',
+      type: this.#resolveType(config.type) || config.type || 'fluted-glass',
       angle: config.angle ?? 132,
       targetAngle: config.angle ?? 132,
       tilt: config.tilt ?? 0.52,
       targetTilt: config.tilt ?? 0.52,
       intensity: config.intensity ?? 0.58,
       speed: config.speed ?? 1.0,
-      tintHex: config.tintHex || null,
+      scale: config.scale ?? 1.0,
+      tintHex: null,
       tintRgb: [1, 1, 1],
       tintMix: 0.0,
       phaseSec: 0,
@@ -380,16 +1109,20 @@ export class PaperShaderEngine {
       ctx2d: null,
       useWebGL: false
     };
-    if (config.tintHex) this.#applyTintHex(inst, config.tintHex);
+    if (config.tintHex !== undefined) this.#applyTintHex(inst, config.tintHex);
+    else if (config.color !== undefined) this.#applyTintHex(inst, config.color);
 
-    const gl = canvas.getContext('webgl2', {
-      alpha: false,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: false
-    });
+    let owned = 0;
+    for (const other of this.instances.values()) if (other.gl && !other.shared) owned += 1;
+    const shared = owned >= MAX_OWN_CONTEXTS ? this.#sharedContext() : null;
+    if (shared) {
+      inst.shared = shared;
+      inst.gl = shared.gl;
+      inst.programs = shared.programs;
+      inst.useWebGL = true;
+      inst.ctx2d = canvas.getContext('2d');
+    }
+    const gl = !shared && typeof canvas.getContext === 'function' ? canvas.getContext('webgl2', CONTEXT_OPTIONS) : null;
 
     if (gl) {
       inst.gl = gl;
@@ -404,10 +1137,10 @@ export class PaperShaderEngine {
         inst.failedTypes = new Set();
         this.#compileProgram(inst, inst.type);
       };
-      canvas.addEventListener('webglcontextlost', inst._onContextLost, false);
-      canvas.addEventListener('webglcontextrestored', inst._onContextRestored, false);
+      canvas.addEventListener?.('webglcontextlost', inst._onContextLost, false);
+      canvas.addEventListener?.('webglcontextrestored', inst._onContextRestored, false);
       this.#compileProgram(inst, inst.type);
-    } else {
+    } else if (!shared && typeof canvas.getContext === 'function') {
       inst.ctx2d = canvas.getContext('2d');
     }
 
@@ -418,15 +1151,57 @@ export class PaperShaderEngine {
     return inst;
   }
 
+  /** One offscreen context for canvases over the budget and for still images. Null when WebGL2 is unavailable. */
+  #sharedContext() {
+    if (this._shared) return this._shared;
+    if (typeof document === 'undefined') return null;
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2', CONTEXT_OPTIONS);
+    if (!gl) return null;
+    const programs = {};
+    const forget = () => { for (const key of Object.keys(programs)) delete programs[key]; };
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); forget(); }, false);
+    canvas.addEventListener('webglcontextrestored', forget, false);
+    this._shared = { canvas, gl, programs };
+    return this._shared;
+  }
+
+  /** Draws one frame to a new 2D canvas, which unlike a live WebGL canvas can be read or exported at any time. */
+  renderStill(props = {}, width = 260, height = 180, tSec = 2.4) {
+    const shared = this.#sharedContext();
+    if (!shared || shared.gl.isContextLost()) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width));
+    canvas.height = Math.max(1, Math.round(height));
+    const inst = {
+      canvas, shared, gl: shared.gl, programs: shared.programs, useWebGL: true, ctx2d: canvas.getContext('2d'),
+      type: this.#resolveType(props.type) || 'fluted-glass',
+      angle: props.angle ?? 132, tilt: props.tilt ?? 0.58, intensity: props.intensity ?? 0.62, scale: props.scale ?? 1
+    };
+    this.#applyTintHex(inst, props.tintHex);
+    this.#drawInstance(inst, canvas.width, canvas.height, tSec);
+    return canvas;
+  }
+
+  /** The frame a live canvas is showing now, at `scale` pixels per CSS pixel. */
+  captureCanvas(canvas, scale = 2) {
+    const inst = this.instances.get(canvas);
+    if (!inst) return null;
+    return this.renderStill(inst, (inst.cssW || canvas.width) * scale, (inst.cssH || canvas.height) * scale, inst.phaseSec);
+  }
+
   #releaseInstance(inst) {
     if (!inst) return;
     if (inst.canvas) {
       this._io?.unobserve(inst.canvas);
       this._ro?.unobserve(inst.canvas);
-      if (inst._onContextLost) inst.canvas.removeEventListener('webglcontextlost', inst._onContextLost, false);
-      if (inst._onContextRestored) inst.canvas.removeEventListener('webglcontextrestored', inst._onContextRestored, false);
+      if (inst._onContextLost) inst.canvas.removeEventListener?.('webglcontextlost', inst._onContextLost, false);
+      if (inst._onContextRestored) inst.canvas.removeEventListener?.('webglcontextrestored', inst._onContextRestored, false);
     }
-    if (inst.gl) {
+    if (inst.shared) {
+      inst.gl = null;
+      inst.programs = {};
+    } else if (inst.gl) {
       try {
         Object.values(inst.programs || {}).forEach((rec) => {
           if (rec?.prog) inst.gl.deleteProgram(rec.prog);
@@ -453,6 +1228,18 @@ export class PaperShaderEngine {
     }
   }
 
+  #resolveType(input) {
+    if (!input || typeof input !== 'string') return null;
+    if (FRAG_SHADERS[input]) return input;
+    const needle = input.trim().toLowerCase();
+    const match = SHADER_CATALOG.find((entry) =>
+      entry.componentName.toLowerCase() === needle ||
+      entry.label.toLowerCase() === needle ||
+      entry.id.toLowerCase() === needle
+    );
+    return match ? match.id : null;
+  }
+
   #applyTintHex(inst, hex) {
     if (!hex || hex === 'default') {
       inst.tintHex = null;
@@ -460,7 +1247,10 @@ export class PaperShaderEngine {
       inst.tintMix = 0.0;
       return;
     }
-    const clean = hex.replace('#', '');
+    let clean = String(hex).trim().replace('#', '');
+    if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+      clean = clean.split('').map((c) => c + c).join('');
+    }
     if (!/^[0-9a-fA-F]{6}$/.test(clean)) return;
     inst.tintHex = `#${clean.toUpperCase()}`;
     inst.tintRgb = [
@@ -471,11 +1261,66 @@ export class PaperShaderEngine {
     inst.tintMix = 0.62;
   }
 
+  /** Snapshot of the live shader props for a registered canvas (or null if not registered). */
+  getProps(canvas) {
+    const inst = this.instances.get(canvas);
+    if (!inst) return null;
+    const entry = SHADER_CATALOG.find((item) => item.id === inst.type);
+    return {
+      type: inst.type,
+      componentName: entry?.componentName ?? inst.type,
+      label: entry?.label ?? inst.type,
+      angle: inst.angle,
+      tilt: inst.tilt,
+      speed: inst.speed,
+      intensity: inst.intensity,
+      tintHex: inst.tintHex,
+      scale: inst.scale ?? 1
+    };
+  }
+
+  /** Update shader props in one call, accepting id/componentName type, color alias, and scale. */
+  updateProps(canvas, props = {}) {
+    const inst = this.instances.get(canvas);
+    if (!inst) return null;
+    const patch = props || {};
+    const nextType = this.#resolveType(patch.type ?? patch.componentName ?? patch.shader);
+    if (nextType && nextType !== inst.type) {
+      inst.type = nextType;
+      if (inst.useWebGL && inst.gl && !inst.gl.isContextLost()) {
+        this.#compileProgram(inst, inst.type);
+      }
+    }
+    if (patch.angle != null && Number.isFinite(Number(patch.angle))) {
+      const angle = Number(patch.angle);
+      inst.angle = angle;
+      inst.targetAngle = angle;
+    }
+    if (patch.tilt != null && Number.isFinite(Number(patch.tilt))) {
+      const tilt = Math.max(0, Math.min(1, Number(patch.tilt)));
+      inst.tilt = tilt;
+      inst.targetTilt = tilt;
+    }
+    if (patch.intensity != null && Number.isFinite(Number(patch.intensity))) {
+      inst.intensity = Math.max(0, Math.min(1, Number(patch.intensity)));
+    }
+    if (patch.speed != null && Number.isFinite(Number(patch.speed))) {
+      inst.speed = Math.max(0, Math.min(3, Number(patch.speed)));
+    }
+    if (patch.scale != null && Number.isFinite(Number(patch.scale))) {
+      inst.scale = Math.max(0.25, Math.min(4, Number(patch.scale)));
+    }
+    if (patch.tintHex !== undefined) this.#applyTintHex(inst, patch.tintHex);
+    else if (patch.color !== undefined) this.#applyTintHex(inst, patch.color);
+    return this.getProps(canvas);
+  }
+
   update(canvas, patch) {
     const inst = this.instances.get(canvas);
     if (!inst) return;
-    if (patch.type && patch.type !== inst.type) {
-      inst.type = patch.type;
+    const nextType = this.#resolveType(patch.type);
+    if (nextType && nextType !== inst.type) {
+      inst.type = nextType;
       if (inst.useWebGL) this.#compileProgram(inst, inst.type);
     }
     if (patch.angle != null) inst.targetAngle = patch.angle;
@@ -486,7 +1331,9 @@ export class PaperShaderEngine {
     }
     if (patch.intensity != null) inst.intensity = patch.intensity;
     if (patch.speed != null) inst.speed = Math.max(0, Math.min(3, Number(patch.speed)));
+    if (patch.scale != null) inst.scale = Math.max(0.25, Math.min(4, Number(patch.scale)));
     if (patch.tintHex !== undefined) this.#applyTintHex(inst, patch.tintHex);
+    else if (patch.color !== undefined) this.#applyTintHex(inst, patch.color);
     // Let the single vsync rAF renderAll() pass draw once per frame (zero double-draw stutter!)
   }
 
@@ -525,7 +1372,7 @@ export class PaperShaderEngine {
     const gl = inst.gl;
     if (!gl || gl.isContextLost()) return null;
     const rawFrag = FRAG_SHADERS[type] || FRAG_SHADERS['fluted-glass'];
-    // Inject live custom color tint uniform cleanly across all 8 WebGL2 shaders
+    // Inject live custom color tint uniform cleanly across all 17 WebGL2 shaders
     const fragSrc = rawFrag
       .replace(
         'uniform float u_intensity;',
@@ -585,7 +1432,7 @@ export class PaperShaderEngine {
 
   #renderInstance(inst, tSec) {
     const { canvas } = inst;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min((typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1, 2);
     const cw = Math.max(64, Math.round((inst.cssW || 260) * dpr));
     const ch = Math.max(64, Math.round((inst.cssH || 180) * dpr));
     if (canvas.width !== cw || canvas.height !== ch) {
@@ -593,10 +1440,20 @@ export class PaperShaderEngine {
       canvas.height = ch;
     }
 
+    this.#drawInstance(inst, cw, ch, tSec);
+  }
+
+  #drawInstance(inst, cw, ch, tSec) {
     if (inst.useWebGL && inst.gl && !inst.gl.isContextLost()) {
       const gl = inst.gl;
       const rec = this.#compileProgram(inst, inst.type);
       if (!rec) return;
+      if (inst.shared) {
+        const surface = inst.shared.canvas;
+        // Only ever grows: resizing reallocates, and canvases of different sizes take turns every frame
+        if (surface.width < cw) surface.width = cw;
+        if (surface.height < ch) surface.height = ch;
+      }
       gl.viewport(0, 0, cw, ch);
       gl.useProgram(rec.prog);
       gl.uniform2f(rec.u_res, cw, ch);
@@ -607,6 +1464,7 @@ export class PaperShaderEngine {
       if (rec.u_tint) gl.uniform3f(rec.u_tint, inst.tintRgb[0], inst.tintRgb[1], inst.tintRgb[2]);
       if (rec.u_tintMix) gl.uniform1f(rec.u_tintMix, inst.tintMix);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (inst.shared) inst.ctx2d.drawImage(inst.shared.canvas, 0, inst.shared.canvas.height - ch, cw, ch, 0, 0, cw, ch);
       return;
     }
 
