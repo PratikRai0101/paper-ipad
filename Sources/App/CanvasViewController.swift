@@ -1211,7 +1211,15 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             default:
                 break
             }
-            return try await forwardToWebEngine(name, sessionId: sessionId, args: args, argsJSON: argsJSON)
+            try checkFileIsOpen(args)
+            var forwardedArgs = args
+            var forwardedJSON = argsJSON
+            if name == "get_basic_info", forwardedArgs["fileId"] == nil,
+               let currentProjectName, let openId = projectStore.fileId(forProject: currentProjectName) {
+                forwardedArgs["fileId"] = openId
+                forwardedJSON = Self.json(forwardedArgs)
+            }
+            return try await forwardToWebEngine(name, sessionId: sessionId, args: forwardedArgs, argsJSON: forwardedJSON)
         } catch {
             return Self.toolError(Self.describe(error))
         }
@@ -1747,24 +1755,21 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     }
 
     /// Node IDs on a page with their export settings, or every artboard with none when no node has any.
-    /// Settings come from the bridge's optional `mcpGetNodesWithExports(pageId)`, which returns `{nodeId: [{format, scale, ...}]}`.
+    /// Like the WebEngine's own export, reads `data-export` layers with their `data-export-format` and `data-export-scale`.
     private func nodesWithExports(pageId: String?, artboardsOnly: Bool = false) async throws -> [String: Any] {
         guard await waitForWebEngine() else { throw ToolError("Canvas not ready. Try again in a moment.") }
         let result = try await callJS("""
-        const app = window.__paperApp, bridge = window.__paperBridge;
+        const app = window.__paperApp;
         if (!app) return JSON.stringify({ error: 'Canvas not ready. Try again in a moment.' });
         const id = pageId || app.activePage;
         const page = app.document.getPage(id);
         if (!page || page.divider) return JSON.stringify({ error: `Page not found: ${id}` });
-        if (!artboardsOnly && typeof bridge?.mcpGetNodesWithExports === 'function') {
-          let nodes = await bridge.mcpGetNodesWithExports(id);
-          if (typeof nodes === 'string') nodes = JSON.parse(nodes);
-          if (nodes && Object.keys(nodes).length) return JSON.stringify({ nodes });
-        }
         const copy = document.createElement('template');
         copy.innerHTML = app.pageHtml(id);
-        const boards = [...copy.content.querySelectorAll('.paper-artboard[data-node-id]')];
-        return JSON.stringify({ nodes: Object.fromEntries(boards.map((el) => [el.dataset.nodeId, []])) });
+        const marked = artboardsOnly ? [] : [...copy.content.querySelectorAll('[data-export][data-node-id]')];
+        const found = marked.length ? marked : [...copy.content.querySelectorAll('.paper-artboard[data-node-id]')];
+        const settings = ({ dataset: { exportFormat: format, exportScale: scale } }) => (format || scale ? [{ ...(format && { format }), ...(scale && { scale }) }] : []);
+        return JSON.stringify({ nodes: Object.fromEntries(found.map((el) => [el.dataset.nodeId, marked.length ? settings(el) : []])) });
         """, ["pageId": pageId ?? "", "artboardsOnly": artboardsOnly])
         guard let info = (result as? String).flatMap(Self.object) else { throw ToolError("Canvas not ready.") }
         if let message = info["error"] as? String { throw ToolError(message) }
