@@ -382,8 +382,8 @@ Components are reusable JSX modules registered in the document. Every rendered i
 - Prop slots (a JSX or string prop matching a slot name) are also supported.
 
 ## Editing instances
-- Use \`update_props\` with a nodeId/instanceId and a props object to change props without rewriting the template.
-- Use \`reset_overrides\` to clear per-instance overrides and return to component defaults.
+- Use \`update_props\` with \`updates: [{ nodeIds: [...], props: {...}, resetProps?: [...] }]\` to change or reset props without rewriting the template.
+- Use \`reset_overrides\` with \`nodeIds: [...]\` to clear per-instance overrides and return to component defaults.
 - Use \`get_jsx_component\` / \`export_jsx_component\` to inspect the template source.
 - Use \`set_component_link\` to associate a component with a linked resource/node.`;
 

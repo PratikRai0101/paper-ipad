@@ -7,11 +7,11 @@ import {
   INSTANCE, asArtboard, copyLayer, drawInstance, ensureIds, instanceProps, isLayer, layerToJsx, nodeSelector, ownProps, recordOverrides,
   redrawInstance, safeFragment, shaderSettings, slotIsCustom, writeShaderDataset
 } from './components.js';
-import { camel, cssColor, serializeCode, styleDeclarations } from './codegen.js';
+import { camel, serializeCode, styleDeclarations } from './codegen.js';
 import { exportScale, layerToSvg, rasterize } from './exporter.js';
 import { fillLayers } from './fills.js';
 import { jsxToSafeHtml } from './jsx-parser.js';
-import { createMcpDispatcher } from './mcp-registry.js';
+import { createMcpDispatcher, validateToolCall } from './mcp-registry.js';
 import { applyStyles, cssProperty, detachToken, invalidStyles, unmarkWorking } from './scene.js';
 
 const READ_ONLY = new Set([
@@ -78,6 +78,21 @@ const isArtboard = (el) => el.classList.contains('paper-artboard');
 const layers = (el) => [...el.children].filter(isLayer);
 const fileName = (text) => String(text || 'layer').replace(/[^\w .-]+/g, '-').trim().slice(0, 60) || 'layer';
 
+/** The part of a region that lies on a layer of this size */
+function regionInside({ x, y, width, height }, layer) {
+  const inside = { x, y, width: Math.min(width, layer.width - x), height: Math.min(height, layer.height - y) };
+  if (inside.width <= 0 || inside.height <= 0) throw new Error(`That region is outside the node, which is ${layer.width} × ${layer.height} px.`);
+  return inside;
+}
+
+function cropSvg(drawing, region) {
+  if (!region) return drawing;
+  const { x, y, width, height } = region;
+  const size = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${width} ${height}">`;
+  const svg = drawing.svg.replace(/^<svg[^>]*>/, size).replace('<foreignObject width="100%" height="100%">', `<foreignObject width="${drawing.width}" height="${drawing.height}">`);
+  return { svg, width, height };
+}
+
 export class McpAdapter {
   constructor(app) {
     this.app = app;
@@ -98,6 +113,8 @@ export class McpAdapter {
       try { args = args.trim() ? JSON.parse(args) : {}; } catch { return errorResult('Arguments are not valid JSON.'); }
     }
     if (!args || typeof args !== 'object' || Array.isArray(args)) return errorResult('Arguments must be a JSON object.');
+    const problem = name === 'get_screenshot' ? validateToolCall(name, args) : null;
+    if (problem) return errorResult(problem);
     if (name === 'export' || name === 'get_screenshot') return this.#runExport(name, args);
     const { app } = this;
     const edits = !READ_ONLY.has(name);
@@ -175,32 +192,7 @@ export class McpAdapter {
       const comp = doc.getComponent(args.id || args.componentId || args.name || args.jsx?.match(/(?:function|const|let|var)\s+([A-Z][\w$]*)/)?.[1]);
       this.redraws = comp ? this.#collectInstances() : [];
     }
-    if (name === 'create_page') {
-      if (args.divider && args.activate) throw new Error('A divider has no canvas, so it can\'t be the active page.');
-      return { ...args, html: this.#pageHtml(args.html), background: this.#pageColor(args.background) };
-    }
-    if (name === 'update_pages') {
-      const key = Array.isArray(args.updates) ? 'updates' : 'pages';
-      return !Array.isArray(args[key]) ? args : {
-        ...args,
-        [key]: args[key].map((update) => {
-          if (!update || typeof update !== 'object') return update;
-          const page = doc.getPage(update.id ?? update.pageId);
-          if (update.divider && page && !page.divider && (page.id === doc.activePageId || page.html.trim())) {
-            throw new Error(`"${page.title}" is ${page.id === doc.activePageId ? 'the active page' : 'not empty'}, so it can't become a divider.`);
-          }
-          return { ...update, ...('html' in update && { html: this.#pageHtml(update.html) }), ...('background' in update && { background: this.#pageColor(update.background) }) };
-        })
-      };
-    }
     return args;
-  }
-
-  #pageColor(value) {
-    if (value == null || value === '') return null;
-    const hex = CSS.supports('color', String(value)) && cssColor(this.#computedColor(value));
-    if (!hex) throw new Error(`"${value}" is not a color a page can use.`);
-    return hex.slice(0, 7).toUpperCase();
   }
 
   #computedColor(value) {
@@ -210,15 +202,6 @@ export class McpAdapter {
     const color = getComputedStyle(probe).color;
     probe.remove();
     return color;
-  }
-
-  /** Pages hold artboards, so anything else an agent writes gets one around it */
-  #pageHtml(html) {
-    if (!html || !String(html).trim()) return '';
-    const fragment = this.#fragment(jsxToSafeHtml(html, { components: this.document.listComponents(), slotMarkers: true }));
-    const host = document.createElement('div');
-    host.appendChild(this.#newArtboard(host, { name: 'Artboard' }, fragment));
-    return host.innerHTML;
   }
 
   #applyTokens() {
@@ -869,6 +852,14 @@ export class McpAdapter {
         if (wasArtboard && added.length === 1) {
           asArtboard(added[0], { name: name || added[0].dataset.label || prevLabel || 'Artboard', x: parseFloat(prevLeft) || 60, y: parseFloat(prevTop) || 60 });
           found.replaceWith(added[0]);
+        } else if (wasArtboard) {
+          // Pages hold artboards, so several layers get a new one around them, where the old one was
+          const { width, height } = found.style;
+          const board = this.#newArtboard(parent, { name: name || prevLabel || 'Artboard', x: parseFloat(prevLeft) || 60, y: parseFloat(prevTop) || 60 }, fragment);
+          Object.assign(board.style, { ...(width && { width }), ...(height && { height }) });
+          found.replaceWith(board);
+          this.#touch(parent);
+          return { ok: true, replacedNodeId: targetNodeId, nodeId: board.dataset.nodeId, nodeIds: [board.dataset.nodeId], pageId };
         } else {
           found.replaceWith(fragment);
         }
@@ -1270,7 +1261,7 @@ export class McpAdapter {
   #exportJobs(name, args) {
     if (name === 'get_screenshot') {
       const [el] = args.nodeId ? this.#targets(args) : [this.app.scene.selectedEl?.closest('.paper-artboard') || this.#targets(args, false)[0]];
-      return [{ el, format: args.format || 'png', scale: args.scale || 1 }];
+      return [{ el, format: args.format || 'png', scale: args.scale || 1, region: args.region }];
     }
     if (args.nodes === 'nodes-with-exports-only') {
       const root = this.#root(args.pageId);
@@ -1293,12 +1284,13 @@ export class McpAdapter {
         const format = String(job.format).toLowerCase().replace('jpeg', 'jpg');
         const { el } = job;
         const file = { nodeIds: [el.dataset.nodeId], format, width: el.offsetWidth, height: el.offsetHeight };
+        if (job.region) Object.assign(file, regionInside(job.region, file));
         const base = fileName(args.filename?.replace(/\.\w+$/, '') || el.dataset.label);
         if (format === 'pdf') throw new Error('PDFs are made on the iPad. Pass nodeIds, or use export_combined_pdf.');
         if (!TEXT_EXPORTS[format]) {
           if (!['png', 'jpg', 'webp'].includes(format)) throw new Error(`Can't export "${job.format}".`);
           exportScale(job.scale, file.width, file.height);
-          return { ...file, fileName: `${base}.${format}`, svg: this.layerSvg(el), scale: job.scale };
+          return { ...file, fileName: `${base}.${format}`, svg: cropSvg(this.layerSvg(el), job.region && file), scale: job.scale };
         }
         const [ext, mimeType] = TEXT_EXPORTS[format];
         const text = format === 'svg' ? this.layerSvg(el).svg : serializeCode(el, format === 'jsx' ? 'tailwind' : format);
