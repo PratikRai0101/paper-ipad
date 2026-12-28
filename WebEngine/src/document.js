@@ -26,6 +26,16 @@ const TOKEN_TYPE_GROUPS = Object.freeze({
 const isPlainObject = (value) =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+const RESERVED_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Ids become object keys in a saved project, where these names already mean something */
+export const isReservedId = (id) => typeof id === 'string' && RESERVED_IDS.has(id.trim());
+
+function checkId(id, kind) {
+  if (isReservedId(id)) throw new Error(`"${id.trim()}" is a reserved name and can't be used as a ${kind} id.`);
+  return id;
+}
+
 function groupForType(type) {
   const key = String(type ?? '').trim();
   if (Object.prototype.hasOwnProperty.call(TOKEN_TYPE_GROUPS, key)) return TOKEN_TYPE_GROUPS[key];
@@ -105,12 +115,13 @@ function cloneThread(thread) {
 }
 
 function slugifyComponentName(name) {
-  return String(name ?? '')
+  const slug = String(name ?? '')
     .trim()
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
     .replace(/[^A-Za-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .toLowerCase() || 'component';
+  return isReservedId(slug) ? `${slug}-component` : slug;
 }
 
 function normalizeComponentProps(raw) {
@@ -206,6 +217,7 @@ export class PaperDocument {
     if (Array.isArray(opts.pages) && opts.pages.length) {
       for (const rawPage of opts.pages) {
         if (!isPlainObject(rawPage) || typeof rawPage.id !== 'string' || !rawPage.id) continue;
+        checkId(rawPage.id, 'page');
         this.pages.push({
           id: rawPage.id,
           title: typeof rawPage.title === 'string' && rawPage.title ? rawPage.title : rawPage.id,
@@ -261,14 +273,14 @@ export class PaperDocument {
   }
 
   createPage({ name, title, icon, divider = false, html = '', background = null, id = null } = {}) {
-    const pageId = typeof id === 'string' && id.trim() ? id.trim() : this._nextPageId();
+    const pageId = typeof id === 'string' && id.trim() ? checkId(id.trim(), 'page') : this._nextPageId();
     if (this.pages.some((p) => p.id === pageId)) throw new Error(`Page already exists: ${pageId}`);
     const page = {
       id: pageId,
       title: String(name ?? title ?? `Page ${this.pages.length + 1}`),
       icon: icon != null && icon !== '' ? String(icon) : null,
       divider: Boolean(divider),
-      html: typeof html === 'string' ? html : '',
+      html: typeof html === 'string' && !divider ? html : '',
       background: background != null && background !== '' ? String(background) : null
     };
     this.pages.push(page);
@@ -293,7 +305,7 @@ export class PaperDocument {
   setPageHtml(pageId, html) {
     const page = this.getPage(pageId);
     if (!page) return null;
-    page.html = typeof html === 'string' ? html : String(html ?? '');
+    page.html = page.divider ? '' : String(html ?? ''); // A divider is only a row in the list
     return page;
   }
 
@@ -314,11 +326,8 @@ export class PaperDocument {
       if ('background' in update) {
         page.background = update.background == null || update.background === '' ? null : String(update.background);
       }
-      if ('divider' in update) {
-        page.divider = Boolean(update.divider);
-        if (page.divider) page.html = '';
-      }
-      if ('html' in update) page.html = typeof update.html === 'string' ? update.html : String(update.html ?? '');
+      if ('divider' in update) page.divider = Boolean(update.divider);
+      if ('html' in update || page.divider) this.setPageHtml(page.id, update.html);
       updated.push(page);
     }
     return updated;
@@ -542,11 +551,12 @@ export class PaperDocument {
         }
         if (typeof raw.description === 'string') existing.description = raw.description;
         if (typeof raw.group === 'string' && raw.group.trim()) existing.group = raw.group.trim();
-        if (rawName && rawName !== existing.name && !rawCssVar) {
+        if (rawName && rawName !== existing.name) {
           // Allow an update identified by cssVar to rename its token name.
           if (this.tokens.some((token) => token !== existing && token.name === rawName)) {
             throw new Error(`Token already exists: ${rawName}`);
           }
+          for (const token of this.tokens) if (token.aliasOf === existing.name) token.aliasOf = rawName;
           existing.name = rawName;
         }
         if (rawCssVar && rawCssVar !== existing.cssVar) {
@@ -602,12 +612,12 @@ export class PaperDocument {
       created.push(token.name);
     }
 
-    if (deletedTokens.size) {
-      for (const token of this.tokens) {
-        if (token.aliasOf && deletedTokens.has(token)) {
-          // Aliases to deleted tokens are handled by _resolveAliases below.
-        }
-      }
+    // Whatever pointed at a deleted token keeps the value it had, unless that token was made again in the same call
+    const isTarget = (token, alias) => token.name === alias || token.cssVar === alias;
+    for (const token of this.tokens) {
+      if (!token.aliasOf || !token.value) continue;
+      const names = (other) => isTarget(other, token.aliasOf);
+      if ([...deletedTokens].some(names) && !this.tokens.some(names)) token.aliasOf = null;
     }
     try {
       this._resolveAliases();
@@ -700,7 +710,7 @@ export class PaperDocument {
 
   /* ───────────────────────────── components ───────────────────────────── */
 
-  _normalizeComponent(input, existing = null) {
+  _normalizeComponent(input, existing = null, saved = false) {
     if (!isPlainObject(input)) throw new TypeError('Component must be an object.');
     let rawJsx = input.jsx !== undefined ? input.jsx : (existing ? existing.jsx : undefined);
     if (typeof rawJsx !== 'string' || !rawJsx.trim()) throw new Error('Component jsx source is required.');
@@ -721,6 +731,7 @@ export class PaperDocument {
       || '';
     if (!name) throw new Error('Component name is required.');
 
+    if (!existing && !saved) checkId(input.id ?? input.componentId, 'component');
     const id = (typeof input.id === 'string' && input.id.trim())
       || (typeof input.componentId === 'string' && input.componentId.trim())
       || (existing && existing.id)
@@ -754,13 +765,14 @@ export class PaperDocument {
     return { id, name: String(name), jsx: jsxBody, props, slots, link };
   }
 
-  upsertComponent(input) {
+  /** `saved` is for components read from a file: those keep the id they have, whatever it is */
+  upsertComponent(input, { saved = false } = {}) {
     if (!isPlainObject(input)) throw new TypeError('upsertComponent expects a component object.');
     let existing = null;
     if (typeof input.id === 'string' && input.id.trim()) existing = this.getComponent(input.id.trim());
     else if (typeof input.componentId === 'string' && input.componentId.trim()) existing = this.getComponent(input.componentId.trim());
     if (!existing && typeof input.name === 'string' && input.name.trim()) existing = this.getComponent(input.name.trim());
-    const comp = this._normalizeComponent(input, existing);
+    const comp = this._normalizeComponent(input, existing, saved);
     if (!existing && this.components.has(comp.id)) {
       let suffix = 2;
       const base = comp.id;
@@ -807,6 +819,8 @@ export class PaperDocument {
     const part = String(partId ?? '').trim();
     if (!instance) throw new Error('instanceId is required to record an override.');
     if (!part) throw new Error('partId is required to record an override.');
+    checkId(instance, 'instance');
+    checkId(part, 'part');
     if (!isPlainObject(patch)) throw new TypeError('Override patch must be an object.');
     let parts = this.overrides.get(instance);
     if (!parts) {
@@ -821,9 +835,7 @@ export class PaperDocument {
   getOverrides(instanceId) {
     const parts = this.overrides.get(String(instanceId ?? ''));
     if (!parts) return null;
-    const out = {};
-    for (const [partId, patch] of parts) out[partId] = clonePlain(patch);
-    return out;
+    return Object.fromEntries([...parts].map(([partId, patch]) => [partId, clonePlain(patch)]));
   }
 
   resetOverrides(nodeId) {
@@ -983,17 +995,14 @@ export class PaperDocument {
 
   toJSON() {
     try { this._resolveAliases(); } catch { /* never fail a save on an unresolved alias */ }
-    const pages = {};
+    // Older files may hold ids like "__proto__". Object.fromEntries() keeps those, assigning them would lose the page.
+    const pages = Object.fromEntries(this.pages.map((page) => [page.id, typeof page.html === 'string' ? page.html : '']));
+    const pageColors = Object.fromEntries(this.pages.filter((page) => page.background != null && page.background !== '').map((page) => [page.id, page.background]));
     const pageMeta = [];
-    const pageColors = {};
     for (const page of this.pages) {
-      pages[page.id] = typeof page.html === 'string' ? page.html : '';
       const meta = { id: page.id, title: page.title ?? page.id };
       if (page.icon != null && page.icon !== '') meta.icon = page.icon;
       if (page.divider) meta.divider = true;
-      if (page.background != null && page.background !== '') {
-        pageColors[page.id] = page.background;
-      }
       pageMeta.push(meta);
     }
     const tokens = this.tokens.map((token) => {
@@ -1023,12 +1032,8 @@ export class PaperDocument {
       json.components = [...this.components.values()].map(cloneComponent);
     }
     if (this.overrides.size) {
-      const overrides = {};
-      for (const [instanceId, parts] of this.overrides) {
-        const partObj = {};
-        for (const [partId, patch] of parts) partObj[partId] = clonePlain(patch);
-        if (Object.keys(partObj).length) overrides[instanceId] = partObj;
-      }
+      const overrides = Object.fromEntries([...this.overrides.keys()].map((id) => [id, this.getOverrides(id)])
+        .filter(([, parts]) => Object.keys(parts).length));
       if (Object.keys(overrides).length) json.componentOverrides = overrides;
     }
     if (this.commentThreads.size) {
@@ -1153,13 +1158,13 @@ export class PaperDocument {
     if (Array.isArray(rawComponents)) {
       for (const comp of rawComponents) {
         if (!isPlainObject(comp)) continue;
-        try { doc.upsertComponent(comp); } catch { /* skip malformed saved components */ }
+        try { doc.upsertComponent(comp, { saved: true }); } catch { /* skip malformed saved components */ }
       }
     } else if (isPlainObject(rawComponents)) {
       for (const [key, value] of Object.entries(rawComponents)) {
         try {
-          if (typeof value === 'string') doc.upsertComponent({ id: key, jsx: value });
-          else if (isPlainObject(value)) doc.upsertComponent({ ...value, id: value.id || key });
+          if (typeof value === 'string') doc.upsertComponent({ id: key, jsx: value }, { saved: true });
+          else if (isPlainObject(value)) doc.upsertComponent({ ...value, id: value.id || key }, { saved: true });
         } catch { /* skip malformed saved components */ }
       }
     }

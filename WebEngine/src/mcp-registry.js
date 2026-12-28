@@ -40,7 +40,7 @@
  */
 
 import { escapeHtml } from './codegen.js';
-import { PaperDocument } from './document.js';
+import { isReservedId, PaperDocument } from './document.js';
 import { getGuide, GUIDE_TOPICS } from './guides.js';
 import { jsxToSafeHtml, parseJsxToAst, parseJsxComponentModule, SHADER_IDS } from './jsx-parser.js';
 
@@ -197,7 +197,7 @@ export const CANONICAL_TOOLS = [
       offsetX: N('Relative horizontal offset.'), offsetY: N('Relative vertical offset.')
     }, [])),
   tool('finish_working_on_nodes',
-    'Finish a batch of edits: clears all tracked working nodes for this session.',
+    'Finish a batch of edits: clears the tracked working nodes of this session, or only the given nodeIds.',
     schema({
       nodeIds: A('Optional subset of nodeIds being finished.', S('Node id.'))
     }, [])),
@@ -240,8 +240,8 @@ export const CANONICAL_TOOLS = [
     'Reset recorded overrides for a component instance (or part) nodeId.',
     schema({
       nodeId: S('Instance nodeId or part nodeId whose overrides reset.'),
-      instanceId: S('Alias for nodeId.')
-    }, ['nodeId'])),
+      instanceId: S('Alias for nodeId. One of the two is required.')
+    }, [])),
   tool('set_component_link',
     'Associate or clear a link reference on a registered component.',
     schema({
@@ -324,7 +324,7 @@ export const CANONICAL_TOOLS = [
       tokens: A('Tokens to create.', O('Token: { name, cssVar?, type, value, description?, aliasOf? }.'))
     }, ['tokens'])),
   tool('set_tokens',
-    'Update, alias, or delete design tokens. A null/empty value deletes the token.',
+    'Update, rename, alias, or delete design tokens. A null/empty value deletes the token. A cssVar with a new name renames it.',
     schema({
       updates: A('Token updates/deletions.', O('Token update; value null/"" deletes.')),
       tokens: A('Alias for updates.', O('Token update.'))
@@ -488,6 +488,17 @@ function matchesSchemaType(typeSpec, value) {
   return false;
 }
 
+const ID_KEYS = ['id', 'nodeId', 'parentId', 'targetParentId', 'pageId', 'componentId', 'instanceId'];
+const ID_LIST_KEYS = ['nodeIds', 'pageIds', 'order', 'removeDividerIds'];
+
+/** The first id in `args` that is a reserved object key, which a saved project couldn't hold reliably */
+function findReservedId(args) {
+  const entries = [args, ...[args.updates, args.pages].filter(Array.isArray).flat().filter(isPlainObject)];
+  const ids = entries.flatMap((entry) => ID_KEYS.map((key) => entry[key]));
+  for (const key of ID_LIST_KEYS) if (Array.isArray(args[key])) ids.push(...args[key]);
+  return ids.find(isReservedId);
+}
+
 function validateToolArguments(toolDef, rawArgs) {
   const args = rawArgs === undefined || rawArgs === null ? {} : rawArgs;
   if (typeof args !== 'object' || Array.isArray(args)) return 'Arguments must be a JSON object.';
@@ -518,6 +529,8 @@ function validateToolArguments(toolDef, rawArgs) {
       return `Argument "${key}" must be one of: ${spec.enum.join(', ')}.`;
     }
   }
+  const reserved = findReservedId(args);
+  if (reserved !== undefined) return `"${String(reserved).trim()}" is a reserved name and can't be used as an id.`;
   return null;
 }
 
@@ -806,6 +819,7 @@ export function createMcpDispatcher(adapter = {}) {
     const pageId = args.pageId || doc.activePageId;
     const page = doc.getPage(pageId);
     if (!page) throw new Error(`Unknown page: ${pageId}`);
+    if (page.divider) throw new Error(`"${page.title}" is a divider, not a page.`);
     const id = nonEmptyString(args.id) ? args.id.trim()
       : (nonEmptyString(args.nodeId) ? args.nodeId.trim() : nextLocalId(state, 'mcp'));
     const name = nonEmptyString(args.name) ? args.name.trim() : 'MCP Artboard';
@@ -1317,18 +1331,20 @@ export function createMcpDispatcher(adapter = {}) {
     }
 
     if (name === 'finish_working_on_nodes') {
-      const finished = [...state.workingNodes];
+      const only = Array.isArray(args.nodeIds) ? new Set(normalizeNodeIds(args)) : null;
+      const finished = [...state.workingNodes].filter((id) => !only || only.has(id));
+      const clearFinished = () => finished.forEach((id) => state.workingNodes.delete(id));
       const hook = getHook(adapter, ['finishWorkingOnNodes', 'finish_working_on_nodes']);
       if (hook) {
         const result = invokeHook(hook, { ...args, nodeIds: finished }, sessionId);
         const failure = mutationFailure(result);
         if (failure) return fail(failure);
         if (result && typeof result === 'object' && result.ok === true) {
-          state.workingNodes.clear();
+          clearFinished();
           return okResult({ ...result, finished, count: finished.length });
         }
       }
-      state.workingNodes.clear();
+      clearFinished();
       return okResult({ ok: true, finished, count: finished.length });
     }
 
@@ -1453,8 +1469,10 @@ export function createMcpDispatcher(adapter = {}) {
       }
       if (!comp) return fail(`Component not found: ${identifier}`);
       if (args.format === 'module') {
-        const propNames = Object.keys(comp.props || {});
-        const param = propNames.length ? `{ ${propNames.join(', ')} }` : '';
+        const params = Object.entries(comp.props || {})
+          .filter(([key]) => /^[A-Za-z_$][\w$]*$/.test(key)) // Anything else can't be destructured, or used in the template
+          .map(([key, value]) => (value === undefined ? key : `${key} = ${JSON.stringify(value)}`));
+        const param = params.length ? `{ ${params.join(', ')} }` : '';
         return okResult(`export function ${comp.name}(${param}) {\n  return (\n    ${comp.jsx}\n  );\n}`);
       }
       return okResult(comp.jsx);
@@ -1487,7 +1505,8 @@ export function createMcpDispatcher(adapter = {}) {
     }
 
     if (name === 'reset_overrides') {
-      const nodeId = args.nodeId.trim();
+      const nodeId = [args.nodeId, args.instanceId].find(nonEmptyString)?.trim();
+      if (!nodeId) return fail('reset_overrides requires nodeId or instanceId.');
       const hadOverrides = doc.resetOverrides(nodeId);
       const hook = getHook(adapter, ['resetOverrides', 'reset_overrides']);
       if (hook) {

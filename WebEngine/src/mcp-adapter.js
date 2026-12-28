@@ -4,7 +4,7 @@
  * Tools reach every page: pages that aren't on screen are opened in a hidden host for the length of one call.
  */
 import {
-  INSTANCE, asArtboard, copyLayer, drawInstance, ensureIds, instanceProps, isLayer, layerToJsx, nodeSelector, recordOverrides,
+  INSTANCE, asArtboard, copyLayer, drawInstance, ensureIds, instanceProps, isLayer, layerToJsx, nodeSelector, ownProps, recordOverrides,
   redrawInstance, safeFragment, shaderSettings, slotIsCustom, writeShaderDataset
 } from './components.js';
 import { camel, cssColor, serializeCode, styleDeclarations } from './codegen.js';
@@ -128,8 +128,10 @@ export class McpAdapter {
   #prepare(name, args) {
     const doc = this.document;
     if (name === 'reset_overrides') {
-      const instance = this.#find(args.nodeId).el.closest(INSTANCE);
-      if (!instance) throw new Error(`${args.nodeId} is not part of a component instance.`);
+      const nodeId = [args.nodeId, args.instanceId].find((id) => typeof id === 'string' && id.trim());
+      if (!nodeId) throw new Error('reset_overrides requires nodeId or instanceId.');
+      const instance = this.#find(nodeId).el.closest(INSTANCE);
+      if (!instance) throw new Error(`${nodeId} is not part of a component instance.`);
       recordOverrides(this.app.scene, doc, instance);
     }
     if (name === 'write_jsx_component') {
@@ -448,7 +450,7 @@ export class McpAdapter {
     fragment.querySelectorAll(INSTANCE).forEach((el) => {
       const comp = this.document.getComponent(el.dataset.componentRef);
       if (comp) el.dataset.label = comp.name;
-      else ['data-component-ref', 'data-props', 'data-component'].forEach((name) => el.removeAttribute(name));
+      else ['data-component-ref', 'data-props', 'data-own-props', 'data-component'].forEach((name) => el.removeAttribute(name));
     });
     ensureIds(fragment, { label: true });
     return fragment;
@@ -688,9 +690,7 @@ export class McpAdapter {
       if (pageId !== this.app.activePage && !this.hosts.has(pageId) && !this.app.pageHtml(pageId).includes('data-component-ref')) return [];
       return this.#topInstances(this.#root(pageId)).map((el) => {
         recordOverrides(this.app.scene, this.document, el);
-        const defaults = this.document.getComponent(el.dataset.componentRef).props || {};
-        const own = Object.entries(instanceProps(el)).filter(([key, value]) => JSON.stringify(defaults[key]) !== JSON.stringify(value));
-        return { id: el.dataset.nodeId, props: Object.fromEntries(own) };
+        return { id: el.dataset.nodeId, props: ownProps(el, this.document.getComponent(el.dataset.componentRef)) };
       });
     });
   }
@@ -734,7 +734,7 @@ export class McpAdapter {
     const known = (key) => key in (comp.props || {}) || new RegExp(`\\b${key.replace(/[^\w$]/g, '')}\\b`).test(comp.jsx);
     const unknown = Object.keys(props).filter((key) => !known(key));
     if (unknown.length) throw new Error(`${comp.name} has no "${unknown.join('", "')}". Its props: ${Object.keys(comp.props || {}).join(', ') || 'none'}`);
-    const next = { ...instanceProps(instance), ...props };
+    const next = { ...ownProps(instance, comp), ...props };
     for (const key of Object.keys(next)) if (next[key] === null) delete next[key];
     recordOverrides(this.app.scene, this.document, instance);
     const el = redrawInstance(this.app.scene, this.document, instance, next);

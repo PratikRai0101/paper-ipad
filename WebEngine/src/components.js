@@ -9,7 +9,7 @@ import { SHADER_CATALOG, SHADER_TYPES } from './shaders/gl-engine.js';
 
 const APP_CLASSES = ['paper-artboard', 'mcp-working', 'comment-pin', 'ab-label', 'animating-bp'];
 const ROOT_PLACEMENT = ['left', 'top', 'position', 'z-index'];
-const COMPARED_ATTRS = ['src', 'href', 'alt', 'placeholder', 'value', 'data-props', 'data-shader', 'data-shader-angle', 'data-shader-tilt', 'data-shader-speed', 'data-shader-tint', 'data-shader-intensity', 'data-shader-scale'];
+const COMPARED_ATTRS = ['src', 'href', 'alt', 'placeholder', 'value', 'data-props', 'data-own-props', 'data-shader', 'data-shader-angle', 'data-shader-tilt', 'data-shader-speed', 'data-shader-tint', 'data-shader-intensity', 'data-shader-scale'];
 
 export const INSTANCE = '[data-component-ref]';
 export const nodeSelector = (id) => `[data-node-id="${CSS.escape(String(id))}"]`;
@@ -20,6 +20,15 @@ const directText = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).ma
 
 export function instanceProps(el) {
   try { return JSON.parse(el.dataset.props || '{}') || {}; } catch { return {}; }
+}
+
+/** Only the props passed to this instance. Instances saved before these were stored count whatever differs from the defaults. */
+export function ownProps(el, comp) {
+  try {
+    const own = JSON.parse(el.dataset.ownProps);
+    if (own && typeof own === 'object') return own;
+  } catch { /* not stored */ }
+  return Object.fromEntries(Object.entries(instanceProps(el)).filter(([key, value]) => JSON.stringify(comp?.props?.[key]) !== JSON.stringify(value)));
 }
 
 const number = (value, min, max) => (value != null && value !== '' && Number.isFinite(Number(value)) ? Math.max(min, Math.min(max, Number(value))) : null);
@@ -154,7 +163,8 @@ function diffPart(now, fresh, isRoot) {
   if (Object.keys(styles).length) patch.styles = styles;
   const attrs = {};
   for (const name of COMPARED_ATTRS) {
-    if (isRoot && name === 'data-props') continue;
+    if (isRoot && (name === 'data-props' || name === 'data-own-props')) continue;
+    if (name === 'data-own-props' && !now.hasAttribute(name)) continue; // Saved before these were stored
     if (now.getAttribute(name) !== fresh.getAttribute(name)) attrs[name] = now.getAttribute(name);
   }
   if (Object.keys(attrs).length) patch.attrs = attrs;
@@ -207,6 +217,7 @@ function applyPatch(scene, el, patch) {
     if (value == null) el.removeAttribute(name);
     else el.setAttribute(name, value);
   }
+  if (patch.attrs?.['data-props'] != null && !('data-own-props' in patch.attrs)) el.removeAttribute('data-own-props'); // An older override
   if (patch.html != null) {
     const label = el.querySelector(':scope > .ab-label');
     el.innerHTML = scene.sanitizeSavedHtml(patch.html) ?? '';
@@ -218,13 +229,13 @@ function applyPatch(scene, el, patch) {
 }
 
 /**
- * Draws an instance again with `props`, keeping its place, its layer ids, what was put in its slots, and the overrides
+ * Draws an instance again with `props` (by default the ones it was given), keeping its place, its layer ids, what was put in its slots, and the overrides
  * recorded in the document. Call recordOverrides() first, while the component is still the one the instance was drawn from.
  */
-export function redrawInstance(scene, doc, instance, props = instanceProps(instance)) {
+export function redrawInstance(scene, doc, instance, props = null) {
   const comp = doc.getComponent(instance.dataset.componentRef);
   if (!comp) throw new Error(`The component "${instance.dataset.componentRef}" is no longer in this project.`);
-  const fresh = drawInstance(scene, doc, comp, props);
+  const fresh = drawInstance(scene, doc, comp, props || ownProps(instance, comp));
   const mine = customSlots.get(instance) || new Set();
   zip(instance, fresh, (now, next) => {
     if (now.dataset.nodeId) next.dataset.nodeId = now.dataset.nodeId;
@@ -303,8 +314,8 @@ export function layerToJsx(el, { doc = null, scene = null, template = false, pro
 
   const comp = depth || !template ? doc?.getComponent(el.dataset?.componentRef || '') : null;
   if (comp && /^[A-Z][\w$]*$/.test(comp.name) && !recordOverrides(scene, doc, el)) {
-    for (const [key, value] of Object.entries(instanceProps(el))) {
-      if (JSON.stringify(comp.props?.[key]) !== JSON.stringify(value)) attrs.push(typeof value === 'string' && !/["\\\n{}<>&]/.test(value) ? `${key}="${value}"` : `${key}={${JSON.stringify(value)}}`);
+    for (const [key, value] of Object.entries(ownProps(el, comp))) {
+      attrs.push(typeof value === 'string' && !/["\\\n{}<>&]/.test(value) ? `${key}="${value}"` : `${key}={${JSON.stringify(value)}}`);
     }
     const slots = [...el.querySelectorAll('[data-slot]')].filter((slot) => slot.closest(INSTANCE) === el && customSlots.get(el)?.has(slot.dataset.slot));
     const inner = slots.flatMap((slot) => parts(slot).map((child) => layerToJsx(child, next).replace(/^(\s*<[\w.]+)/, slot.dataset.slot === 'default' ? '$1' : `$1 slot="${slot.dataset.slot}"`)));
@@ -320,7 +331,7 @@ export function layerToJsx(el, { doc = null, scene = null, template = false, pro
     const classes = [...el.classList].filter((name) => !APP_CLASSES.includes(name));
     if (classes.length) attrs.push(`className="${classes.join(' ').replace(/"/g, '&quot;')}"`);
     for (const { name, value } of el.attributes) {
-      if (/^(on|class$|style$|xmlns|data-(node-id|component|component-ref|props)$|contenteditable$|spellcheck$)/i.test(name)) continue;
+      if (/^(on|class$|style$|xmlns|data-(node-id|component|component-ref|props|own-props)$|contenteditable$|spellcheck$)/i.test(name)) continue;
       if (name === 'data-label' && !template) continue;
       const jsxName = /^(data|aria)-/.test(name) ? name : name === 'for' ? 'htmlFor' : /[-:]/.test(name) ? camel(name) : name;
       attrs.push(/["&{}<>\n]/.test(value) ? `${jsxName}={${JSON.stringify(value)}}` : `${jsxName}="${value}"`);
