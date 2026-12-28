@@ -73,13 +73,21 @@ async function initialize(message) {
 }
 
 async function relay(message) {
+  // The session ID is unset while reconnecting, so a request sent now would go out without one.
+  // A new handshake doesn't depend on the old one, so it goes ahead even if that failed.
+  if (reconnecting) await (message.method === 'initialize' ? reconnecting.catch(() => {}) : reconnecting);
   if (message.method === 'initialize') return initialize(message);
   const usedSession = sessionId;
   let res = await post(message);
   if (res.status === 404 && usedSession && initializeMessage) {
     await res.body?.cancel();
     if (sessionId === usedSession) {
-      reconnecting ??= initialize(initializeMessage).finally(() => { reconnecting = null; });
+      reconnecting ??= initialize(initializeMessage)
+        .catch((err) => {
+          sessionId = usedSession; // Still unknown to the iPad, so the next request tries to reconnect again
+          throw err;
+        })
+        .finally(() => { reconnecting = null; });
     }
     await reconnecting;
     res = await post(message);
