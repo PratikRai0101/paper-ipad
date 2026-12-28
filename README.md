@@ -53,7 +53,7 @@ This prototype splits the work into three layers. Real HTML, CSS, and WebGL2 sta
     <td width="50%"><img src="docs/screenshots/universal-mcp.png" alt="Connect MCP popover showing the iPad LAN endpoint, per-session Bearer token, and JSON configuration for coding agents" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>Eight zero-dependency WebGL2 shaders</strong><br /><sub>Steered live with Apple Pencil 2 tilt and rotation in Dark Mode</sub></td>
+    <td align="center"><strong>17 zero-dependency WebGL2 shaders</strong><br /><sub>Steered live with Apple Pencil 2 tilt and rotation in Dark Mode</sub></td>
     <td align="center"><strong>On-device Paper MCP over local Wi-Fi</strong><br /><sub>Authenticated Streamable HTTP server running on port 4318</sub></td>
   </tr>
 </table>
@@ -82,7 +82,7 @@ This prototype splits the work into three layers. Real HTML, CSS, and WebGL2 sta
 
 ### Live shaders and local-first files
 
-- Ships eight raw GLSL 300 es shaders: `FlutedGlass`, `LiquidMetal`, `MeshGradient`, `HalftoneDither`, `GrainGradient`, `HalftoneCMYK`, `GodRays`, and `PaperTexture`
+- Ships 17 raw GLSL 300 es shaders: `FlutedGlass`, `LiquidMetal`, `MeshGradient`, `HalftoneDither`, `GrainGradient`, `HalftoneCMYK`, `GodRays`, `PaperTexture`, `DotOrbit`, `DotGrid`, `Warp`, `Spiral`, `Water`, `PerlinNoise`, `Voronoi`, `NeuroNoise`, and `Metaballs`
 - Controls shader animation speed and color tint live, culls off-screen canvases with `IntersectionObserver`, and recovers from WebGL context loss
 - Imports photos through `PHPickerViewController`, pastes sanitized HTML and SVG from the clipboard (preserving SVG IDs for gradients, clips, and masks), and shares frameless PNG snapshots or `.html` files through the system Share Sheet
 - Captures real `WKWebView` canvas thumbnails for saved projects on Projects Home
@@ -120,7 +120,9 @@ For OpenCode, place the same `url` and `headers` block under a top-level `"mcp"`
 | `paper_get_selection` | Returns the currently selected, force-drilled, or hovered node, computed styles, and live Pencil hover telemetry |
 | `paper_write_html` | Inserts or updates a sanitized HTML/CSS artboard on the canvas |
 | `paper_update_styles` | Applies inline CSS property updates to an explicit `nodeId` |
-| `paper_apply_shader` | Attaches any of the eight WebGL2 shaders with custom angle and tilt to an explicit `nodeId` |
+| `paper_apply_shader` | Attaches any of the 17 WebGL2 shaders with custom angle and tilt to an explicit `nodeId` |
+
+The server also offers Paper's 49 canonical tools, such as `get_basic_info`, `write_jsx`, `update_styles`, and `export`. Call `get_guide` first to learn how they fit together.
 
 The embedded server validates `Host` and `Origin` headers to block DNS rebinding, enforces Bearer authentication and body limits before buffering payloads, and strips `<script>` and `<style>` tags, inline event handlers, and unsafe URLs before HTML reaches the canvas, while keeping inline CSS on the artboard.
 
@@ -145,7 +147,7 @@ Apple Pencil 2 / Touch / Wi-Fi LAN
   │
   └─ Plane 1 · Zero-Dependency WebEngine (WebEngine/ via paper-app://)
        HTML/CSS Flexbox DOM · CSS @container breakpoints
-       8 raw GLSL 300 es WebGL2 shaders · Sketch-to-DOM · Code serializer
+       17 raw GLSL 300 es WebGL2 shaders · Sketch-to-DOM · Code serializer
 ```
 
 | Layer | Frameworks and role |
@@ -182,17 +184,20 @@ python3 -m http.server 8080 --directory WebEngine
 
 ## Tests
 
-CI runs all four suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-15`):
+CI runs all of these suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-15`):
 
 ```bash
-# Codegen, OKLCH, URL sanitizer, and JSX unit tests
-node --test tests/engine.test.mjs
+# Codegen, sanitizer, shader catalog, and MCP registry unit tests
+node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs
 
 # End-to-end save, rename, agent-edit, shader, and SVG flows in headless Chrome
 node --test tests/project-flow.test.mjs
 
 # Inspector, tokens, paste, shortcuts, gestures, and code export in headless Chrome
 node --test tests/editor-flow.test.mjs
+
+# Every MCP tool family and the parity inspector controls in headless Chrome
+node --test tests/parity-e2e.test.mjs
 
 # Native ProjectStore and live LocalMCPServer HTTP/1.1 tests (macOS)
 swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests

@@ -28,15 +28,17 @@ jobs:
           node-version: 22
       - name: Syntax check every JS & Bash file + run unit tests
         run: |
-          for f in WebEngine/src/main.js WebEngine/src/scene.js WebEngine/src/tools.js WebEngine/src/codegen.js WebEngine/src/shaders/gl-engine.js scripts/paper-ipad-mcp.mjs tests/*.mjs tests/support/*.mjs; do
+          for f in WebEngine/src/*.js WebEngine/src/shaders/*.js scripts/paper-ipad-mcp.mjs tests/*.mjs tests/support/*.mjs; do
             node --check "$f"
           done
           bash -n scripts/test-mcp-push.sh
-          node --test tests/engine.test.mjs
+          node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs
       - name: Run save, rename, agent-edit, shader & SVG tests in Chrome
         run: node --test tests/project-flow.test.mjs
       - name: Run inspector, token, paste, gesture & export tests in Chrome
         run: node --test tests/editor-flow.test.mjs
+      - name: Run MCP tool, component, comment, fill, corner & shadow tests in Chrome
+        run: node --test tests/parity-e2e.test.mjs
 
   swift-tests:
     runs-on: macos-15

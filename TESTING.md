@@ -30,10 +30,12 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 - **Paste HTML / SVG Tool** *(clipboard icon)*: Copies any `<svg>`, HTML snippet, or text from your iPad clipboard directly onto the canvas as editable layers.
 - **Duplicate (`Dup`) & Draggable Modifier Bar:** Grab the **6-dot grip** at the top of the floating `Lock / Dup / MCP / Wheel / Undo / Redo` bar to move it anywhere on screen. Tap **Dup** to clone the selected element or artboard.
 
-## 4. Paper Shaders (8 Zero-Dep WebGL2 Shaders) + Pencil 2 Tilt & Azimuth
-- **Shader Kit Gallery (Page 2):** In the Left Panel under **Pages**, tap **`Shader Kit`** to open a live gallery of all **8 zero-dependency WebGL2 shaders**:
+## 4. Paper Shaders (17 Zero-Dep WebGL2 Shaders) + Pencil 2 Tilt & Azimuth
+- **Shader Kit Gallery (Page 2):** In the Left Panel under **Pages**, tap **`Shader Kit`** to open a live gallery of all **17 zero-dependency WebGL2 shaders**:
   1. `FlutedGlass` · 2. `LiquidMetal` · 3. `MeshGradient` · 4. `HalftoneDither`
   5. `GrainGradient` · 6. `HalftoneCMYK` · 7. `GodRays` · 8. `PaperTexture`
+  9. `DotOrbit` · 10. `DotGrid` · 11. `Warp` · 12. `Spiral` · 13. `Water`
+  14. `PerlinNoise` · 15. `Voronoi` · 16. `NeuroNoise` · 17. `Metaballs`
 - **Steer with Apple Pencil 2:**
   1. Tap the **3D Cube icon** (*Paper Shaders — Hover & Tilt Pencil*) on the vertical tool rail.
   2. Hold your Apple Pencil 2 tip ~5mm above any shader card (hovering):
