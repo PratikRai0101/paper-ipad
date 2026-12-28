@@ -42,6 +42,26 @@ export function isSafeUrl(rawVal) {
   return false;
 }
 
+/** Splits CSS on a separator, leaving alone the ones inside parentheses and quotes */
+export function splitTopLevel(css, separator = ',') {
+  const parts = [];
+  let depth = 0;
+  let quote = '';
+  let start = 0;
+  const text = String(css ?? '');
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\') i += 1;
+    else if (quote) { if (ch === quote) quote = ''; }
+    else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') depth -= 1;
+    else if (ch === separator && depth === 0) { parts.push(text.slice(start, i)); start = i + 1; }
+  }
+  parts.push(text.slice(start));
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
 /** Reads a numeric data attribute. Unlike `Number(x) || fallback`, a stored 0 stays 0. */
 export function roundedOr(raw, fallback) {
   const n = raw == null || raw === '' ? NaN : Number(raw);
@@ -155,7 +175,7 @@ function shorthand(values) {
  * Everything needed to redraw a layer, as [CSS property, value] pairs. Shared by the Tailwind, CSS and MCP output so they agree.
  * Text styles are only listed where they differ from the parent, because children inherit them.
  */
-function styleDeclarations(el, isRoot) {
+export function styleDeclarations(el, isRoot) {
   const cs = getComputedStyle(el);
   const inline = el.style;
   const authored = (prop) => inline?.getPropertyValue?.(prop) || '';
@@ -289,11 +309,13 @@ function tailwindClasses([prop, value]) {
     return [`${name}-[${width}]`, ...(line === 'solid' ? [] : [`border-${line}`]), `${name}-[${twValue(color)}]`];
   }
   if (prop in TW_PLAIN && /^[a-z-]+$/.test(value)) return [`${TW_PLAIN[prop]}${value}`];
+  // Stacked fills: `bg-[a,b]` leaves Tailwind to guess the property, so it is named
+  if (prop === 'background-image' && splitTopLevel(value).length > 1) return [`[background-image:${twValue(value)}]`];
   if (prop in TW_VALUE) return [`${TW_VALUE[prop]}-[${twValue(value)}]`];
   return [`[${prop}:${twValue(value)}]`];
 }
 
-const camel = (prop) => prop.replace(/^-/, '').replace(/[-:]([a-z])/g, (_, c) => c.toUpperCase());
+export const camel = (prop) => prop.replace(/^-/, '').replace(/[-:]([a-z])/g, (_, c) => c.toUpperCase());
 
 /** Image URLs are too long and too fragile for class names, so they go in the style prop with anything else that can't be one */
 function jsxStyling(el, isRoot) {
@@ -352,8 +374,10 @@ function serializeJsxNode(el, depth = 0) {
 
   const safeAng = roundedOr(el.dataset?.shaderAngle, 132);
   const safeTilt = roundedOr(el.dataset?.shaderTilt, 58);
+  const speed = Number(el.dataset?.shaderSpeed ?? 1);
+  const extras = `${Number.isFinite(speed) && speed !== 1 ? ` speed={${speed}}` : ''}${/^#[0-9a-f]{3,8}$/i.test(el.dataset?.shaderTint || '') ? ` tint="${el.dataset.shaderTint}"` : ''}`;
   const shaderLine = el.dataset?.shader
-    ? `${pad}  <PaperShader type="${escapeHtml(el.dataset.shader)}" angle={${safeAng}} tilt={${safeTilt}} />`
+    ? `${pad}  <PaperShader type="${escapeHtml(el.dataset.shader)}" angle={${safeAng}} tilt={${safeTilt}}${extras} />`
     : '';
 
   const parts = [];
@@ -423,6 +447,7 @@ export function serializeCode(el, mode = 'tailwind') {
   if (mode === 'html') {
     const clone = el.cloneNode(true);
     clone.querySelectorAll('.ab-label, canvas.paper-gl-canvas').forEach((n) => n.remove());
+    [clone, ...clone.querySelectorAll('.mcp-working')].forEach((n) => n.classList?.remove('mcp-working'));
     const fallbackGrad = 'linear-gradient(135deg, #243b6b 0%, #81ACEC 48%, #e6a17a 100%)';
     clone.querySelectorAll('[data-shader]').forEach((n) => {
       n.style.background = fallbackGrad;
@@ -433,7 +458,7 @@ export function serializeCode(el, mode = 'tailwind') {
     // Token colors are var() references, so the file has to bring the values along
     const source = clone.outerHTML;
     const root = getComputedStyle(document.documentElement);
-    const tokens = [...new Set(source.match(/--tok-[\w-]+/g) || [])]
+    const tokens = [...new Set([...source.matchAll(/var\(\s*(--(?!font-)[\w-]+)/g)].map((m) => m[1]))]
       .map((name) => `${name}:${root.getPropertyValue(name).replace(/[<>{};]/g, '').trim()};`).join('');
     const baseStyle = `<style>:root{${tokens}--font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;--font-serif:"New York","Georgia",serif;--font-mono:"SF Mono",ui-monospace,Menlo,monospace;}</style>`;
     return `<!doctype html>\n<!-- Plain .html source for ${label.replace(/--/g, '')} -->\n${baseStyle}\n${source}`;

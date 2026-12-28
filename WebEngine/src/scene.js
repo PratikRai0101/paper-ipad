@@ -6,7 +6,8 @@
  * - Live MCP HTML artboard ingestion (Napkin-style plain .html files)
  */
 
-import { isSafeUrl } from './codegen.js';
+import { SHADER_CATALOG } from './shaders/gl-engine.js';
+import { escapeHtml, isSafeUrl } from './codegen.js';
 
 export const DEFAULT_TOKENS = [
   { group: 'Color', name: 'color-background', cssVar: '--tok-bg', value: '#FFFFFF', type: 'color' },
@@ -160,7 +161,7 @@ export function applyStyles(el, styles) {
 }
 
 /** Accepts backgroundColor, background-color, webkitMaskImage, cssFloat and --custom-props. */
-function cssProperty(key) {
+export function cssProperty(key) {
   if (key.startsWith('--')) return key;
   if (key === 'cssFloat') return 'float';
   return key.replace(/^(webkit|moz|ms)(?=[A-Z])/, '-$1').replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
@@ -169,6 +170,53 @@ function cssProperty(key) {
 /** Empty means "remove this style", which is valid for any property that exists. */
 function cssValue(value) {
   return value == null || value === '' ? 'initial' : String(value).trim();
+}
+
+/**
+ * Draws a comment pin from its thread. The thread lives in the project document; what is in the pin is only its picture.
+ * Keeps an open card open and a half-written reply in place.
+ */
+export function renderCommentPin(pin, thread) {
+  const num = escapeHtml(pin.dataset.commentPin);
+  const wasClosed = pin.querySelector('.comment-card')?.classList.contains('hidden') ?? false;
+  const draft = pin.querySelector('textarea')?.value || '';
+  const resolved = thread?.status === 'resolved';
+  pin.classList.toggle('resolved', resolved);
+  pin.innerHTML = `
+      <span class="comment-badge" data-toggle-comment="">${resolved ? '✓' : num}</span>
+      <div class="comment-card${wasClosed ? ' hidden' : ''}">
+        <div class="comment-card-head">
+          <span>Comment #${num}</span>
+          <span class="comment-head-actions">
+            ${thread ? `<button class="comment-status" data-thread-status="${resolved ? 'resolved' : 'open'}" title="${resolved ? 'Reopen this thread' : 'Mark as resolved'}">${resolved ? 'Resolved' : 'Open'}</button>` : ''}
+            <button class="p-mini-btn" data-close-comment="">×</button>
+          </span>
+        </div>
+        <div class="comment-history">${(thread?.messages || []).map((msg) => `<div class="comment-entry${msg.text.startsWith('✓ ') ? ' mcp' : ''}"><small>${escapeHtml(msg.author)}</small>${escapeHtml(msg.text)}</div>`).join('')}</div>
+        <textarea placeholder="${thread ? 'Reply...' : 'Write a comment, or a quick action like fluted glass, dark or tighter...'}"></textarea>
+        <div class="comment-chips">
+          <button type="button" data-chip="fluted glass">Fluted Glass</button>
+          <button type="button" data-chip="dark card + rounded">Dark Card</button>
+          <button type="button" data-chip="tighter">Tighter</button>
+        </div>
+        <div class="comment-card-actions">
+          <button class="p-mini-btn" data-del-comment="" title="Delete pin" style="font-size:11px;width:auto;padding:0 6px;">Delete</button>
+          <button class="p-mini-btn" data-save-comment="" style="font-size:11px;width:auto;padding:0 7px;">${thread ? 'Reply' : 'Save'}</button>
+          <button class="comment-apply-btn" data-apply-comment="" title="Runs a built-in edit on this iPad. No agent is involved">Quick Action</button>
+        </div>
+      </div>
+    `;
+  if (draft) pin.querySelector('textarea').value = draft;
+}
+
+/** `var(--token)` replaced by the value it had */
+export function detachToken(css, token) {
+  return css.replace(new RegExp(`var\\(\\s*${token.cssVar}\\s*(?:,[^()]*)?\\)`, 'g'), () => token.value);
+}
+
+export function unmarkWorking(el) {
+  el.classList.remove('mcp-working');
+  if (!el.getAttribute('class')) el.removeAttribute('class');
 }
 
 export class PaperScene {
@@ -182,6 +230,8 @@ export class PaperScene {
     this.redoStack = [];
     this.beforeSerialize = null; // Lets live gestures write their latest values into the DOM first
     this.viewCenter = null; // Where the user is looking, in canvas coordinates
+    this.captureState = null; // What an undo step holds besides this page's HTML: tokens, components, comments, other pages
+    this.restoreState = null;
     this.beforeHistoryStep = null; // Lets an unfinished gesture become its own undo step first
     this.applyTokenVars();
   }
@@ -210,6 +260,7 @@ export class PaperScene {
     const taken = new Set(this.tokens.map((t) => t.cssVar));
     let name = p.name;
     for (let n = 2; taken.has(`--tok-${name}`); n += 1) name = `${p.name}-${n}`;
+    this.snapshot();
     this.tokens.push({ ...p, name, cssVar: `--tok-${name}` });
     this.applyTokenVars();
     this.onChange('tokens');
@@ -221,10 +272,46 @@ export class PaperScene {
     const value = String(rawValue ?? '').trim();
     const property = { color: 'color', radius: 'border-radius', spacing: 'padding', fontSize: 'font-size', letterSpacing: 'letter-spacing' }[token?.type];
     if (!property || !value || !CSS.supports(property, value)) return false;
+    if (token.value === value) return true;
+    this.snapshot();
     token.value = value;
+    delete token.aliasOf;
+    const follow = (name, seen) => this.tokens.filter((t) => t.aliasOf === name && !seen.has(t)).forEach((t) => {
+      t.value = value;
+      follow(t.name, seen.add(t));
+    });
+    follow(token.name, new Set([token]));
     this.applyTokenVars();
     this.onChange('tokens');
     return true;
+  }
+
+  /** Renames a token. Its CSS variable stays, so layers already using it stay linked. False when the name is empty or taken. */
+  renameToken(cssVar, rawName) {
+    const token = this.tokens.find((t) => t.cssVar === cssVar);
+    const name = String(rawName ?? '').trim();
+    if (!token || !name || this.tokens.some((t) => t !== token && t.name === name)) return false;
+    if (token.name === name) return true;
+    this.snapshot();
+    for (const t of this.tokens) if (t.aliasOf === token.name) t.aliasOf = name;
+    token.name = name;
+    this.onChange('tokens');
+    return true;
+  }
+
+  /** Puts a changed token list in place. Layers that used a removed token keep the value it had. */
+  replaceTokens(tokens) {
+    const kept = new Set(tokens.map((t) => t.cssVar));
+    const removed = this.tokens.filter((t) => !kept.has(t.cssVar));
+    for (const t of removed) {
+      document.documentElement.style.removeProperty(t.cssVar);
+      this.worldEl.querySelectorAll(`[style*="${t.cssVar}"]`).forEach((el) => {
+        el.style.cssText = detachToken(el.style.cssText, t);
+      });
+    }
+    this.tokens = tokens.map((t) => ({ ...t }));
+    this.applyTokenVars();
+    return removed;
   }
 
   clearHistory() {
@@ -233,8 +320,11 @@ export class PaperScene {
   }
 
   /** Advances uidCounter past all existing [data-node-id] suffixes so reload/restore NEVER creates duplicate IDs! */
-  syncUidCounter() {
+  syncUidCounter(otherPages = []) {
     let maxSeen = uidCounter;
+    for (const html of otherPages) {
+      for (const m of String(html).matchAll(/data-node-id="[^"]*-(\d{1,9})"/g)) maxSeen = Math.max(maxSeen, Number(m[1]));
+    }
     this.worldEl.querySelectorAll('[data-node-id]').forEach((el) => {
       const m = String(el.dataset.nodeId || '').match(/-(\d+)$/);
       if (m) {
@@ -248,18 +338,47 @@ export class PaperScene {
   /** The canvas as HTML, including the current values of any gesture still in progress */
   serialize() {
     this.beforeSerialize?.();
-    return this.worldEl.innerHTML;
+    return this.#html();
+  }
+
+  /** The "agent is working here" outline is live status, not part of the design */
+  #html() {
+    const working = [...this.worldEl.querySelectorAll('.mcp-working')];
+    working.forEach((el) => unmarkWorking(el));
+    const html = this.worldEl.innerHTML;
+    working.forEach((el) => el.classList.add('mcp-working'));
+    return html;
+  }
+
+  #historyStep(html) {
+    return { html, state: this.captureState?.() };
   }
 
   snapshot() {
-    this.undoStack.push(this.serialize());
+    this.pushStep(this.makeStep());
+  }
+
+  /** The canvas as it is now, to push as an undo step once an edit is known to have worked */
+  makeStep() {
+    return this.#historyStep(this.serialize());
+  }
+
+  pushStep(step) {
+    this.undoStack.push(step);
     if (this.undoStack.length > 40) this.undoStack.shift();
     this.redoStack.length = 0;
   }
 
+  /** Puts the canvas back after an edit that failed partway, without adding history */
+  revertTo(step) {
+    if (this.#html() === step.html) this.restoreState?.(step.state);
+    else this.#loadHistoryStep(step);
+  }
+
   /** Swaps the canvas for a history step, keeping the same layer selected when it still exists */
-  #loadHistoryStep(html) {
+  #loadHistoryStep({ html, state }) {
     const selectedId = this.selectedEl?.dataset.nodeId;
+    if (state) this.restoreState?.(state);
     this.worldEl.innerHTML = html;
     this.shaderEngine.pruneDisconnected();
     this.#hydrateCanvases();
@@ -270,7 +389,7 @@ export class PaperScene {
   undo() {
     this.beforeHistoryStep?.();
     if (!this.undoStack.length) return false;
-    this.redoStack.push(this.worldEl.innerHTML);
+    this.redoStack.push(this.#historyStep(this.#html()));
     this.#loadHistoryStep(this.undoStack.pop());
     this.onChange('undo');
     return true;
@@ -279,7 +398,7 @@ export class PaperScene {
   redo() {
     if (!this.redoStack.length) return false;
     this.beforeHistoryStep?.({ discard: true }); // Committing a new step here would wipe the redo stack
-    this.undoStack.push(this.worldEl.innerHTML);
+    this.undoStack.push(this.#historyStep(this.#html()));
     this.#loadHistoryStep(this.redoStack.pop());
     this.onChange('redo');
     return true;
@@ -409,50 +528,70 @@ export class PaperScene {
     else this.select(barley.querySelector('[data-node-id="barley-hero"]'));
   }
 
-  /** Page 2: Full 8-Shader Live WebGL2 Showcase Gallery */
+  /** Page 2: every shader in the catalog, live */
   seedShaderKitPage() {
     this.worldEl.innerHTML = '';
-    const catalog = [
-      { id: 'fluted-glass', label: 'FlutedGlass', angle: 132, tilt: 58, desc: 'Ribbed optical refraction' },
-      { id: 'liquid-metal', label: 'LiquidMetal', angle: 42, tilt: 64, desc: 'Brushed titanium specular' },
-      { id: 'mesh-gradient', label: 'MeshGradient', angle: 110, tilt: 48, desc: 'Wide-gamut warped mesh' },
-      { id: 'halftone-dither', label: 'HalftoneDither', angle: 90, tilt: 52, desc: 'Bayer 4×4 ordered matrix' },
-      { id: 'grain-gradient', label: 'GrainGradient', angle: 35, tilt: 50, desc: 'Analog film grain wash' },
-      { id: 'halftone-cmyk', label: 'HalftoneCMYK', angle: 24, tilt: 42, desc: 'Retro 4-plate print dots' },
-      { id: 'god-rays', label: 'GodRays', angle: 125, tilt: 55, desc: 'Volumetric light shafts' },
-      { id: 'paper-texture', label: 'PaperTexture', angle: 140, tilt: 60, desc: 'Deckled fiber raking light' }
-    ];
+    this.worldEl.append(...SHADER_CATALOG.map((sh, idx) => this.#shaderTile(sh, idx)));
+    this.#hydrateCanvases();
+    this.select(this.worldEl.querySelector('[data-shader="fluted-glass"]'));
+  }
 
-    catalog.forEach((sh, idx) => {
-      const col = idx % 4;
-      const row = Math.floor(idx / 4);
-      const ab = this.#createArtboard({
-        id: `kit-${sh.id}`,
-        name: sh.label,
-        x: 42 + col * 246,
-        y: 52 + row * 244,
-        w: 222,
-        bg: '#161618',
-        radius: 16,
-        padX: 10,
-        padY: 10,
-        gap: 8,
-        innerHTML: `
-          <div data-node-id="kit-sh-${sh.id}" data-label="${sh.label}" data-shader="${sh.id}" data-shader-angle="${sh.angle}" data-shader-tilt="${sh.tilt}" style="position:relative;height:148px;border-radius:10px;overflow:hidden;background:#111;">
+  /** The Shader Kit page as HTML, for reading or editing it before anyone has opened it */
+  shaderKitHtml() {
+    const tmp = document.createElement('div');
+    tmp.append(...SHADER_CATALOG.map((sh, idx) => this.#shaderTile(sh, idx)));
+    return tmp.innerHTML;
+  }
+
+  /** Adds one shader's tile below everything else, e.g. to a Shader Kit saved before that shader existed */
+  addShaderTile(shaderId) {
+    const sh = SHADER_CATALOG.find((entry) => entry.id === shaderId);
+    if (!sh) return null;
+    this.snapshot();
+    const tile = this.#shaderTile(sh, 0);
+    const added = this.worldEl.querySelectorAll('[data-node-id^="kit-added-"]').length;
+    const bottom = Math.max(0, ...[...this.worldEl.querySelectorAll('.paper-artboard:not([data-node-id^="kit-added-"])')]
+      .map((ab) => (parseFloat(ab.style.top) || 0) + ab.offsetHeight));
+    tile.dataset.nodeId = `kit-added-${sh.id}`;
+    tile.style.left = `${42 + (added % 4) * 246}px`;
+    tile.style.top = `${Math.round(bottom + 40 + Math.floor(added / 4) * 244)}px`;
+    this.worldEl.appendChild(tile);
+    this.#hydrateCanvases();
+    this.onChange('insert');
+    return tile;
+  }
+
+  #shaderTile(sh, idx) {
+    const { angle, tilt } = sh.defaults;
+    const pct = Math.round(tilt * 100);
+    const name = sh.componentName;
+    return this.#createArtboard({
+      id: `kit-${sh.id}`,
+      name,
+      x: 42 + (idx % 4) * 246,
+      y: 52 + Math.floor(idx / 4) * 244,
+      w: 222,
+      bg: '#161618',
+      radius: 16,
+      padX: 10,
+      padY: 10,
+      gap: 8,
+      innerHTML: `
+          <div data-node-id="kit-sh-${sh.id}" data-label="${name}" data-shader="${sh.id}" data-shader-angle="${angle}" data-shader-tilt="${pct}" style="position:relative;height:148px;border-radius:10px;overflow:hidden;background:#111;">
             <canvas class="paper-gl-canvas" style="width:100%;height:100%;display:block;"></canvas>
-            <span data-shader-chip="true" style="position:absolute;top:7px;left:7px;padding:2.5px 6px;border-radius:5px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:9px;pointer-events:none;">${sh.id} · ${sh.angle}°</span>
+            <span data-shader-chip="true" style="position:absolute;top:7px;left:7px;padding:2.5px 6px;border-radius:5px;background:rgba(16,16,18,0.72);color:#EFEFE4;font-family:var(--font-mono);font-size:9px;pointer-events:none;">${sh.id} · ${angle}°</span>
           </div>
           <div data-node-id="kit-meta-${sh.id}" data-label="Caption" style="display:flex;justify-content:space-between;align-items:center;color:#EFEFE4;font-size:10.5px;">
-            <strong>${sh.label}</strong>
+            <strong>${name}</strong>
             <span style="color:#9A9AA0;font-size:9.5px;">${sh.desc}</span>
           </div>
         `
-      });
-      this.worldEl.appendChild(ab);
     });
+  }
 
-    this.#hydrateCanvases();
-    this.select(this.worldEl.querySelector('[data-shader="fluted-glass"]'));
+  /** An empty artboard element, not yet on the canvas */
+  buildArtboard(options) {
+    return this.#createArtboard(options);
   }
 
   #createArtboard({ id, name, isComponent = false, x, y, w, bg, radius = 0, padX = 16, padY = 16, gap = 12, innerHTML = '' }) {
@@ -551,8 +690,8 @@ export class PaperScene {
   }
 
   /** Napkin-inspired MCP live HTML artboard ingestion (sanitized) */
-  upsertHtmlArtboard(id, name, htmlString) {
-    this.snapshot();
+  upsertHtmlArtboard(id, name, htmlString, { skipSnapshot = false, trusted = false } = {}) {
+    if (!skipSnapshot) this.snapshot();
     const safeSelectorId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(id)) : String(id).replace(/"/g, '\\"');
     let ab = this.worldEl.querySelector(`[data-node-id="${safeSelectorId}"]`);
     if (!ab) {
@@ -578,7 +717,7 @@ export class PaperScene {
     wrap.style.flexDirection = 'column';
     wrap.style.gap = '10px';
     if (shaderCanvas) { wrap.style.position = 'relative'; wrap.style.zIndex = '1'; }
-    wrap.innerHTML = this.sanitizeHtml(htmlString);
+    wrap.innerHTML = trusted ? htmlString : this.sanitizeHtml(htmlString);
     ab.appendChild(wrap);
     this.#hydrateCanvases();
     this.select(ab);
@@ -620,7 +759,7 @@ export class PaperScene {
       type: shaderType,
       angle,
       tilt: tilt / 100,
-      intensity: 0.62
+      intensity: el.dataset.shaderIntensity != null ? Number(el.dataset.shaderIntensity) : 0.62
     });
     this.shaderEngine.update(canvas, { type: shaderType, angle, tilt: tilt / 100 });
     this.onChange('shader');
@@ -701,6 +840,7 @@ export class PaperScene {
     if (!sel || !sel.isConnected) return null;
     this.snapshot();
     const clone = sel.cloneNode(true);
+    [clone, ...clone.querySelectorAll('.mcp-working')].forEach(unmarkWorking);
     const reassign = (node) => {
       if (node.dataset?.nodeId) node.dataset.nodeId = nextId('dup');
       for (const ch of node.children) reassign(ch);
@@ -774,27 +914,7 @@ export class PaperScene {
     pin.dataset.tip = `Comment #${num} — Tap to view or edit`;
     pin.style.left = `${Math.round(worldX)}px`;
     pin.style.top = `${Math.round(worldY)}px`;
-    pin.innerHTML = `
-      <span class="comment-badge" data-toggle-comment>${num}</span>
-      <div class="comment-card">
-        <div class="comment-card-head">
-          <span>Comment #${num}</span>
-          <button class="p-mini-btn" data-close-comment>×</button>
-        </div>
-        <div class="comment-history"></div>
-        <textarea placeholder="Write a comment, or a quick action like fluted glass, dark or tighter..."></textarea>
-        <div class="comment-chips">
-          <button type="button" data-chip="fluted glass">Fluted Glass</button>
-          <button type="button" data-chip="dark card + rounded">Dark Card</button>
-          <button type="button" data-chip="tighter">Tighter</button>
-        </div>
-        <div class="comment-card-actions">
-          <button class="p-mini-btn" data-del-comment title="Delete pin" style="font-size:11px;width:auto;padding:0 6px;">Delete</button>
-          <button class="p-mini-btn" data-save-comment style="font-size:11px;width:auto;padding:0 7px;">Save</button>
-          <button class="comment-apply-btn" data-apply-comment>Apply</button>
-        </div>
-      </div>
-    `;
+    renderCommentPin(pin, null);
     this.worldEl.appendChild(pin);
     pin.querySelector('textarea')?.focus();
     this.onChange('comment');
@@ -930,12 +1050,29 @@ export class PaperScene {
         type: wrap.dataset.shader,
         angle: Number(wrap.dataset.shaderAngle || 132),
         tilt: Number(wrap.dataset.shaderTilt || 58) / 100,
-        intensity: 0.62,
+        intensity: wrap.dataset.shaderIntensity != null ? Number(wrap.dataset.shaderIntensity) : 0.62,
+        scale: wrap.dataset.shaderScale != null ? Number(wrap.dataset.shaderScale) : 1,
         speed: wrap.dataset.shaderSpeed != null ? Number(wrap.dataset.shaderSpeed) : 1.0,
         tintHex: wrap.dataset.shaderTint || null
       });
     });
     this.worldEl.querySelectorAll('canvas[data-botanical="true"]').forEach((c) => this.#drawBotanical(c));
+  }
+
+  /** Draws one frame of every shader and illustration under `root`, for pages the live engine isn't running */
+  paintStills(root) {
+    root.querySelectorAll('[data-shader] > canvas.paper-gl-canvas').forEach((canvas) => {
+      const { shader, shaderAngle = 132, shaderTilt = 58, shaderSpeed = 1, shaderIntensity = 0.62, shaderScale = 1, shaderTint = null } = canvas.parentElement.dataset;
+      const still = this.shaderEngine.renderStill({
+        type: shader, angle: Number(shaderAngle), tilt: Number(shaderTilt) / 100, speed: Number(shaderSpeed),
+        intensity: Number(shaderIntensity), scale: Number(shaderScale), tintHex: shaderTint
+      }, Math.max(1, canvas.offsetWidth) * 2, Math.max(1, canvas.offsetHeight) * 2);
+      if (!still) return;
+      canvas.width = still.width;
+      canvas.height = still.height;
+      canvas.getContext('2d')?.drawImage(still, 0, 0);
+    });
+    root.querySelectorAll('canvas[data-botanical="true"]').forEach((c) => this.#drawBotanical(c));
   }
 
   #drawBotanical(canvas) {

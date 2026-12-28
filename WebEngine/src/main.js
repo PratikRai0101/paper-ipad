@@ -4,10 +4,16 @@
  * WebGL2 Shader Loop, Dual-Metric Telemetry, and window.__paperBridge for iPadOS Metal host.
  */
 
-import { PaperShaderEngine, SHADER_TYPES } from './shaders/gl-engine.js';
-import { PaperScene, applyStyles, invalidStyles } from './scene.js';
+import { PaperShaderEngine, SHADER_CATALOG, SHADER_TYPES } from './shaders/gl-engine.js';
+import { PaperScene, applyStyles, invalidStyles, renderCommentPin } from './scene.js';
 import { PencilTools } from './tools.js';
 import { cssColor, escapeHtml, extractSelectionColors, rgbToHex, roundedOr, serializeCode } from './codegen.js';
+import { INSTANCE, instanceProps, nodeSelector } from './components.js';
+import { PaperDocument } from './document.js';
+import { rasterize } from './exporter.js';
+import { describeFill, fillLayers, formatShadow, gradientLayer, hexOf, keepAlpha, parseShadow, recolorFill, solidLayer } from './fills.js';
+import { McpAdapter, isAppVariable } from './mcp-adapter.js';
+import { getServerConfig } from './mcp-registry.js';
 
 /** Folder a project name maps to on disk. Mirrors ProjectStore.sanitizedFolderName() so names can be compared like files. */
 function projectKey(name) {
@@ -23,6 +29,10 @@ const SHADOW_PRESETS = {
   soft: '0 8px 24px rgba(0, 0, 0, 0.10)',
   deep: '0 20px 48px rgba(0, 0, 0, 0.28)'
 };
+
+const DEFAULT_PAGES = [{ id: 'page1', title: 'Page 1' }, { id: 'page2', title: 'Shader Kit' }];
+const CORNERS = { inpRadTL: 'borderTopLeftRadius', inpRadTR: 'borderTopRightRadius', inpRadBR: 'borderBottomRightRadius', inpRadBL: 'borderBottomLeftRadius' };
+const SHADOW_FIELDS = { inpShadowX: 'x', inpShadowY: 'y', inpShadowBlur: 'blur', inpShadowSpread: 'spread' };
 
 /** Accepts RGB, RRGGBB and RRGGBBAA with or without "#". Null when it isn't a hex color. */
 function parseHex(text) {
@@ -59,6 +69,10 @@ class PaperApp {
     this._renameWaiters = [];
     this._opening = null;
     this.isNativeHost = Boolean(window.webkit?.messageHandlers?.paperNative);
+    // Pages, components and comment threads live here. Layers live in the DOM and tokens in the scene; syncDocument() copies them over.
+    this.document = new PaperDocument({ pages: DEFAULT_PAGES });
+    this.agent = new McpAdapter(this);
+    this.drawnThreads = new WeakMap(); // Comment pin -> the thread it currently shows, as JSON
 
     if (this.isNativeHost) {
       document.body.classList.add('native-ipad');
@@ -66,6 +80,8 @@ class PaperApp {
 
     this.shaderEngine = new PaperShaderEngine();
     this.scene = new PaperScene(this.worldEl, this.shaderEngine, () => this.onSceneMutated());
+    this.scene.captureState = () => this.#captureState();
+    this.scene.restoreState = (state) => this.#restoreState(state);
     this.tools = new PencilTools(this);
     this.scene.beforeSerialize = () => this.tools.syncSteering();
     this.scene.viewCenter = () => {
@@ -139,23 +155,109 @@ class PaperApp {
   #buildSnapshot() {
     if (!this.#canSave()) return null;
     const name = this._lastSavedDocName;
+    this.#recordOverrides();
     const plainHTML = this.scene.serialize();
     this.pageSnapshots[this.activePage] = plainHTML;
-    const pageMeta = [...document.querySelectorAll('#pagesList .page-row')].map((r) => ({
-      id: r.dataset.page,
-      title: r.querySelector('.row-left span')?.textContent?.trim() || r.dataset.page
-    }));
+    const pages = this.document.pages.filter((p) => !p.divider && typeof this.pageSnapshots[p.id] === 'string');
     const stateJSON = JSON.stringify({
       version: 1,
       name,
       theme: document.body.dataset.theme || 'light',
       activePage: this.activePage,
-      pageMeta,
-      pages: this.pageSnapshots,
+      pageMeta: this.document.pages.map(({ id, title, icon, divider }) => ({ id, title, ...(icon && { icon }), ...(divider && { divider }) })),
+      pages: Object.fromEntries(pages.map((p) => [p.id, this.pageSnapshots[p.id]])),
       pageColors: this.pageColors,
-      tokens: this.scene.tokens
+      tokens: this.scene.tokens,
+      ...(!this.scene.tokens.length && { tokensCleared: true }), // Without this, no tokens means "use the defaults"
+      ...this.#documentExtras()
     });
     return { name, stateJSON, plainHTML };
+  }
+
+  /** A component that can't be drawn must never stop a project from being saved */
+  #recordOverrides() {
+    try { this.agent.recordOverrides(); } catch (err) { console.error('recordOverrides', err); }
+  }
+
+  /** What a project holds besides pages and tokens, in the form it is saved in. Empty for a project that uses none of it. */
+  #documentExtras() {
+    const { components, componentOverrides, commentThreads } = this.document.toJSON();
+    return { ...(components && { components }), ...(componentOverrides && { componentOverrides }), ...(commentThreads && { commentThreads }) };
+  }
+
+  #loadExtras(extras) {
+    const loaded = PaperDocument.fromJSON({ pages: {}, ...extras });
+    const doc = this.document;
+    doc.components = loaded.components;
+    doc.overrides = loaded.overrides;
+    doc.commentThreads = loaded.commentThreads;
+    for (const thread of doc.commentThreads.values()) {
+      for (const msg of thread.messages) doc._messageSeq = Math.max(doc._messageSeq, Number(msg.id.match(/^msg-(\d+)$/)?.[1]) || 0);
+    }
+  }
+
+  /** What an undo step remembers besides the page on screen */
+  #captureState() {
+    return {
+      tokens: this.scene.tokens.map((t) => ({ ...t })),
+      pages: this.document.pages.map((p) => ({ ...p })),
+      pageSnapshots: { ...this.pageSnapshots },
+      pageColors: { ...this.pageColors },
+      extras: JSON.stringify(this.#documentExtras())
+    };
+  }
+
+  /** The page on screen keeps its color, because changing that isn't an undo step */
+  #restoreState(state) {
+    const here = this.activePage;
+    const keepHere = (now, then) => {
+      const next = { ...then };
+      if (here in now) next[here] = now[here];
+      else delete next[here];
+      return next;
+    };
+    if (JSON.stringify(state.tokens) !== JSON.stringify(this.scene.tokens)) this.scene.replaceTokens(state.tokens);
+    this.pageSnapshots = keepHere(this.pageSnapshots, state.pageSnapshots);
+    this.pageColors = keepHere(this.pageColors, state.pageColors);
+    this.document.pages = state.pages.map((p) => ({ ...p }));
+    this.document.activePageId = here;
+    if (state.extras !== JSON.stringify(this.#documentExtras())) this.#loadExtras(JSON.parse(state.extras));
+    this.renderThemeTokens();
+    this.pagesChanged();
+  }
+
+  /** Brings the document up to date with the canvas, so agents read and edit what is really there */
+  syncDocument() {
+    const doc = this.document;
+    doc.name = this._lastSavedDocName || 'Untitled';
+    doc.theme = document.body.dataset.theme === 'dark' ? 'dark' : 'light';
+    doc.activePageId = this.activePage;
+    for (const page of doc.pages) {
+      if (!page.divider) page.html = this.pageHtml(page.id);
+      page.background = this.pageColors[page.id] || null;
+    }
+    doc.tokens = this.scene.tokens.map((t) => ({ description: '', aliasOf: null, ...t }));
+  }
+
+  /** Any page's HTML. The Shader Kit page isn't stored until someone opens or edits it. */
+  pageHtml(id) {
+    if (id === this.activePage) return this.scene.serialize();
+    if (typeof this.pageSnapshots[id] === 'string') return this.pageSnapshots[id];
+    if (id !== 'page2') return '';
+    this._shaderKitHtml ||= this.scene.shaderKitHtml();
+    return this._shaderKitHtml;
+  }
+
+  pagesChanged() {
+    this.#rebuildPagesList();
+    this.#showPageColor();
+  }
+
+  showAgentTrace(lines) {
+    const card = document.getElementById('mcpTraceCard');
+    card.querySelector('.mcp-trace-head span').textContent = 'PAPER MCP · LIVE STREAM';
+    card.classList.remove('hidden');
+    document.getElementById('mcpTraceLines').innerHTML = lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('');
   }
 
   /** Returns the saved snapshot, or null when there is no project to save or a rename is still in flight. */
@@ -279,12 +381,13 @@ class PaperApp {
     this._lastSavedDocName = name;
     this.#setDocTitle(name);
     this.scene.setTokens();
+    this.document = new PaperDocument({ name, pages: DEFAULT_PAGES, activePageId: activePage });
+    this.agent = new McpAdapter(this); // Layers an agent was working on belong to the previous project
     this.renderThemeTokens();
     this.pageSnapshots = {};
     this.pageColors = {};
     this.activePage = activePage;
-    this.#showPageColor();
-    this.#rebuildPagesList(null);
+    this.pagesChanged();
   }
 
   /** Opens a saved project, or creates it from its template. An existing project is never re-seeded. */
@@ -369,7 +472,8 @@ class PaperApp {
       });
       if (pageId) this.switchPage(pageId);
     }
-    const el = this.worldEl.querySelector(selector);
+    // Shader Kits saved before a shader existed get its tile added
+    const el = this.worldEl.querySelector(selector) || this.scene.addShaderTile(shaderId)?.querySelector(selector);
     if (!el) {
       this.showToast(`"${shaderId}" is no longer in this project`);
       return;
@@ -379,14 +483,14 @@ class PaperApp {
   }
 
   /** Why an agent edit can't be kept right now, or null when it is safe to apply. */
-  #mcpWriteBlocker() {
+  agentEditBlocker() {
     if (this._opening) return 'A project is still opening on the iPad. Try again in a moment.';
     if (!this._allowAutoSave) return 'The canvas is still loading. Try again in a moment.';
     if (!this._lastSavedDocName) return 'No project is open on the iPad. Open or create one, then try again.';
     return null;
   }
 
-  /** Switches pages (Page 1 <-> Shader Kit 8-Shader Gallery <-> added pages) */
+  /** Switches pages (Page 1 <-> Shader Kit gallery <-> added pages) */
   #setTheme(theme) {
     if (document.body.dataset.theme !== theme) {
       document.body.dataset.theme = theme;
@@ -407,9 +511,11 @@ class PaperApp {
   switchPage(pageId) {
     if (pageId === this.activePage) return;
     this.tools.finishSteering();
+    this.#recordOverrides(); // Only the page on screen can be compared with its components
     this.pageSnapshots[this.activePage] = this.scene.serialize();
     this.scene.clearHistory(); // Keep per-page undo isolated (prevents cross-page undo leaks)
     this.activePage = pageId;
+    this.document.activePageId = pageId;
     this.#showPageColor();
     document.querySelectorAll('#pagesList .page-row').forEach((r) => r.classList.toggle('active', r.dataset.page === pageId));
 
@@ -423,6 +529,7 @@ class PaperApp {
       this.worldEl.innerHTML = '';
       this.scene.createArtboardAt(120, 80, 380, 280, 'Artboard');
     }
+    this.syncCommentPins();
     this.fitWorkspace();
     this.onSceneMutated();
   }
@@ -435,21 +542,19 @@ class PaperApp {
     } catch {}
   }
 
-  #rebuildPagesList(pageMeta) {
-    const list = document.getElementById('pagesList');
-    if (!list) return;
-    const rows = (Array.isArray(pageMeta) && pageMeta.length)
-      ? pageMeta
-      : [{ id: 'page1', title: 'Page 1' }, { id: 'page2', title: 'Shader Kit' }];
-    list.innerHTML = rows.map((p) => `
+  #rebuildPagesList() {
+    const pageIcon = '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="2" y="2.2" width="10" height="9.6" rx="1.6" stroke="currentColor" stroke-width="1.2" /></svg>';
+    document.getElementById('pagesList').innerHTML = this.document.pages.map((p) => (p.divider ? `
+      <div class="page-divider" role="separator">${escapeHtml(p.title)}</div>
+    ` : `
       <button class="page-row ${p.id === this.activePage ? 'active' : ''}" data-page="${escapeHtml(p.id)}">
         <span class="row-left">
-          <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="2" y="2.2" width="10" height="9.6" rx="1.6" stroke="currentColor" stroke-width="1.2" /></svg>
+          ${p.icon ? `<i class="page-icon">${escapeHtml(p.icon)}</i>` : pageIcon}
           <span>${escapeHtml(p.title)}</span>
         </span>
         <svg class="page-check" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L5 8.6L9.6 3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
-    `).join('');
+    `)).join('');
   }
 
   /**
@@ -479,19 +584,19 @@ class PaperApp {
         : {};
       this.#showPageColor();
       const tokens = Array.isArray(data.tokens)
-        ? data.tokens.filter((t) => isObject(t) && ['group', 'name', 'type', 'value'].every((k) => typeof t[k] === 'string') && /^--tok-/.test(t.cssVar))
+        ? data.tokens.filter((t) => isObject(t) && ['group', 'name', 'type', 'value'].every((k) => typeof t[k] === 'string') && /^--[\w-]+$/.test(t.cssVar) && !isAppVariable(t.cssVar))
         : [];
-      if (tokens.length) {
-        this.scene.setTokens(tokens);
-        this.renderThemeTokens();
-      }
+      if (tokens.length) this.scene.setTokens(tokens);
+      else if (data.tokensCleared === true) this.scene.replaceTokens([]);
+      this.renderThemeTokens();
       this.pageSnapshots = pages;
-      this.#rebuildPagesList(data.pageMeta);
+      this.#loadDocument(name, data);
       // Explicitly allow empty-string pages AND clear stale DOM if activePage key is missing
       if (typeof this.pageSnapshots[this.activePage] !== 'string') this.pageSnapshots[this.activePage] = '';
       this.worldEl.innerHTML = this.pageSnapshots[this.activePage];
-      this.scene.syncUidCounter();
+      this.scene.syncUidCounter(Object.values(this.pageSnapshots));
       this.scene.rehydrateCanvases();
+      this.syncCommentPins();
       this.scene.select(this.worldEl.querySelector('.paper-artboard'));
       this.fitWorkspace();
       this.onSceneMutated();
@@ -503,6 +608,85 @@ class PaperApp {
     } finally {
       this._allowAutoSave = prevAllow;
     }
+  }
+
+  /** Pages, components and comments of a saved project whose page HTML is already in `pageSnapshots` */
+  #loadDocument(name, data) {
+    const pageMeta = Array.isArray(data.pageMeta) && data.pageMeta.length ? data.pageMeta : DEFAULT_PAGES;
+    this.document = PaperDocument.fromJSON({
+      name,
+      pages: this.pageSnapshots,
+      pageMeta: pageMeta.filter(Boolean).map((p) => ({ ...p, title: String(p.title ?? p.id) })),
+      activePage: this.activePage
+    });
+    this.#loadExtras({ components: data.components, componentOverrides: data.componentOverrides, commentThreads: data.commentThreads });
+    this.document.getPage(this.activePage).divider = false; // The page on screen has to be a real one
+    for (const [id, html] of Object.entries(this.pageSnapshots)) {
+      if (!html.includes('comment-pin')) continue;
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      if (this.#adoptPins(tpl.content, id)) this.pageSnapshots[id] = tpl.innerHTML;
+    }
+    this.pagesChanged();
+  }
+
+  /** Comments saved before threads existed only had their text in the pin. Returns whether any were turned into threads. */
+  #adoptPins(root, pageId) {
+    let adopted = false;
+    root.querySelectorAll('.comment-pin').forEach((pin) => {
+      if (this.document.getThread(pin.dataset.threadId)) return;
+      const messages = [...pin.querySelectorAll('.comment-entry')].map((el) => {
+        el.querySelector('small')?.remove();
+        return { text: el.textContent.trim() };
+      }).filter((msg) => msg.text);
+      delete pin.dataset.threadId;
+      if (messages.length) pin.dataset.threadId = this.document.addThread({ ...this.#pinPlace(pin), pageId, messages }).id;
+      adopted = true;
+    });
+    return adopted;
+  }
+
+  #pinPlace(pin) {
+    return { nodeId: pin.dataset.targetNodeId || null, x: parseFloat(pin.style.left) || 0, y: parseFloat(pin.style.top) || 0 };
+  }
+
+  /** Makes the pins on screen match the comment threads of this page */
+  syncCommentPins() {
+    const pins = [...this.worldEl.querySelectorAll('.comment-pin')];
+    let last = Math.max(0, ...pins.map((pin) => Number(pin.dataset.commentPin) || 0));
+    const draw = (pin, thread) => {
+      const shown = JSON.stringify(thread);
+      if (this.drawnThreads.get(pin) === shown) return;
+      renderCommentPin(pin, thread);
+      this.drawnThreads.set(pin, shown);
+    };
+    const drawn = new Set();
+    for (const pin of pins) {
+      const thread = this.document.getThread(pin.dataset.threadId);
+      if (thread) { draw(pin, thread); drawn.add(thread.id); }
+      else if (!pin.querySelector('.comment-head-actions')) draw(pin, null); // Drawn by an older version
+    }
+    for (const thread of this.document.listThreads({ pageId: this.activePage })) {
+      if (drawn.has(thread.id)) continue;
+      last += 1;
+      const pin = document.createElement('div');
+      pin.className = 'comment-pin';
+      Object.assign(pin.dataset, { commentPin: String(last), targetNodeId: thread.nodeId || '', threadId: thread.id, tip: `Comment #${last}` });
+      pin.style.left = `${thread.x}px`;
+      pin.style.top = `${thread.y}px`;
+      draw(pin, thread);
+      pin.querySelector('.comment-card').classList.add('hidden');
+      this.worldEl.appendChild(pin);
+    }
+  }
+
+  /** Adds a message to a pin's thread, which starts with the first one */
+  #addComment(pin, text) {
+    const doc = this.document;
+    const thread = doc.getThread(pin.dataset.threadId);
+    if (thread) doc.addReply(thread.id, { text });
+    else pin.dataset.threadId = doc.addThread({ ...this.#pinPlace(pin), pageId: this.activePage, text }).id;
+    this.syncCommentPins();
   }
 
   /** Fits all artboards cleanly into the visible canvas viewport on launch or ⌘0 */
@@ -651,7 +835,6 @@ class PaperApp {
 
       const card = pin.querySelector('.comment-card');
       const ta = pin.querySelector('textarea');
-      const hist = pin.querySelector('.comment-history');
 
       if (e.target.closest('[data-toggle-comment]') || e.target === pin) {
         // Close other open comment cards so canvas stays clean
@@ -660,7 +843,6 @@ class PaperApp {
         });
         card?.classList.toggle('hidden');
         if (card && !card.classList.contains('hidden')) {
-          if (ta && pin.dataset.note && !ta.value) ta.value = pin.dataset.note;
           ta?.focus();
         }
         this.#syncFloatingExcludedRects();
@@ -675,9 +857,21 @@ class PaperApp {
 
       if (e.target.closest('[data-del-comment]')) {
         this.scene.snapshot();
+        this.document.commentThreads.delete(pin.dataset.threadId);
         pin.remove();
         this.onSceneMutated();
         this.showToast('Comment deleted');
+        return;
+      }
+
+      const status = e.target.closest('[data-thread-status]');
+      if (status) {
+        this.scene.snapshot();
+        const next = status.dataset.threadStatus === 'open' ? 'resolved' : 'open';
+        this.document.setThreadStatus(pin.dataset.threadId, next);
+        this.syncCommentPins();
+        this.onSceneMutated();
+        this.showToast(next === 'resolved' ? 'Comment resolved' : 'Comment reopened');
         return;
       }
 
@@ -691,20 +885,16 @@ class PaperApp {
       if (e.target.closest('[data-save-comment]')) {
         const note = ta?.value.trim() || '';
         if (note) {
+          this.scene.snapshot();
           pin.dataset.note = note;
           pin.dataset.tip = `Comment #${pin.dataset.commentPin}: ${note.slice(0, 48)}`;
-          if (hist) {
-            const entry = document.createElement('div');
-            entry.className = 'comment-entry';
-            entry.textContent = note;
-            hist.appendChild(entry);
-          }
-          if (ta) ta.value = '';
+          ta.value = '';
+          this.#addComment(pin, note);
           this.tools.emitAudio('snap');
           this.showToast(`Saved Comment #${pin.dataset.commentPin}`);
           this.onSceneMutated();
         }
-        card?.classList.add('hidden');
+        pin.querySelector('.comment-card')?.classList.add('hidden');
         this.#syncFloatingExcludedRects();
         return;
       }
@@ -719,16 +909,14 @@ class PaperApp {
           || this.scene.selectedEl
           || this.worldEl.querySelector('.paper-artboard');
         this.tools.lassoTarget = targetNode;
-        const applied = this.tools.runAgentPrompt(prompt);
-        if (!applied) this.showToast('Saved as a comment. No quick action matches it');
-        if (hist) {
-          const entry = document.createElement('div');
-          entry.className = applied ? 'comment-entry mcp' : 'comment-entry';
-          entry.textContent = applied ? `✓ Applied: ${prompt}` : prompt;
-          hist.appendChild(entry);
+        const applied = this.tools.runAgentPrompt(prompt); // Adds its own undo step when it changes something
+        if (!applied) {
+          this.scene.snapshot();
+          this.showToast('Saved as a comment. No quick action matches it');
         }
+        this.#addComment(pin, applied ? `✓ Quick Action applied: ${prompt}` : prompt);
         this.onSceneMutated();
-        card?.classList.add('hidden');
+        pin.querySelector('.comment-card')?.classList.add('hidden');
         this.#syncFloatingExcludedRects();
         return;
       }
@@ -779,7 +967,7 @@ class PaperApp {
         mediaHTML: `<img class="ob-shot" src="./assets/guide/step-editor.jpg" alt="Paper for iPad Editor" />`
       },
       {
-        title: 'Steer 8 Live WebGL2 Shaders with Pencil Tilt',
+        title: `Steer ${SHADER_CATALOG.length} Live WebGL2 Shaders with Pencil Tilt`,
         body: 'Zero-dependency GLSL 300 es shaders built right into the canvas. Select the Shader tool and tilt or rotate Apple Pencil 2 — move your pointer or switch shaders above to try them live.',
         mediaHTML: `
           <div class="ob-shader-stage" id="obShaderStage">
@@ -1112,7 +1300,9 @@ class PaperApp {
   }
 
   onSceneMutated() {
+    this.agent.refreshWorkingMarks();
     this.renderLayersTree();
+    this.renderComponentsList();
     this.syncInspectorValues();
     this.renderCodeDrawer();
     this.tools.renderOverlay();
@@ -1180,8 +1370,9 @@ class PaperApp {
         ${list.map((t) => `
           <div class="tok-row" data-tok-val="${escapeHtml(t.value)}" data-tok-type="${escapeHtml(t.type)}">
             ${t.type === 'color' ? `<input type="color" class="tok-swatch" data-tok-edit="${escapeHtml(t.cssVar)}" value="${/^#[0-9a-f]{6}$/i.test(t.value) ? t.value : '#000000'}" aria-label="${escapeHtml(t.name)} color" />` : ''}
-            <span class="tok-name">${escapeHtml(t.name)}</span>
+            <input class="tok-name" data-tok-rename="${escapeHtml(t.cssVar)}" value="${escapeHtml(t.name)}" title="${escapeHtml(t.name)}" spellcheck="false" autocapitalize="off" aria-label="Token name" />
             <input class="tok-val" data-tok-edit="${escapeHtml(t.cssVar)}" value="${escapeHtml(t.value)}" spellcheck="false" autocapitalize="off" aria-label="${escapeHtml(t.name)} value" />
+            <button class="tok-del" data-tok-del="${escapeHtml(t.cssVar)}" title="Delete token" aria-label="Delete ${escapeHtml(t.name)}">×</button>
           </div>
         `).join('')}
       </div>
@@ -1207,6 +1398,123 @@ class PaperApp {
         drop.classList.add('hidden');
         this.onSceneMutated();
       });
+    });
+  }
+
+  /** Components made in this project, listed above the ones that come with the app */
+  renderComponentsList() {
+    const list = this.document.listComponents();
+    const key = JSON.stringify(list.map((c) => [c.id, c.name, Object.keys(c.props || {}).length, c.slots.length]));
+    if (key === this._shownComponents) return;
+    this._shownComponents = key;
+    const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    document.getElementById('userCompList').innerHTML = list.map((c) => `
+      <button class="comp-item" data-insert-user-comp="${escapeHtml(c.id)}" title="Insert an instance">
+        <span class="comp-thumb comp-thumb-user">◇</span>
+        <span class="comp-item-meta"><strong>${escapeHtml(c.name)}</strong><small>${count(Object.keys(c.props || {}).length, 'prop')} · ${count(c.slots.length, 'slot')}</small></span>
+      </button>
+    `).join('');
+    document.getElementById('compCountLbl').textContent = `${document.querySelectorAll('#compList .comp-item').length} components`;
+  }
+
+  #createComponent() {
+    const el = this.scene.selectedEl;
+    if (!el) return this.showToast('Select a layer to make a component from');
+    if (el.closest(INSTANCE)) return this.showToast('This layer already belongs to a component');
+    const step = this.scene.makeStep();
+    try {
+      const instance = this.agent.componentFrom(el);
+      this.scene.pushStep(step);
+      this.scene.rehydrateCanvases();
+      this.scene.select(instance);
+      this.showToast(`Created component "${instance.dataset.label}"`);
+    } catch (err) {
+      this.scene.revertTo(step);
+      this.showToast(`Can't make a component from this: ${err.message}`);
+    }
+    return undefined;
+  }
+
+  #insertInstance(componentId) {
+    const step = this.scene.makeStep();
+    try {
+      const { x, y } = this.scene.viewCenter() || { x: 300, y: 240 };
+      const el = this.agent.insertInstance(componentId, { x: x - 100, y: y - 80 });
+      while ([...this.worldEl.children].some((n) => n.style.left === el.style.left && n.style.top === el.style.top)) {
+        el.style.left = `${parseFloat(el.style.left) + 24}px`;
+        el.style.top = `${parseFloat(el.style.top) + 24}px`;
+      }
+      this.worldEl.appendChild(el);
+      this.scene.pushStep(step);
+      this.scene.rehydrateCanvases();
+      this.scene.select(el);
+    } catch (err) {
+      this.scene.revertTo(step);
+      this.showToast(err.message);
+    }
+  }
+
+  /** Runs an edit that draws the selected component instance again, and selects the new drawing */
+  #redrawSelected(edit) {
+    const instance = this.scene.selectedEl?.closest(INSTANCE);
+    if (!instance) return;
+    const step = this.scene.makeStep();
+    const { nodeId } = instance.dataset;
+    try {
+      edit(instance);
+      this.scene.pushStep(step);
+      this.scene.rehydrateCanvases();
+      this.scene.select(this.worldEl.querySelector(nodeSelector(nodeId)));
+    } catch (err) {
+      this.scene.revertTo(step);
+      this.showToast(err.message);
+    }
+  }
+
+  #syncInstanceProps(instance, show) {
+    const box = document.getElementById('instanceProps');
+    const reset = document.getElementById('btnResetOverrides');
+    const comp = instance && this.document.getComponent(instance.dataset.componentRef);
+    box.classList.toggle('hidden', !comp);
+    reset.classList.toggle('hidden', !comp);
+    document.getElementById('propCompactRow').classList.toggle('hidden', Boolean(comp));
+    if (!comp) return;
+    reset.disabled = !this.agent.hasOverrides(instance);
+    const values = { ...comp.props, ...instanceProps(instance) };
+    const fields = Object.entries(values).filter(([key, v]) => key !== 'children' && (v === null || typeof v !== 'object'));
+    const key = JSON.stringify([comp.id, fields.map(([name, v]) => [name, typeof v])]);
+    if (box.dataset.key !== key) {
+      box.dataset.key = key;
+      box.innerHTML = fields.map(([name, v], i) => (typeof v === 'boolean'
+        ? `<label class="clip-row"><input type="checkbox" id="instProp${i}" data-inst-prop="${escapeHtml(name)}" /><span>${escapeHtml(name)}</span></label>`
+        : `<label class="prop-lbl" for="instProp${i}">${escapeHtml(name)}</label><input class="p-text-in" type="${typeof v === 'number' ? 'number' : 'text'}" step="any" id="instProp${i}" data-inst-prop="${escapeHtml(name)}" />`)).join('')
+        || '<span class="prop-lbl">This component has no props</span>';
+    }
+    fields.forEach(([, v], i) => {
+      if (typeof v === 'boolean') document.getElementById(`instProp${i}`).checked = v;
+      else show(`instProp${i}`, v ?? '');
+    });
+  }
+
+  /** One row per fill stacked above the base color. Rows stay in place while their color picker is open. */
+  #syncFillStack(layers) {
+    const box = document.getElementById('fillStack');
+    const fills = layers.map(describeFill);
+    const key = JSON.stringify(fills.map((f) => [f.kind, f.colors.length]));
+    if (box.dataset.key !== key) {
+      box.dataset.key = key;
+      box.innerHTML = fills.map((f, i) => `
+        <div class="p-field full fill-layer" data-fill="${i}">
+          ${f.colors.slice(0, 4).map((c, n) => `<input type="color" class="swatch-in" data-fill-color="${n}" aria-label="Color ${n + 1} of fill ${i + 1}" />`).join('')}
+          <span class="fill-kind">${f.kind[0].toUpperCase()}${f.kind.slice(1)}</span>
+          <span class="unit"></span>
+          <button class="p-mini-btn" data-fill-del="${i}" title="Remove fill" aria-label="Remove fill ${i + 1}">×</button>
+        </div>
+      `).join('');
+    }
+    box.querySelectorAll('.fill-layer').forEach((row, i) => {
+      row.querySelectorAll('[data-fill-color]').forEach((input, n) => { if (input !== document.activeElement) input.value = hexOf(fills[i].colors[n]); });
+      row.querySelector('.unit').textContent = fills[i].kind === 'solid' ? alphaLabel(fills[i].colors[0]) : '';
     });
   }
 
@@ -1249,6 +1557,14 @@ class PaperApp {
     const rad = Math.round(parseFloat(cs.borderRadius) || 0);
     show('inpRadius', rad);
     show('inpRadiusSlider', Math.min(48, rad));
+    const radii = Object.entries(CORNERS).map(([id, prop]) => {
+      const corner = Math.round(parseFloat(cs[prop]) || 0);
+      show(id, corner);
+      return corner;
+    });
+    const showCorners = this._cornersOpen || radii.some((corner) => corner !== radii[0]);
+    document.getElementById('cornerGrid').classList.toggle('hidden', !showCorners);
+    document.getElementById('btnCorners').classList.toggle('active', showCorners);
     const rawOp = parseFloat(cs.opacity);
     show('inpOpacity', Math.round((Number.isFinite(rawOp) ? rawOp : 1) * 100));
     show('inpOutlineW', Math.round(parseFloat(cs.borderWidth) || 0));
@@ -1261,6 +1577,13 @@ class PaperApp {
     const normalized = (shadow) => { probe.boxShadow = ''; probe.boxShadow = shadow; return probe.boxShadow; };
     const shadow = sel.style.boxShadow || 'none';
     mark('shadowPresetSeg', (d) => normalized(SHADOW_PRESETS[d.shadow]) === normalized(shadow));
+    const custom = parseShadow(cs.boxShadow);
+    document.getElementById('shadowCustom').classList.toggle('hidden', !custom);
+    if (custom) {
+      for (const [id, key] of Object.entries(SHADOW_FIELDS)) show(id, Math.round(custom[key] * 10) / 10);
+      show('inpShadowColor', hexOf(custom.color));
+      document.getElementById('lblShadowAlpha').textContent = alphaLabel(custom.color);
+    }
     const blur = Math.round(parseFloat((cs.backdropFilter || '').match(/blur\(([\d.]+)px\)/)?.[1]) || 0);
     show('inpBlur', blur);
     show('inpBlurSlider', Math.min(32, blur));
@@ -1270,6 +1593,7 @@ class PaperApp {
     document.querySelectorAll('#alignMatrix button').forEach((b, i) => b.classList.toggle('active', i === cell));
 
     // Component Props section
+    const instance = sel.closest(INSTANCE);
     const compRoot = sel.closest('[data-component="true"]');
     const propsSec = document.getElementById('propsSection');
     if (compRoot) {
@@ -1283,6 +1607,7 @@ class PaperApp {
     } else {
       propsSec.classList.add('hidden');
     }
+    this.#syncInstanceProps(instance, show);
 
     // Typography section (shown whenever a text node is selected)
     const isTextNode = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'P', 'SPAN', 'STRONG', 'EM', 'B', 'I', 'SMALL', 'A', 'LI', 'LABEL', 'BUTTON'].includes(sel.tagName);
@@ -1311,8 +1636,11 @@ class PaperApp {
     show('inpFillColor', hex);
     show('inpFillHex', hex.replace('#', ''));
     const hasShader = Boolean(sel.dataset.shader);
-    const mode = hasShader ? 'shader' : cs.backgroundImage.includes('gradient(') ? 'gradient' : 'solid';
-    document.getElementById('fillColorField').classList.toggle('hidden', mode === 'gradient');
+    const layers = fillLayers(cs.backgroundImage);
+    const mode = hasShader ? 'shader' : layers.some((layer) => /^(linear|radial|conic)$/.test(describeFill(layer).kind)) ? 'gradient' : 'solid';
+    this.#syncFillStack(layers);
+    // Under a lone gradient the base color can't be seen, so it only shows once there is one, or in a stack
+    document.getElementById('fillColorField').classList.toggle('hidden', mode === 'gradient' && layers.length < 2 && !cssColor(cs.backgroundColor));
     document.getElementById('inpFillAlpha').textContent = alphaLabel(cs.backgroundColor);
     document.getElementById('shaderUniformBox').classList.toggle('hidden', !hasShader);
     document.querySelectorAll('#fillModeSeg button').forEach((b) => {
@@ -1321,7 +1649,8 @@ class PaperApp {
     if (hasShader) {
       show('inpShaderAngle', sel.dataset.shaderAngle || 132);
       show('inpShaderTilt', sel.dataset.shaderTilt || 58);
-      const speed = Number(sel.dataset.shaderSpeed ?? 1);
+      const live = this.shaderEngine.getProps(sel.querySelector(':scope > canvas.paper-gl-canvas'));
+      const speed = Number(sel.dataset.shaderSpeed ?? live?.speed ?? 1);
       show('inpShaderSpeed', Math.round(speed * 100));
       document.getElementById('lblShaderSpeed').textContent = `${speed.toFixed(1)}×`;
       document.querySelectorAll('#shaderTintRow .tint-dot').forEach((d) => d.classList.toggle('active', d.dataset.stint === (sel.dataset.shaderTint || 'default')));
@@ -1355,6 +1684,27 @@ class PaperApp {
     document.getElementById('codeOutput').textContent = serializeCode(this.scene.selectedEl, this.codeTab);
   }
 
+  /** Opens the browser's print dialog, where "Save as PDF" is, with one artboard per page and nothing else */
+  #printBoards(boards, name) {
+    try {
+      const sheets = boards.map((el) => this.agent.layerSvg(el));
+      const frame = document.createElement('iframe');
+      frame.id = 'printFrame';
+      frame.style.cssText = 'position:fixed;left:-10000px;width:1px;height:1px;border:0;';
+      document.getElementById('printFrame')?.remove();
+      document.body.appendChild(frame);
+      const doc = frame.contentDocument;
+      doc.title = name;
+      doc.head.innerHTML = `<style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0}section{break-after:page;overflow:hidden}section:last-child{break-after:auto}svg{display:block}
+        ${sheets.map(({ width, height }, i) => `@page sheet${i}{size:${width}px ${height}px;margin:0}section:nth-child(${i + 1}){page:sheet${i};width:${width}px;height:${height}px}`).join('')}</style>`;
+      doc.body.innerHTML = sheets.map(({ svg }) => `<section>${svg}</section>`).join('');
+      frame.contentWindow.addEventListener('afterprint', () => setTimeout(() => frame.remove(), 0));
+      Promise.all([...doc.images].map((img) => img.decode().catch(() => {}))).then(() => frame.contentWindow.print());
+    } catch (err) {
+      this.showToast(`Could not export PDF: ${err.message}`);
+    }
+  }
+
   #bindUI() {
     // Home Sidebar Navigation: Recents | All Projects (your files only) | Shader Kit (real WebGL2 art captures, 0ms switch!)
     let homeShadersRendered = false;
@@ -1363,24 +1713,14 @@ class PaperApp {
       homeShadersRendered = true;
       const grid = document.getElementById('homeShadersGrid');
       if (!grid) return;
-      const catalog = [
-        { id: 'fluted-glass', label: 'FlutedGlass', desc: 'Ribbed optical refraction' },
-        { id: 'liquid-metal', label: 'LiquidMetal', desc: 'Brushed titanium specular' },
-        { id: 'mesh-gradient', label: 'MeshGradient', desc: 'Wide-gamut warped mesh' },
-        { id: 'halftone-dither', label: 'HalftoneDither', desc: 'Bayer 4×4 ordered matrix' },
-        { id: 'grain-gradient', label: 'GrainGradient', desc: 'Analog film grain wash' },
-        { id: 'halftone-cmyk', label: 'HalftoneCMYK', desc: 'Retro 4-plate print dots' },
-        { id: 'god-rays', label: 'GodRays', desc: 'Volumetric light shafts' },
-        { id: 'paper-texture', label: 'PaperTexture', desc: 'Deckled fiber raking light' }
-      ];
-      grid.innerHTML = catalog.map((sh) => `
+      grid.innerHTML = SHADER_CATALOG.map((sh) => `
         <button class="project-card" data-launch-shader="${sh.id}">
           <div class="project-preview shader-prev">
-            <img class="sh-prev-img" src="./assets/shaders/${sh.id}.jpg" alt="${sh.label}" />
+            <img class="sh-prev-img" src="./assets/shaders/${sh.id}.jpg" alt="${sh.label}" loading="lazy" decoding="async" />
             <span class="prev-tag" style="position:absolute;bottom:8px;left:8px;">${sh.id}</span>
           </div>
           <div class="project-meta">
-            <strong>${sh.label}</strong>
+            <strong>${sh.componentName}</strong>
             <span>${sh.desc} · WebGL2</span>
           </div>
         </button>
@@ -1409,7 +1749,7 @@ class PaperApp {
 
       if (tab === 'shaders') {
         if (titleEl) titleEl.textContent = 'Shader Kit';
-        if (subEl) subEl.textContent = '8 zero-dependency GLSL 300 es shaders — tap any card to open and steer with Apple Pencil tilt.';
+        if (subEl) subEl.textContent = `${SHADER_CATALOG.length} zero-dependency GLSL 300 es shaders — tap any card to open and steer with Apple Pencil tilt.`;
         ensureHomeShaderKit();
       } else if (tab === 'projects') {
         if (titleEl) titleEl.textContent = 'All Projects';
@@ -1492,35 +1832,90 @@ class PaperApp {
       exportPop.classList.add('hidden');
       this.#syncFloatingExcludedRects();
     });
-    document.getElementById('btnSharePng')?.addEventListener('click', () => {
+    const closeExport = () => {
       exportPop.classList.add('hidden');
-      if (this.isNativeHost) {
-        // Hide all transient UI chrome (selection handles, 120Hz pill, thumb rail, popovers) for a pure export!
-        this.stageEl.classList.add('capturing-thumb');
-        const selAb = this.scene.selectedEl?.closest('.paper-artboard');
-        const sr = this.stageEl.getBoundingClientRect();
-        let targetRect = { x: sr.left, y: sr.top, w: sr.width, h: sr.height };
-        if (selAb) {
-          const ar = selAb.getBoundingClientRect();
-          // Intersect selected artboard with visible canvas stage (+ subtle 12px breathing room)
-          const pad = 12;
-          const x1 = Math.max(sr.left, ar.left - pad);
-          const y1 = Math.max(sr.top, ar.top - pad);
-          const x2 = Math.min(sr.right, ar.right + pad);
-          const y2 = Math.min(sr.bottom, ar.bottom + pad);
-          if ((x2 - x1) > 60 && (y2 - y1) > 60) {
-            targetRect = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
-          }
+      this.#syncFloatingExcludedRects();
+    };
+    const postNative = (message) => window.webkit.messageHandlers.paperNative.postMessage(message);
+    const exportName = (el) => (el?.dataset.label || this._lastSavedDocName || 'Paper').replace(/[^\w .-]+/g, '-').trim() || 'Paper';
+    const download = (blob, filename) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      this.showToast(`Downloaded ${filename}`);
+    };
+    /** The selected artboard, or the first one */
+    const exportTarget = () => {
+      const board = this.scene.selectedEl?.closest('.paper-artboard') || this.worldEl.querySelector('.paper-artboard');
+      if (!board) this.showToast('There is nothing on this page to export');
+      return board;
+    };
+    const shareImage = async (format) => {
+      closeExport();
+      if (!this.isNativeHost) {
+        const board = exportTarget();
+        if (!board) return;
+        try {
+          const { data, mimeType } = await rasterize(this.agent.layerSvg(board), format, '2x');
+          download(await (await fetch(`data:${mimeType};base64,${data}`)).blob(), `${exportName(board)}.${format}`);
+        } catch (err) {
+          this.showToast(`Could not export ${format.toUpperCase()}: ${err.message}`);
         }
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          window.webkit.messageHandlers.paperNative.postMessage({
-            type: 'shareSnapshot',
-            rect: targetRect
-          });
-        }));
-      } else {
-        this.showToast('PNG Share Sheet runs natively on iPadOS');
+        return;
       }
+      // Hide all transient UI chrome (selection handles, 120Hz pill, thumb rail, popovers) for a pure export!
+      this.stageEl.classList.add('capturing-thumb');
+      const selAb = this.scene.selectedEl?.closest('.paper-artboard');
+      const sr = this.stageEl.getBoundingClientRect();
+      let targetRect = { x: sr.left, y: sr.top, w: sr.width, h: sr.height };
+      if (selAb) {
+        const ar = selAb.getBoundingClientRect();
+        // Intersect selected artboard with visible canvas stage (+ subtle 12px breathing room)
+        const pad = 12;
+        const x1 = Math.max(sr.left, ar.left - pad);
+        const y1 = Math.max(sr.top, ar.top - pad);
+        const x2 = Math.min(sr.right, ar.right + pad);
+        const y2 = Math.min(sr.bottom, ar.bottom + pad);
+        if ((x2 - x1) > 60 && (y2 - y1) > 60) targetRect = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+      }
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        postNative({ type: 'shareSnapshot', rect: targetRect, ...(format === 'jpg' && { format, name: exportName(selAb) }) });
+      }));
+    };
+    document.getElementById('btnSharePng')?.addEventListener('click', () => shareImage('png'));
+    document.getElementById('btnExportJpg').addEventListener('click', () => shareImage('jpg'));
+    document.getElementById('btnExportSvg').addEventListener('click', () => {
+      closeExport();
+      const board = exportTarget();
+      if (!board) return;
+      try {
+        const { svg } = this.agent.layerSvg(board);
+        const name = `${exportName(board)}.svg`;
+        if (!this.isNativeHost) {
+          download(new Blob([svg], { type: 'image/svg+xml' }), name);
+          return;
+        }
+        const bytes = new TextEncoder().encode(svg);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        postNative({ type: 'shareFile', name, mimeType: 'image/svg+xml', base64: btoa(binary) });
+      } catch (err) {
+        this.showToast(`Could not export SVG: ${err.message}`);
+      }
+    });
+    document.getElementById('btnExportPdf').addEventListener('click', () => {
+      closeExport();
+      const selAb = this.scene.selectedEl?.closest('.paper-artboard');
+      const boards = selAb ? [selAb] : [...this.worldEl.querySelectorAll('.paper-artboard')];
+      if (!boards.length) {
+        this.showToast('There is nothing on this page to export');
+        return;
+      }
+      const name = selAb ? exportName(selAb) : this._lastSavedDocName || 'Paper';
+      if (this.isNativeHost) postNative({ type: 'exportPDF', name, ...(selAb && { nodeIds: [selAb.dataset.nodeId] }) });
+      else this.#printBoards(boards, name);
     });
     document.getElementById('btnShareHtml')?.addEventListener('click', () => {
       exportPop.classList.add('hidden');
@@ -1535,11 +1930,7 @@ class PaperApp {
           return;
         }
         const blob = new Blob([snap.plainHTML], { type: 'text/html' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `${snap.name}.html`;
-        a.click();
-        this.showToast(`Downloaded ${snap.name}.html`);
+        download(blob, `${snap.name}.html`);
       });
     });
     document.getElementById('btnExportCopyJsx')?.addEventListener('click', () => {
@@ -1569,20 +1960,19 @@ class PaperApp {
     document.getElementById('btnCollapsePanels').addEventListener('click', toggleFocus);
     document.getElementById('btnRestorePanels').addEventListener('click', toggleFocus);
 
-    // Pages Switcher (Page 1 <-> Shader Kit 8-Shader Gallery + Add Blank Page)
+    // Pages Switcher (Page 1 <-> Shader Kit gallery + Add Blank Page)
     document.getElementById('pagesList').addEventListener('click', (e) => {
       const row = e.target.closest('.page-row[data-page]');
       if (row) this.switchPage(row.dataset.page);
     });
     document.getElementById('btnAddPage').addEventListener('click', () => {
-      const n = document.querySelectorAll('#pagesList .page-row').length + 1;
-      const pid = `page${n}`;
-      const btn = document.createElement('button');
-      btn.className = 'page-row';
-      btn.dataset.page = pid;
-      btn.innerHTML = `<span class="row-left"><svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="2" y="2.2" width="10" height="9.6" rx="1.6" stroke="currentColor" stroke-width="1.2" /></svg><span>Page ${n}</span></span><svg class="page-check" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L5 8.6L9.6 3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>`;
-      document.getElementById('pagesList').appendChild(btn);
-      this.switchPage(pid);
+      const doc = this.document;
+      const number = doc.pages.filter((p) => !p.divider).length + 1;
+      let n = number;
+      while (n === 2 || doc.getPage(`page${n}`)) n += 1; // An unopened page2 is the Shader Kit
+      doc.createPage({ id: `page${n}`, title: `Page ${number}` });
+      this.pagesChanged();
+      this.switchPage(`page${n}`);
     });
 
     // Editable Page Background Color (Unselected State)
@@ -1609,6 +1999,19 @@ class PaperApp {
     document.getElementById('compList').addEventListener('click', (e) => {
       const b = e.target.closest('[data-insert-comp]');
       if (b) this.scene.insertComponent(b.dataset.insertComp);
+      const own = e.target.closest('[data-insert-user-comp]');
+      if (own) this.#insertInstance(own.dataset.insertUserComp);
+    });
+    document.getElementById('btnCreateComponent').addEventListener('click', () => this.#createComponent());
+    document.getElementById('btnResetOverrides').addEventListener('click', () => {
+      this.#redrawSelected((instance) => this.agent.resetInstance(instance));
+      this.showToast('Overrides reset');
+    });
+    document.getElementById('instanceProps').addEventListener('change', (e) => {
+      const { instProp } = e.target.dataset;
+      if (!instProp) return;
+      const v = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? Number(e.target.value) || 0 : e.target.value;
+      this.#redrawSelected((instance) => this.agent.setProps(instance, { [instProp]: v }));
     });
 
     // Editing a token's value updates every layer that uses it
@@ -1617,7 +2020,23 @@ class PaperApp {
       // Live preview while the color picker is open. Re-rendering the rows here would close it.
       if (e.target.type === 'color') document.documentElement.style.setProperty(e.target.dataset.tokEdit, e.target.value);
     });
+    tokenGroups.addEventListener('click', (e) => {
+      const cssVar = e.target.closest('[data-tok-del]')?.dataset.tokDel;
+      const token = this.scene.tokens.find((t) => t.cssVar === cssVar);
+      if (!token) return;
+      this.scene.snapshot();
+      this.agent.replaceTokens(this.scene.tokens.filter((t) => t !== token)
+        .map(({ aliasOf, ...t }) => (aliasOf && aliasOf !== token.name ? { ...t, aliasOf } : t)));
+      this.onSceneMutated();
+      this.showToast(`Deleted "${token.name}". Layers that used it keep their look`);
+    });
     tokenGroups.addEventListener('change', (e) => {
+      const { tokRename } = e.target.dataset;
+      if (tokRename) {
+        if (!this.scene.renameToken(tokRename, e.target.value)) this.showToast(e.target.value.trim() ? `"${e.target.value.trim()}" is already taken` : 'A token needs a name');
+        this.renderThemeTokens();
+        return;
+      }
       const cssVar = e.target.dataset.tokEdit;
       if (!cssVar) return;
       if (!this.scene.setTokenValue(cssVar, e.target.value)) this.showToast(`"${e.target.value}" isn't a valid value here`);
@@ -1948,6 +2367,12 @@ class PaperApp {
     bindStyle('inpClip', (el, _, chk) => { el.style.overflow = chk ? 'hidden' : 'visible'; });
     bindStyle('inpRadius', (el, v) => { el.style.borderRadius = `${v}px`; document.getElementById('inpRadiusSlider').value = Math.min(48, v); });
     bindStyle('inpRadiusSlider', (el, v) => { el.style.borderRadius = `${v}px`; document.getElementById('inpRadius').value = v; });
+    for (const [id, prop] of Object.entries(CORNERS)) bindStyle(id, (el, v) => { el.style[prop] = `${Math.max(0, Number(v) || 0)}px`; });
+    document.getElementById('btnCorners').addEventListener('click', () => {
+      this._cornersOpen = document.getElementById('cornerGrid').classList.contains('hidden');
+      this.syncInspectorValues();
+      if (!this._cornersOpen && !document.getElementById('cornerGrid').classList.contains('hidden')) this.showToast('Corners stay open while they differ');
+    });
     bindStyle('inpOpacity', (el, v) => { el.style.opacity = `${Math.max(0, Math.min(100, v)) / 100}`; });
     bindStyle('inpBlend', (el, v) => { el.style.mixBlendMode = v; });
     bindStyle('inpFillColor', (el, v) => { el.style.backgroundColor = v; });
@@ -1986,6 +2411,12 @@ class PaperApp {
       this.scene.selectedEl.style.boxShadow = SHADOW_PRESETS[b.dataset.shadow] || 'none';
       this.onSceneMutated();
     });
+    const editShadow = (el, change) => {
+      const shadow = parseShadow(getComputedStyle(el).boxShadow);
+      if (shadow) el.style.boxShadow = formatShadow({ ...shadow, ...change(shadow) });
+    };
+    for (const [id, key] of Object.entries(SHADOW_FIELDS)) bindStyle(id, (el, v) => editShadow(el, () => ({ [key]: Number(v) || 0 })));
+    bindStyle('inpShadowColor', (el, v) => editShadow(el, (shadow) => ({ color: keepAlpha(v, shadow.color) })));
     const setBlur = (el, v) => {
       const n = Math.max(0, Math.min(48, Number(v) || 0));
       el.style.backdropFilter = n > 0 ? `blur(${n}px)` : 'none';
@@ -2114,13 +2545,52 @@ class PaperApp {
       this.scene.snapshot();
       this.scene.applyShaderToNode(sel, 'none', 0, 0, true);
       if (b.dataset.fmode === 'gradient') {
-        sel.style.backgroundImage = 'linear-gradient(135deg, #81ACEC 0%, #EFEFE4 100%)';
+        const solids = fillLayers(getComputedStyle(sel).backgroundImage).filter((layer) => describeFill(layer).kind === 'solid');
+        sel.style.backgroundImage = [...solids, gradientLayer('#81ACEC', '#EFEFE4')].join(', ');
       } else {
         sel.style.backgroundImage = 'none';
         if (!cssColor(getComputedStyle(sel).backgroundColor)) sel.style.backgroundColor = '#FFFFFF';
       }
       this.onSceneMutated();
     });
+    // Fills stacked above the base color, topmost first. Written as authored, so links to tokens in the other layers survive.
+    const writtenFills = (el) => {
+      const shown = fillLayers(getComputedStyle(el).backgroundImage);
+      const written = fillLayers(el.style.backgroundImage);
+      return written.length === shown.length ? written : shown;
+    };
+    const addFill = (layer) => {
+      const sel = this.scene.selectedEl;
+      if (!sel) return;
+      this.scene.snapshot();
+      sel.style.backgroundImage = [layer, ...writtenFills(sel)].join(', ');
+      this.onSceneMutated();
+    };
+    document.getElementById('btnAddSolidFill').addEventListener('click', () => addFill(solidLayer('rgba(103, 158, 238, 0.4)')));
+    document.getElementById('btnAddGradientFill').addEventListener('click', () => addFill(gradientLayer('rgba(129, 172, 236, 0.7)', 'rgba(239, 239, 228, 0.2)')));
+    const fillStack = document.getElementById('fillStack');
+    fillStack.addEventListener('click', (e) => {
+      const del = e.target.closest('[data-fill-del]');
+      const sel = this.scene.selectedEl;
+      if (!del || !sel) return;
+      this.scene.snapshot();
+      sel.style.backgroundImage = writtenFills(sel).filter((_, i) => i !== Number(del.dataset.fillDel)).join(', ') || 'none';
+      this.onSceneMutated();
+    });
+    fillStack.addEventListener('input', (e) => {
+      const sel = this.scene.selectedEl;
+      if (e.target.dataset.fillColor === undefined || !sel) return;
+      const index = Number(e.target.closest('[data-fill]').dataset.fill);
+      const n = Number(e.target.dataset.fillColor);
+      snapOncePerEdit(`fill${index}.${n}`, sel);
+      const shown = fillLayers(getComputedStyle(sel).backgroundImage)[index];
+      const next = writtenFills(sel);
+      next[index] = recolorFill(shown, n, keepAlpha(e.target.value, describeFill(shown).colors[n]));
+      sel.style.backgroundImage = next.join(', ');
+      this.onSceneMutated();
+    });
+    fillStack.addEventListener('change', () => { inspSnapKey = ''; });
+    document.getElementById('shaderTypeGrid').innerHTML = SHADER_CATALOG.map((sh) => `<button data-stype="${sh.id}" title="${escapeHtml(sh.desc)}">${escapeHtml(sh.label)}</button>`).join('');
     document.getElementById('shaderTypeGrid').addEventListener('click', (e) => {
       const b = e.target.closest('[data-stype]');
       if (b && this.scene.selectedEl) {
@@ -2162,7 +2632,7 @@ class PaperApp {
       if (wrap && canvas) {
         snapShaderOnce(wrap);
         wrap.dataset.shaderSpeed = String(spd);
-        this.shaderEngine.update(canvas, { speed: spd });
+        this.shaderEngine.updateProps(canvas, { speed: spd });
         this.#scheduleAutoSave();
       }
     });
@@ -2172,7 +2642,7 @@ class PaperApp {
       if (!wrap || !canvas) return;
       snapShaderOnce(wrap);
       wrap.dataset.shaderTint = hex === 'default' ? '' : hex;
-      this.shaderEngine.update(canvas, { tintHex: hex });
+      this.shaderEngine.updateProps(canvas, { tintHex: hex });
       this.tools.emitAudio('snap');
       this.#scheduleAutoSave();
     };
@@ -3040,23 +3510,16 @@ class PaperApp {
       showToast: (msg) => this.showToast(msg),
       // Agent writes return true, false (node not found), or a string explaining why nothing was changed
       mcpUpsertHtml: (id, name, html) => {
-        const blocked = this.#mcpWriteBlocker();
+        const blocked = this.agentEditBlocker();
         if (blocked) return blocked;
         const t0 = performance.now();
         this.scene.upsertHtmlArtboard(id, name, html);
         const ms = (performance.now() - t0).toFixed(1);
-        const traceCard = document.getElementById('mcpTraceCard');
-        const head = traceCard?.querySelector('.mcp-trace-head span');
-        if (head) head.textContent = 'PAPER MCP · LIVE STREAM';
-        traceCard.classList.remove('hidden');
-        document.getElementById('mcpTraceLines').innerHTML = `
-          <div>✓ mcp.write_html("${escapeHtml(name)}") · ${ms}ms</div>
-          <div>✓ sanitized DOM live</div>
-        `;
+        this.showAgentTrace([`✓ mcp.write_html("${name}") · ${ms}ms`, `✓ sanitized DOM live`]);
         return true;
       },
       mcpUpdateStyles: (nodeId, styles) => {
-        const blocked = this.#mcpWriteBlocker();
+        const blocked = this.agentEditBlocker();
         if (blocked) return blocked;
         if (!nodeId || !styles) return false;
         const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(nodeId)) : String(nodeId).replace(/"/g, '\\"');
@@ -3068,18 +3531,11 @@ class PaperApp {
         this.scene.snapshot();
         applyStyles(el, styles);
         this.scene.select(el);
-        const traceCard = document.getElementById('mcpTraceCard');
-        const head = traceCard?.querySelector('.mcp-trace-head span');
-        if (head) head.textContent = 'PAPER MCP · LIVE STREAM';
-        traceCard.classList.remove('hidden');
-        document.getElementById('mcpTraceLines').innerHTML = `
-          <div>✓ mcp.update_styles("${escapeHtml(el.dataset.label || nodeId)}")</div>
-          <div>✓ keys: ${escapeHtml(Object.keys(styles).join(', '))}</div>
-        `;
+        this.showAgentTrace([`✓ mcp.update_styles("${el.dataset.label || nodeId}")`, `✓ keys: ${Object.keys(styles).join(', ')}`]);
         return true;
       },
       mcpApplyShader: (nodeId, shader, angle = 132, tilt = 58) => {
-        const blocked = this.#mcpWriteBlocker();
+        const blocked = this.agentEditBlocker();
         if (blocked) return blocked;
         if (!nodeId) return false;
         const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(nodeId)) : String(nodeId).replace(/"/g, '\\"');
@@ -3090,15 +3546,27 @@ class PaperApp {
         }
         this.scene.applyShaderToNode(el, shader, angle, tilt);
         this.scene.select(el);
-        const traceCard = document.getElementById('mcpTraceCard');
-        const head = traceCard?.querySelector('.mcp-trace-head span');
-        if (head) head.textContent = 'PAPER MCP · LIVE STREAM';
-        traceCard.classList.remove('hidden');
-        document.getElementById('mcpTraceLines').innerHTML = `
-          <div>✓ mcp.apply_shader("${escapeHtml(shader)}", { angle: ${Math.round(angle)} })</div>
-          <div>✓ WebGL2 live on iPad Pro</div>
-        `;
+        this.showAgentTrace([`✓ mcp.apply_shader("${shader}", { angle: ${Math.round(angle)} })`, `✓ WebGL2 live on iPad Pro`]);
         return true;
+      },
+      mcpGetServerConfig: () => getServerConfig(),
+      /** `argsJSON` is a JSON string or an object. Returns an MCP result, or a Promise of one when an image has to be drawn. */
+      mcpCallTool: (sessionId, name, argsJSON) => this.agent.callTool(sessionId, name, argsJSON),
+      mcpRemoveSession: (sessionId) => {
+        this.agent.removeSession(sessionId);
+        return true;
+      },
+      /** Where a layer is on screen, and in `world` on the canvas. Null when it isn't on the page being shown. */
+      mcpGetNodeRect: (nodeId) => {
+        const el = this.worldEl.querySelector(nodeSelector(nodeId));
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        const base = this.worldEl.getBoundingClientRect();
+        const { scale } = this.camera;
+        return {
+          x: r.left, y: r.top, width: r.width, height: r.height, left: r.left, top: r.top, w: r.width, h: r.height,
+          world: { x: (r.left - base.left) / scale, y: (r.top - base.top) / scale, width: r.width / scale, height: r.height / scale }
+        };
       },
       mcpGetTree: () => {
         const nodes = this.scene.getNodeTree().map((n) => {

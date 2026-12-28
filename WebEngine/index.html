@@ -132,7 +132,7 @@
         <div class="projects-grid" id="allProjectsGrid"></div>
       </div>
 
-      <!-- Dedicated Live 8-Shader Gallery View (shown when clicking "Shader Kit" in Home sidebar) -->
+      <!-- Dedicated Live 17-Shader Gallery View (shown when clicking "Shader Kit" in Home sidebar) -->
       <div class="hidden" id="homeShadersSection">
         <div class="home-section-label">Live WebGL2 Shaders · Zero Runtime Dependencies</div>
         <div class="projects-grid" id="homeShadersGrid"></div>
@@ -213,8 +213,12 @@
       <div class="left-pane" id="paneComponents">
         <div class="pane-subhead">
           <span id="compCountLbl">4 components</span>
+          <div class="subhead-btns">
+            <button class="p-mini-btn" id="btnCreateComponent" title="Create component from the selected layer" aria-label="Create component from the selected layer">+</button>
+          </div>
         </div>
         <div class="comp-list" id="compList">
+          <div class="user-comp-list" id="userCompList"></div>
           <button class="comp-item" data-insert-comp="plant-card">
             <span class="comp-thumb thumb-plant"></span>
             <span class="comp-item-meta"><strong>PlantCard</strong><small>200 × Fit 256</small></span>
@@ -438,6 +442,18 @@
           <strong>Share Snapshot (PNG)</strong>
           <span>Captures live DOM + WebGL2 shaders via AirDrop / Photos</span>
         </button>
+        <button class="export-row" id="btnExportJpg">
+          <strong>Export JPG</strong>
+          <span>Smaller file, same snapshot</span>
+        </button>
+        <button class="export-row" id="btnExportPdf">
+          <strong>Export PDF</strong>
+          <span>The selected artboard, or every artboard on this page</span>
+        </button>
+        <button class="export-row" id="btnExportSvg">
+          <strong>Export SVG</strong>
+          <span>The selected artboard. Shaders become still images</span>
+        </button>
         <button class="export-row" id="btnShareHtml">
           <strong>Share Plain .html File</strong>
           <span>Exports standalone HTML via native iPadOS Share Sheet</span>
@@ -535,7 +551,7 @@
             <span>Copy link</span>
             <span class="kbd">⌘L</span>
           </button>
-          <button class="share-icon-btn" id="btnOpenExport" data-tip="Export PNG / HTML" aria-label="Export and Share">
+          <button class="share-icon-btn" id="btnOpenExport" data-tip="Export &amp; Share" aria-label="Export and Share">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.4V10M8 2.4L5.2 5.2M8 2.4L10.8 5.2M3.2 8.6V12.4C3.2 13 3.6 13.4 4.2 13.4H11.8C12.4 13.4 12.8 13 12.8 12.4V8.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" /></svg>
           </button>
         </div>
@@ -624,12 +640,16 @@
               <input class="p-text-in" type="text" id="propName" data-prop-for="name" />
               <label class="prop-lbl" data-prop-for="latin">Latin name</label>
               <input class="p-text-in" type="text" id="propLatin" data-prop-for="latin" />
-              <label class="prop-lbl">Compact</label>
-              <div class="p-seg-2" id="propCompact">
-                <button data-val="off" class="active">Off</button>
-                <button data-val="on">On</button>
+              <div class="prop-field-stack" id="propCompactRow">
+                <label class="prop-lbl">Compact</label>
+                <div class="p-seg-2" id="propCompact">
+                  <button data-val="off" class="active">Off</button>
+                  <button data-val="on">On</button>
+                </div>
               </div>
             </div>
+            <div class="prop-field-stack hidden" id="instanceProps"></div>
+            <button class="copy-link-btn hidden" id="btnResetOverrides">Reset Overrides</button>
           </section>
 
           <!-- Typography Section (Auto-shown when a text layer is selected) -->
@@ -665,10 +685,16 @@
 
           <!-- Radius Section with Exact Paper Horizontal Slider -->
           <section class="insp-sec">
-            <div class="insp-sec-head"><span>Radius</span><span class="sec-sym">⤢</span></div>
+            <div class="insp-sec-head"><span>Radius</span><button class="p-text-btn" id="btnCorners" title="Set each corner by itself">Corners</button></div>
             <div class="slider-row">
               <input type="range" class="p-slider" id="inpRadiusSlider" min="0" max="48" value="0" />
               <label class="p-field narrow"><input type="number" id="inpRadius" min="0" max="96" value="0" /></label>
+            </div>
+            <div class="grid-2 hidden" id="cornerGrid">
+              <label class="p-field"><span class="lbl">TL</span><input type="number" id="inpRadTL" min="0" aria-label="Top left radius" /></label>
+              <label class="p-field"><span class="lbl">TR</span><input type="number" id="inpRadTR" min="0" aria-label="Top right radius" /></label>
+              <label class="p-field"><span class="lbl">BL</span><input type="number" id="inpRadBL" min="0" aria-label="Bottom left radius" /></label>
+              <label class="p-field"><span class="lbl">BR</span><input type="number" id="inpRadBR" min="0" aria-label="Bottom right radius" /></label>
             </div>
           </section>
 
@@ -697,25 +723,22 @@
               <button data-fmode="gradient">Gradient</button>
               <button data-fmode="shader">Shader</button>
             </div>
+            <!-- Fills stacked above the base color, topmost first -->
+            <div class="fill-stack" id="fillStack"></div>
             <div class="p-field full" id="fillColorField">
               <input type="color" class="swatch-in" id="inpFillColor" value="#EAE8E1" />
               <input type="text" id="inpFillHex" value="EAE8E1" />
               <span class="unit" id="inpFillAlpha">100%</span>
             </div>
+            <div class="fill-add-row">
+              <button class="p-text-btn" id="btnAddSolidFill">+ Solid</button>
+              <button class="p-text-btn" id="btnAddGradientFill">+ Gradient</button>
+            </div>
             <!-- Color Token Picker Dropdown (1:1 tokens-main.png) -->
             <div class="token-dropdown hidden" id="colorTokenDropdown"></div>
-            <!-- Paper WebGL2 Shader Uniform Controls (8 Official Paper-Style Shaders) -->
+            <!-- Paper WebGL2 Shader Uniform Controls (types are filled in from SHADER_CATALOG) -->
             <div class="shader-box-ui hidden" id="shaderUniformBox">
-              <div class="shader-chip-grid" id="shaderTypeGrid">
-                <button data-stype="fluted-glass" class="active">Fluted</button>
-                <button data-stype="liquid-metal">Metal</button>
-                <button data-stype="mesh-gradient">Mesh</button>
-                <button data-stype="halftone-dither">Dither</button>
-                <button data-stype="grain-gradient">Grain</button>
-                <button data-stype="halftone-cmyk">CMYK</button>
-                <button data-stype="god-rays">Rays</button>
-                <button data-stype="paper-texture">Paper</button>
-              </div>
+              <div class="shader-chip-grid" id="shaderTypeGrid"></div>
               <div class="grid-2">
                 <label class="p-field"><span class="lbl">Az°</span><input type="number" id="inpShaderAngle" min="0" max="360" value="132" /></label>
                 <label class="p-field"><span class="lbl">Tilt</span><input type="number" id="inpShaderTilt" min="0" max="100" value="58" /></label>
@@ -752,6 +775,15 @@
               <button data-shadow="none" class="active">None</button>
               <button data-shadow="soft">Soft</button>
               <button data-shadow="deep">Deep</button>
+            </div>
+            <div class="prop-field-stack hidden" id="shadowCustom">
+              <div class="grid-2">
+                <label class="p-field"><span class="lbl">X</span><input type="number" id="inpShadowX" aria-label="Shadow X" /></label>
+                <label class="p-field"><span class="lbl">Y</span><input type="number" id="inpShadowY" aria-label="Shadow Y" /></label>
+                <label class="p-field"><span class="lbl">Blur</span><input type="number" id="inpShadowBlur" min="0" aria-label="Shadow blur" /></label>
+                <label class="p-field"><span class="lbl">Spread</span><input type="number" id="inpShadowSpread" aria-label="Shadow spread" /></label>
+              </div>
+              <label class="p-field full"><input type="color" class="swatch-in" id="inpShadowColor" /><span class="fill-kind">Color</span><span class="unit" id="lblShadowAlpha">100%</span></label>
             </div>
             <div class="slider-row">
               <span class="prop-lbl">Blur</span>
