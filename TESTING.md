@@ -30,12 +30,16 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 - **Paste HTML / SVG Tool** *(clipboard icon)*: Copies any `<svg>`, HTML snippet, or text from your iPad clipboard directly onto the canvas as editable layers.
 - **Duplicate (`Dup`) & Draggable Modifier Bar:** Grab the **6-dot grip** at the top of the floating `Lock / Dup / MCP / Wheel / Undo / Redo` bar to move it anywhere on screen. Tap **Dup** to clone the selected element or artboard.
 
-## 4. Paper Shaders (17 Zero-Dep WebGL2 Shaders) + Pencil 2 Tilt & Azimuth
-- **Shader Kit Gallery (Page 2):** In the Left Panel under **Pages**, tap **`Shader Kit`** to open a live gallery of all **17 zero-dependency WebGL2 shaders**:
+## 4. Paper Shaders (31 Zero-Dep WebGL2 Shaders) + Pencil 2 Tilt & Azimuth
+- **Shader Kit Gallery (Page 2):** In the Left Panel under **Pages**, tap **`Shader Kit`** to open a live gallery of all **31 zero-dependency WebGL2 shaders** (the 30 of Paper Desktop, and `HalftoneDither`):
   1. `FlutedGlass` · 2. `LiquidMetal` · 3. `MeshGradient` · 4. `HalftoneDither`
   5. `GrainGradient` · 6. `HalftoneCMYK` · 7. `GodRays` · 8. `PaperTexture`
-  9. `DotOrbit` · 10. `DotGrid` · 11. `Warp` · 12. `Spiral` · 13. `Water`
-  14. `PerlinNoise` · 15. `Voronoi` · 16. `NeuroNoise` · 17. `Metaballs`
+  9. `DotOrbit` · 10. `DotGrid` · 11. `Warp` · 12. `Spiral`
+  13. `Water` · 14. `PerlinNoise` · 15. `Voronoi` · 16. `NeuroNoise`
+  17. `Metaballs` · 18. `ImageDithering` · 19. `HalftoneDots` · 20. `LensDistortion`
+  21. `Heatmap` · 22. `GemSmoke` · 23. `StaticMeshGradient` · 24. `StaticRadialGradient`
+  25. `Dithering` · 26. `Swirl` · 27. `Waves` · 28. `SimplexNoise`
+  29. `PulsingBorder` · 30. `ColorPanels` · 31. `SmokeRing`
 - **Steer with Apple Pencil 2:**
   1. Tap the **3D Cube icon** (*Paper Shaders — Hover & Tilt Pencil*) on the vertical tool rail.
   2. Hold your Apple Pencil 2 tip ~5mm above any shader card (hovering):
@@ -80,18 +84,23 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
    PAPER_MCP_TOKEN=<SESSION_TOKEN> claude mcp add paper-ipad -- node "$(pwd)/scripts/paper-ipad-mcp.mjs" <YOUR_IPAD_IP> <SESSION_TOKEN>
    ```
    Your agent can then call `paper_get_tree`, `paper_get_selection`, `paper_write_html`, `paper_update_styles`, and `paper_apply_shader` live against your iPad canvas over Wi-Fi.
+5. **Try the Paper Desktop tools:** the 49 tools of Paper Desktop `0.5.20` take the same arguments here (MCP protocol `2025-11-25`). Ask your agent to:
+   - call `get_basic_info`, then `create_artboard` with `{ "name": "Hero", "styles": { "width": "400px", "height": "300px" } }`
+   - fill it with `write_jsx`, passing the new id as `targetNodeId` and `"mode": "insert-children"`
+   - call `update_styles` with `{ "updates": [{ "nodeId": "x" }] }`, which must be refused with an error that names the wrong argument
+   - tap **Undo** after each edit: one tap takes back one call
 
 ## 9. Automated Tests (also run in CI on every push)
 ```bash
 # Unit tests
-node --test tests/engine.test.mjs         # Export and sanitizing helpers
-node --test tests/shaders.test.mjs        # Shader catalog and engine
-node --test tests/mcp-parity.test.mjs     # JSX parser, document model, guides and MCP tool registry
+node --test tests/engine.test.mjs         # 7 tests: Export and sanitizing helpers
+node --test tests/shaders.test.mjs        # 11 tests: Shader catalog and engine
+node --test tests/mcp-parity.test.mjs     # 39 tests: JSX parser, document model, guides and MCP tool registry
 
 # Headless Chrome
-node --test tests/project-flow.test.mjs   # Save, rename, Home, agent edits, shader steering and SVG pasting
-node --test tests/editor-flow.test.mjs    # Inspector, tokens, paste, shortcuts, gestures and code export
-node --test tests/parity-e2e.test.mjs     # MCP tools on the live canvas, components, comments and exports
+node --test tests/project-flow.test.mjs   # 39 tests: Save, rename, Home, agent edits, shader steering and SVG pasting
+node --test tests/editor-flow.test.mjs    # 26 tests: Inspector, tokens, paste, shortcuts, gestures and code export
+node --test tests/parity-e2e.test.mjs     # 33 tests: MCP tools on the live canvas, components, comments and exports
 
 # Native code (macOS)
 swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests && /tmp/paperpad-swift-tests

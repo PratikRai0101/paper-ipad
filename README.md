@@ -49,11 +49,11 @@ This prototype splits the work into three layers. Real HTML, CSS, and WebGL2 sta
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/shader-kit-dark.png" alt="Dark Mode Shader Kit showing seventeen live WebGL2 shaders including FlutedGlass, LiquidMetal, MeshGradient, and HalftoneCMYK" /></td>
+    <td width="50%"><img src="docs/screenshots/shader-kit-dark.png" alt="Dark Mode Shader Kit showing live WebGL2 shaders including FlutedGlass, LiquidMetal, MeshGradient, and HalftoneCMYK" /></td>
     <td width="50%"><img src="docs/screenshots/universal-mcp.png" alt="Connect MCP popover showing the iPad LAN endpoint, per-session Bearer token, and JSON configuration for coding agents" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>17 zero-dependency WebGL2 shaders</strong><br /><sub>Steered live with Apple Pencil 2 tilt and rotation in Dark Mode</sub></td>
+    <td align="center"><strong>31 zero-dependency WebGL2 shaders</strong><br /><sub>Steered live with Apple Pencil 2 tilt and rotation in Dark Mode</sub></td>
     <td align="center"><strong>On-device Paper MCP over local Wi-Fi</strong><br /><sub>Authenticated Streamable HTTP server running on port 4318</sub></td>
   </tr>
 </table>
@@ -82,7 +82,7 @@ This prototype splits the work into three layers. Real HTML, CSS, and WebGL2 sta
 
 ### Live shaders and local-first files
 
-- Ships 17 raw GLSL 300 es shaders: `FlutedGlass`, `LiquidMetal`, `MeshGradient`, `HalftoneDither`, `GrainGradient`, `HalftoneCMYK`, `GodRays`, `PaperTexture`, `DotOrbit`, `DotGrid`, `Warp`, `Spiral`, `Water`, `PerlinNoise`, `Voronoi`, `NeuroNoise`, and `Metaballs`
+- Ships 31 raw GLSL 300 es shaders. 30 have the names Paper Desktop uses: `FlutedGlass`, `LiquidMetal`, `MeshGradient`, `GrainGradient`, `HalftoneCMYK`, `GodRays`, `PaperTexture`, `DotOrbit`, `DotGrid`, `Warp`, `Spiral`, `Water`, `PerlinNoise`, `Voronoi`, `NeuroNoise`, `Metaballs`, `ImageDithering`, `HalftoneDots`, `LensDistortion`, `Heatmap`, `GemSmoke`, `StaticMeshGradient`, `StaticRadialGradient`, `Dithering`, `Swirl`, `Waves`, `SimplexNoise`, `PulsingBorder`, `ColorPanels`, and `SmokeRing`. `HalftoneDither` is an extra
 - Controls shader animation speed and color tint live, culls off-screen canvases with `IntersectionObserver`, and recovers from WebGL context loss
 - Imports photos through `PHPickerViewController`, pastes sanitized HTML and SVG from the clipboard (preserving SVG IDs for gradients, clips, and masks), and shares frameless PNG snapshots or `.html` files through the system Share Sheet
 - Captures real `WKWebView` canvas thumbnails for saved projects on Projects Home
@@ -120,9 +120,20 @@ For OpenCode, place the same `url` and `headers` block under a top-level `"mcp"`
 | `paper_get_selection` | Returns the currently selected, force-drilled, or hovered node, computed styles, and live Pencil hover telemetry |
 | `paper_write_html` | Inserts or updates a sanitized HTML/CSS artboard on the canvas |
 | `paper_update_styles` | Applies inline CSS property updates to an explicit `nodeId` |
-| `paper_apply_shader` | Attaches any of the 17 WebGL2 shaders with custom angle and tilt to an explicit `nodeId` |
+| `paper_apply_shader` | Attaches any of the 31 WebGL2 shaders with custom angle and tilt to an explicit `nodeId` |
 
-The server also offers Paper's 49 canonical tools, such as `get_basic_info`, `write_jsx`, `update_styles`, and `export`. Call `get_guide` first to learn how they fit together.
+The server also offers the 49 tools of Paper Desktop `0.5.20`, such as `get_basic_info`, `write_jsx`, `update_styles`, and `export`. They have the same names and take the same arguments, so a call can be written the same way. Each also lists a title and read-only, destructive, and open-world hints:
+
+```json
+{ "name": "update_styles", "arguments": { "updates": [{ "nodeIds": ["card"], "styles": { "gap": 12 } }] } }
+```
+
+- `fileId` is optional, because the iPad works on the file that is open. Only `open_file` needs it.
+- `export` takes every format Desktop lists, but the iPad can't write all of them. It answers with an error for those.
+- Wrong or unknown arguments are refused, and the error names the one at fault, such as `updates[0].styles`.
+- Each edit on the open page is one undo step. A call that fails changes nothing.
+
+Agents should call `get_guide` first to learn how the tools fit together.
 
 The embedded server validates `Host` and `Origin` headers to block DNS rebinding, enforces Bearer authentication and body limits before buffering payloads, and strips `<script>` and `<style>` tags, inline event handlers, and unsafe URLs before HTML reaches the canvas, while keeping inline CSS on the artboard.
 
@@ -147,14 +158,14 @@ Apple Pencil 2 / Touch / Wi-Fi LAN
   │
   └─ Plane 1 · Zero-Dependency WebEngine (WebEngine/ via paper-app://)
        HTML/CSS Flexbox DOM · CSS @container breakpoints
-       17 raw GLSL 300 es WebGL2 shaders · Sketch-to-DOM · Code serializer
+       31 raw GLSL 300 es WebGL2 shaders · Sketch-to-DOM · Code serializer
 ```
 
 | Layer | Frameworks and role |
 | --- | --- |
 | Native shell | UIKit, `UIHoverGestureRecognizer`, `UIPencilInteraction`, `PHPickerViewController`, `UICanvasFeedbackGenerator` |
 | 120 Hz ink overlay | MetalKit (`MTKView`), `CADisplayLink`, custom vertex and fragment shaders in `OverlayShaders.metal` |
-| Local MCP server | `Network.framework` (`NWListener`) speaking HTTP/1.1 + MCP Streamable HTTP (JSON-RPC 2.0) |
+| Local MCP server | `Network.framework` (`NWListener`) speaking HTTP/1.1 + MCP Streamable HTTP (JSON-RPC 2.0, protocol `2025-11-25`) |
 | Offline canvas engine | `WKWebView` + `WKURLSchemeHandler` (`paper-app://`), vanilla ES modules, zero npm packages |
 | Storage | Local files in `Documents/PaperProjects/<Project>/` (`index.html`, `project.paper.json`, `thumbnail.jpg`) |
 

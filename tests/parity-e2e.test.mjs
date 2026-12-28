@@ -45,6 +45,9 @@ const fails = async (p, name, args, pattern) => {
   assert.match(textOf(result), pattern);
 };
 const query = (p, selector, fn = (el) => el.outerHTML) => p.run(`(sel) => { const el = document.querySelector(sel); return el && (${fn})(el); }`, selector);
+/** Draws markup in a new artboard on the page, and answers with its id */
+const draw = async (p, jsx) => (await ok(p, 'write_jsx', { jsx, targetNodeId: 'page1', mode: 'insert-children' })).nodeId;
+const restyle = (p, id, styles) => ok(p, 'update_styles', { updates: [{ nodeIds: [id], styles }] });
 const node = (id) => `#canvasWorld [data-node-id="${id}"]`;
 const style = (p, id, prop) => p.run((sel, k) => document.querySelector(sel)?.style.getPropertyValue(k) ?? null, node(id), prop);
 const select = (p, id) => p.run((sel) => {
@@ -83,6 +86,11 @@ flow('the server config lists every canonical tool and the legacy aliases', asyn
   assert.equal(LEGACY_TOOLS.length, 5);
   assert.deepEqual([...names].sort(), [...CANONICAL_TOOLS, ...LEGACY_TOOLS].map((t) => t.name).sort());
   assert.ok(config.instructions.length > 100);
+  for (const tool of config.tools) {
+    assert.ok(tool.title, tool.name);
+    assert.equal(typeof tool.annotations.readOnlyHint, 'boolean', tool.name);
+  }
+  assert.equal(config.tools.find((t) => t.name === 'write_jsx').inputSchema.additionalProperties, false);
   assert.match(textOf(await call(p, 'get_guide', { topic: 'paper-mcp-instructions' })), /\w{4}/);
   await fails(p, 'no_such_tool', {}, /unknown/i);
   const bad = await p.run(() => window.__paperBridge.mcpCallTool('s1', 'get_basic_info', '{oops'));
@@ -93,36 +101,45 @@ flow('agents can read the canvas', async (p) => {
   const info = await ok(p, 'get_basic_info');
   assert.deepEqual(info.artboards.map((a) => a.nodeId), ['ab']);
   assert.equal(info.artboards[0].width, 380);
-  assert.equal((await ok(p, 'get_node_info', { nodeId: 'text' })).text, 'Hello');
-  assert.deepEqual((await ok(p, 'get_children', { nodeId: 'ab' })).children.map((c) => c.nodeId), ['box', 'text']);
-  assert.equal((await ok(p, 'get_tree_summary')).count, 3);
-  assert.deepEqual((await ok(p, 'find_nodes', { query: 'third' })).matches.map((m) => [m.nodeId, m.pageId]), [['ab3', 'page3']]);
-  assert.equal((await ok(p, 'get_computed_styles', { nodeId: 'box' })).styles.backgroundColor, '#FF0000');
+  const { nodes, notFound } = await ok(p, 'get_node_info', { nodeIds: ['text', 'box', 'gone'] });
+  assert.deepEqual([nodes.map((n) => n.nodeId), nodes[0].text, notFound], [['text', 'box'], 'Hello', ['gone']]);
+  const { parents } = await ok(p, 'get_children', { nodeIds: ['ab', 'ab3'] });
+  assert.deepEqual(parents.map((parent) => parent.children.map((c) => c.nodeId)), [['box', 'text'], []]);
+  const summary = await ok(p, 'get_tree_summary', { nodeIds: ['ab', 'gone'], depth: 1 });
+  assert.deepEqual([summary.summaries[0].nodeId, summary.summaries[0].children.length, summary.notFound], ['ab', 2, ['gone']]);
+  assert.deepEqual((await ok(p, 'find_nodes', { name: 'thi*' })).nodes.map((m) => [m.nodeId, m.pageId]), [['ab3', 'page3']]);
+  assert.deepEqual((await ok(p, 'find_nodes', { name: '*', filters: [{ styleName: 'backgroundColor', styleValue: '#FF0000' }], nodeId: 'ab' })).nodes.map((m) => m.nodeId), ['box']);
+  assert.deepEqual((await ok(p, 'find_nodes', { textValue: 'hel*', pageId: 'page1' })).nodes.map((m) => m.nodeId), ['text']);
+  const styles = (await ok(p, 'get_computed_styles', { nodeIds: ['box', 'text'] })).nodes;
+  assert.deepEqual([styles[0].styles.backgroundColor, styles[1].styles.fontSize], ['#FF0000', '20px']);
   await select(p, 'text');
   assert.equal((await ok(p, 'get_selection')).selection[0].nodeId, 'text');
-  assert.ok(await ok(p, 'get_font_family_info', {}));
+  const fonts = await ok(p, 'get_font_family_info', { familyNames: ['Inter', 'SF Pro Text'] });
+  assert.deepEqual(fonts.families.map((f) => f.familyName ?? f.family ?? f.name), ['Inter', 'SF Pro Text']);
   assert.equal((await ok(p, 'get_fill_image', { nodeId: 'box' })).image, null);
   assert.equal(await depth(p), 0, 'reading adds no undo steps');
 });
 
 flow('agents can create, restyle, rename, copy, move and delete layers, one undo step each', async (p) => {
-  const board = await ok(p, 'create_artboard', { name: 'Hero', width: 320, height: 200 });
-  const id = board.nodeId ?? board.id;
-  assert.equal(await query(p, node(id), (el) => el.offsetWidth), 320);
-  await ok(p, 'write_jsx', { parentId: id, jsx: '<div style={{ padding: 8 }}><h1>Title</h1><p>Body &amp; more</p></div>' });
+  const { nodeId: id } = await ok(p, 'create_artboard', { name: 'Hero', styles: { width: '400px', height: '300px', backgroundColor: '#112233' } });
+  assert.deepEqual(await query(p, node(id), (el) => [el.offsetWidth, el.offsetHeight, getComputedStyle(el).backgroundColor]), [400, 300, 'rgb(17, 34, 51)']);
+  await ok(p, 'write_jsx', { targetNodeId: id, mode: 'insert-children', jsx: '<div style={{ padding: 8 }}><h1>Title</h1><p>Body &amp; more</p></div>' });
   assert.match(await query(p, node(id), (el) => el.textContent), /TitleBody & more/);
   assert.equal(await depth(p), 2);
-  await ok(p, 'update_styles', { nodeId: 'box', styles: { backgroundColor: '#00FF00', borderRadius: 12 } });
-  assert.equal(await style(p, 'box', 'border-radius'), '12px');
-  await fails(p, 'update_styles', { nodeId: 'box', styles: { color: 'nonsense!' } }, /not valid/i);
-  await ok(p, 'set_text_content', { nodeId: 'text', text: '<b>Hi</b>' });
-  assert.equal(await query(p, node('text'), (el) => el.innerHTML), '&lt;b&gt;Hi&lt;/b&gt;');
+  await ok(p, 'update_styles', { updates: [{ nodeIds: ['box', 'text'], styles: { borderRadius: 12 } }, { nodeIds: ['box'], styles: { backgroundColor: '#00FF00' } }] });
+  assert.deepEqual([await style(p, 'box', 'border-radius'), await style(p, 'text', 'border-radius')], ['12px', '12px']);
+  await fails(p, 'update_styles', { updates: [{ nodeIds: ['text'], styles: { opacity: 0.1 } }, { nodeIds: ['box'], styles: { color: 'nonsense!' } }] }, /not valid/i);
+  assert.equal(await style(p, 'text', 'opacity'), '', 'a batch that fails halfway changes nothing');
+  await ok(p, 'set_text_content', { updates: [{ nodeId: 'text', html: '<b>Hi</b>' }] });
+  assert.equal(await query(p, node('text'), (el) => el.querySelector('b').textContent), 'Hi');
   await ok(p, 'rename_nodes', { updates: [{ nodeId: 'ab', name: 'Renamed' }] });
   assert.equal(await query(p, `${node('ab')} > .ab-label`, (el) => el.textContent), 'Renamed');
-  const copy = await ok(p, 'duplicate_nodes', { nodeIds: ['box'] });
-  assert.equal(await query(p, node('ab'), (el) => el.querySelectorAll('[data-label="Box"]').length), 2);
-  await ok(p, 'move_nodes', { nodeIds: ['text'], parentId: id, index: 0 });
-  assert.equal(await query(p, node('text'), (el) => el.parentElement.dataset.nodeId), id);
+  const copy = await ok(p, 'duplicate_nodes', { nodes: [{ id: 'box' }, { id: 'text', parentId: id }] });
+  assert.equal(copy.nodeIds.length, 2);
+  assert.equal(await query(p, node('ab'), (el) => el.querySelectorAll('[data-label^="Box"]').length), 2);
+  assert.equal(await query(p, node(copy.nodeIds[1]), (el) => el.parentElement.dataset.nodeId), id);
+  await ok(p, 'move_nodes', { moves: [{ nodeId: 'text', parentId: id, index: 0 }, { nodeId: 'box', after: 'text' }] });
+  assert.deepEqual((await ok(p, 'get_children', { nodeIds: [id] })).parents[0].children.slice(0, 2).map((c) => c.nodeId), ['text', 'box']);
   const steps = await depth(p);
   await fails(p, 'delete_nodes', { nodeIds: [copy.nodeIds[0], 'missing'] }, /not found/i);
   assert.equal(await depth(p), steps, 'a failed call adds no undo step');
@@ -134,9 +151,45 @@ flow('agents can create, restyle, rename, copy, move and delete layers, one undo
   assert.match((await saved(p)).pages.page1, /Renamed/);
 });
 
+flow('write_jsx and write_html draw where they are told, without stray artboards', async (p) => {
+  const boards = () => p.run(() => document.querySelectorAll('#canvasWorld > .paper-artboard').length);
+  const swapped = await ok(p, 'write_jsx', { jsx: '<h2>Swapped</h2>', targetNodeId: 'text', mode: 'replace' });
+  assert.equal(await query(p, node('text')), null);
+  assert.equal(await query(p, node(swapped.nodeId), (el) => el.previousElementSibling.dataset.nodeId), 'box');
+  await ok(p, 'write_html', { html: '<i>inside</i>', targetNodeId: 'box', mode: 'insert-children' });
+  assert.equal(await query(p, node('box'), (el) => el.textContent), 'inside');
+  assert.equal(await boards(), 1);
+  const two = await ok(p, 'write_html', { html: '<p>One</p><p>Two</p>', targetNodeId: 'ab', mode: 'replace' });
+  assert.equal(await boards(), 1);
+  assert.deepEqual(await query(p, node(two.nodeId), (el) => [el.matches('.paper-artboard'), el.style.left, el.style.top, el.style.width, el.querySelectorAll('p').length]), [true, '120px', '80px', '380px', 2]);
+  await undo(p);
+  assert.ok(await query(p, node('ab')));
+  await draw(p, '<p>New board</p>');
+  assert.equal(await boards(), 2);
+  await fails(p, 'write_jsx', { jsx: '<p>x</p>' }, /targetNodeId/);
+  await fails(p, 'write_jsx', { jsx: '<p>x</p>', targetNodeId: 'gone', mode: 'replace' }, /not found/i);
+});
+
+flow('get_jsx, get_fill_image and get_screenshot show what is on the canvas', async (p) => {
+  const inline = textOf(await call(p, 'get_jsx', { nodeId: 'ab', includeRootPositioning: true }));
+  assert.match(inline, /style=\{\{[\s\S]*left/);
+  assert.doesNotMatch(textOf(await call(p, 'get_jsx', { nodeId: 'ab' })).split('>')[0], /left:/);
+  assert.match(textOf(await call(p, 'get_jsx', { nodeId: 'ab', styles: 'tailwind', expandInstances: true, includeRootPositioning: true })), /className=/);
+  const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await restyle(p, 'box', { backgroundImage: `url(data:image/png;base64,${pixel})` });
+  assert.deepEqual((await call(p, 'get_fill_image', { nodeId: 'box' })).content[0], { type: 'image', data: pixel, mimeType: 'image/png' });
+  const size = async (args) => JSON.parse((await call(p, 'get_screenshot', args)).content[0].text);
+  const whole = await size({ nodeId: 'box', scale: 2 });
+  assert.deepEqual([whole.width, whole.height], [400, 200]);
+  const part = await size({ nodeId: 'box', region: { x: 150, y: 10, width: 100, height: 30 } });
+  assert.deepEqual([part.width, part.height], [50, 30], 'a region stops at the edge of the node');
+  await fails(p, 'get_screenshot', { nodeId: 'box', region: { x: 500, y: 0, width: 5, height: 5 } }, /outside/);
+  await fails(p, 'get_screenshot', {}, /nodeId/);
+});
+
 flow('markup from an agent cannot run scripts', async (p) => {
-  await call(p, 'write_html', { name: 'X', html: '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script><a href="javascript:window.pwned=1">a</a><p class="comment-pin">ok</p>' });
-  await call(p, 'write_jsx', { jsx: '<div onClick="window.pwned=1"><iframe srcDoc="<script>top.pwned=1</script>" />hey</div>' });
+  await call(p, 'write_html', { targetNodeId: 'page1', mode: 'insert-children', html: '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script><a href="javascript:window.pwned=1">a</a><p class="comment-pin">ok</p>' });
+  await call(p, 'write_jsx', { targetNodeId: 'page1', mode: 'insert-children', jsx: '<div onClick="window.pwned=1"><iframe srcDoc="<script>top.pwned=1</script>" />hey</div>' });
   await sleep(150);
   assert.equal(await p.run(() => window.pwned ?? null), null);
   assert.doesNotMatch(await query(p, '#canvasWorld', (el) => el.innerHTML), /onerror|javascript:|<iframe|<script|onclick/i);
@@ -145,7 +198,7 @@ flow('markup from an agent cannot run scripts', async (p) => {
 
 flow('edits are refused while no project is open', async (p) => {
   await p.run(() => { window.__paperApp._lastSavedDocName = null; });
-  await fails(p, 'create_artboard', { name: 'Lost' }, /No project is open/);
+  await fails(p, 'create_artboard', { name: 'Lost', styles: { width: '100px', height: '100px' } }, /No project is open/);
   assert.doesNotMatch(await query(p, '#canvasWorld', (el) => el.innerHTML), /Lost/);
 });
 
@@ -163,73 +216,78 @@ flow('the legacy paper_* tools still work', async (p) => {
 // ─── MCP: pages, tokens, components, comments ────────────────────────────────
 
 flow('agents can add and arrange pages, and edit one that is not on screen', async (p) => {
-  const page = await ok(p, 'create_page', { name: 'Ideas', icon: '★' });
-  const id = page.page?.id ?? page.id ?? page.pageId;
-  const divider = await ok(p, 'create_page', { name: 'Archive', divider: true });
-  const dividerId = divider.page?.id ?? divider.id ?? divider.pageId;
-  await ok(p, 'arrange_pages', { order: [id, dividerId, 'page1', 'page3'] });
+  const icon = CANONICAL_TOOLS.find((t) => t.name === 'create_page').inputSchema.properties.icon.enum[0];
+  const { pageId: id } = await ok(p, 'create_page', { name: 'Ideas', icon });
+  const { pages } = await ok(p, 'arrange_pages', { order: [id, { type: 'divider' }, 'page1', 'page3'] });
+  const dividerId = pages[1].id;
   const list = () => p.run(() => [...document.getElementById('pagesList').children].map((el) => el.dataset.page || `-${el.textContent.trim()}`));
-  assert.deepEqual(await list(), [id, '-Archive', 'page1', 'page3']);
-  await ok(p, 'update_styles', { nodeId: 'ab3', styles: { backgroundColor: 'rgb(1, 2, 3)' } });
+  assert.deepEqual(await list(), [id, '-Divider', 'page1', 'page3']);
+  await restyle(p, 'ab3', { backgroundColor: 'rgb(1, 2, 3)' });
   assert.equal(await p.run(() => window.__paperApp.activePage), 'page1');
   await reopen(p);
-  assert.deepEqual(await list(), [id, '-Archive', 'page1', 'page3']);
+  assert.deepEqual(await list(), [id, '-Divider', 'page1', 'page3']);
   await p.run(() => window.__paperApp.switchPage('page3'));
   assert.equal(await style(p, 'ab3', 'background-color'), 'rgb(1, 2, 3)');
-  await ok(p, 'arrange_pages', { order: [], removeDividerIds: [dividerId] });
+  await fails(p, 'arrange_pages', { order: [], removeDividerIds: [dividerId] }, /missing page/);
+  await fails(p, 'arrange_pages', { order: [id, 'page1', 'page3'] }, /missing divider/);
+  await ok(p, 'arrange_pages', { order: [id, 'page1', 'page3'], removeDividerIds: [dividerId] });
   assert.deepEqual(await list(), [id, 'page1', 'page3']);
   await undo(p);
   assert.equal((await list()).length, 4);
 });
 
 flow('agents can create, change and remove tokens', async (p) => {
-  await ok(p, 'create_tokens', { tokens: [{ name: 'brand', type: 'color', value: '#123456' }, { name: 'accent', type: 'color', aliasOf: 'brand' }] });
-  const css = await ok(p, 'get_tokens', { format: 'css' });
-  assert.match(typeof css === 'string' ? css : JSON.stringify(css), /--tok-brand: #123456/);
-  await ok(p, 'update_styles', { nodeId: 'box', styles: { backgroundColor: 'var(--tok-accent)' } });
-  await ok(p, 'set_tokens', { tokens: [{ name: 'brand', value: '#654321' }] });
+  await ok(p, 'create_tokens', { tokens: [{ name: '--brand', type: 'color', value: '#123456' }, { name: '--accent', type: 'color', value: 'var(--brand)' }] });
+  assert.match(textOf(await call(p, 'get_tokens', { format: 'css' })), /--brand: #123456/);
+  await restyle(p, 'box', { backgroundColor: 'var(--accent)' });
+  await ok(p, 'set_tokens', { tokens: [{ name: '--brand', value: '#654321' }] });
   assert.equal(await query(p, node('box'), (el) => getComputedStyle(el).backgroundColor), 'rgb(101, 67, 33)');
-  await fails(p, 'create_tokens', { tokens: [{ name: 'evil', type: 'color', value: 'red', cssVar: '--c-ink' }] }, /app itself/);
-  await fails(p, 'create_tokens', { tokens: [{ name: 'wrong', type: 'color', value: '12px' }] }, /valid color/);
-  await ok(p, 'set_tokens', { tokens: [{ name: 'accent', value: null }] });
+  await fails(p, 'create_tokens', { tokens: [{ name: '--c-ink', type: 'color', value: 'red' }] }, /app itself/);
+  await fails(p, 'create_tokens', { tokens: [{ name: '--wrong', type: 'color', value: '12px' }] }, /valid color/);
+  await ok(p, 'set_tokens', { tokens: [{ name: '--accent', delete: true }] });
   assert.equal(await style(p, 'box', 'background-color'), 'rgb(101, 67, 33)');
   await undo(p);
-  assert.match(await style(p, 'box', 'background-color'), /--tok-accent/);
-  assert.ok(await p.run(() => window.__paperApp.scene.tokens.some((t) => t.name === 'accent')));
+  assert.match(await style(p, 'box', 'background-color'), /--accent/);
+  assert.ok(await p.run(() => window.__paperApp.scene.tokens.some((t) => t.name === '--accent')));
 });
 
 const CARD = 'function Card({ title = "Untitled", big = false }) { return <div style={{ padding: 10, width: 180, background: "#ffffff" }}><h3>{title}</h3><slot name="footer"><p>none</p></slot></div>; }';
 
 flow('components: instances take props, keep overrides, and can be reset', async (p) => {
-  await ok(p, 'write_jsx_component', { name: 'Card', jsx: CARD });
-  assert.match(await ok(p, 'get_jsx_component', { name: 'Card', componentId: 'card', id: 'card' }).then(JSON.stringify), /title/);
-  const made = await ok(p, 'write_jsx', { jsx: '<Card title="First" />' });
-  const id = made.nodeId;
+  await ok(p, 'write_jsx_component', { jsx: CARD });
+  assert.match(await ok(p, 'get_jsx_component', { componentId: 'card' }).then(JSON.stringify), /title/);
+  const id = await draw(p, '<Card title="First" />');
   assert.match(await query(p, node(id), (el) => el.textContent), /First/);
-  await ok(p, 'update_props', { nodeId: id, props: { title: 'Second' } });
+  await ok(p, 'update_props', { updates: [{ nodeIds: [id], props: { title: 'Second' } }] });
   assert.match(await query(p, node(id), (el) => el.textContent), /Second/);
-  await fails(p, 'update_props', { nodeId: id, props: { nope: 1 } }, /no "nope"/);
+  await fails(p, 'update_props', { updates: [{ nodeIds: [id], props: { nope: 1 } }] }, /no "nope"/);
   const heading = await query(p, `${node(id)} h3`, (el) => el.dataset.nodeId);
-  await ok(p, 'update_styles', { nodeId: heading, styles: { color: 'rgb(9, 9, 9)' } });
-  await ok(p, 'update_props', { nodeId: id, props: { title: 'Third' } });
+  await restyle(p, heading, { color: 'rgb(9, 9, 9)' });
+  await ok(p, 'update_props', { updates: [{ nodeIds: [id], props: { title: 'Third' } }] });
   assert.equal(await style(p, heading, 'color'), 'rgb(9, 9, 9)');
   assert.ok((await saved(p)).componentOverrides[id]);
-  await ok(p, 'reset_overrides', { nodeId: id });
+  await ok(p, 'write_jsx', { jsx: '<em>Signed</em>', targetNodeId: id, mode: 'replace', slot: 'footer' });
+  assert.match(await query(p, node(id), (el) => el.textContent), /ThirdSigned$/);
+  assert.deepEqual((await ok(p, 'find_nodes', { componentId: 'card' })).nodes.map((n) => n.nodeId), [id]);
+  await ok(p, 'reset_overrides', { nodeIds: [id] });
   assert.equal(await query(p, `${node(id)} h3`, (el) => el.style.color), '');
   assert.match(await query(p, node(id), (el) => el.textContent), /Third/);
-  await ok(p, 'write_jsx_component', { name: 'Card', jsx: CARD.replace('padding: 10', 'padding: 33') });
+  await ok(p, 'write_jsx_component', { jsx: CARD.replace('padding: 10', 'padding: 33') });
   assert.equal(await style(p, id, 'padding'), '33px', 'instances follow their component');
   assert.match(textOf(await call(p, 'get_jsx', { nodeId: id })), /<Card title="Third"/);
+  assert.doesNotMatch(textOf(await call(p, 'get_jsx', { nodeId: id, expandInstances: true })), /<Card/);
+  await ok(p, 'update_props', { updates: [{ nodeIds: [id], resetProps: ['title'] }] });
+  assert.match(await query(p, node(id), (el) => el.textContent), /Untitled/);
   assert.match(textOf(await call(p, 'export_jsx', { nodeId: 'ab' })), /className=/);
   await reopen(p);
-  assert.match(textOf(await call(p, 'export_jsx_component', { name: 'Card', componentId: 'card', id: 'card' })), /title/);
+  assert.match(textOf(await call(p, 'export_jsx_component', { componentId: 'card' })), /title/);
 });
 
 flow('a prop that was passed survives a new default, even when it equalled the old one', async (p) => {
-  const component = (title) => ({ name: 'Greeting', jsx: `function Greeting({ title = "${title}" }) { return <div><h3>{title}</h3></div>; }` });
+  const component = (title) => ({ jsx: `function Greeting({ title = "${title}" }) { return <div><h3>{title}</h3></div>; }` });
   await ok(p, 'write_jsx_component', component('Hi'));
-  const explicit = (await ok(p, 'write_jsx', { jsx: '<Greeting title="Hi" />' })).nodeId;
-  const plain = (await ok(p, 'write_jsx', { jsx: '<Greeting />' })).nodeId;
+  const explicit = await draw(p, '<Greeting title="Hi" />');
+  const plain = await draw(p, '<Greeting />');
   const texts = async () => [await query(p, `${node(explicit)} h3`, (el) => el.textContent), await query(p, `${node(plain)} h3`, (el) => el.textContent)];
   await ok(p, 'write_jsx_component', component('Bye'));
   assert.deepEqual(await texts(), ['Hi', 'Bye']);
@@ -237,44 +295,39 @@ flow('a prop that was passed survives a new default, even when it equalled the o
   await ok(p, 'write_jsx_component', component('Hi'));
   await ok(p, 'write_jsx_component', component('Later'));
   assert.deepEqual(await texts(), ['Hi', 'Later']);
-  await ok(p, 'reset_overrides', { instanceId: explicit });
+  await ok(p, 'reset_overrides', { nodeIds: [explicit] });
   assert.deepEqual(await texts(), ['Hi', 'Later']);
   assert.match(textOf(await call(p, 'get_jsx', { nodeId: explicit })), /<Greeting title="Hi"/);
   assert.doesNotMatch(textOf(await call(p, 'get_jsx', { nodeId: plain })), /title=|own-props/);
 });
 
 flow('set_component_link sets, saves, undoes and clears a link', async (p) => {
-  await ok(p, 'write_jsx_component', { name: 'Card', jsx: CARD });
+  await ok(p, 'write_jsx_component', { jsx: CARD });
   const link = async () => (await saved(p)).components.find((c) => c.name === 'Card').link ?? null;
-  await ok(p, 'set_component_link', { name: 'Card', link: { fileId: 'file-1' } });
-  assert.deepEqual(await link(), { fileId: 'file-1' });
+  await ok(p, 'set_component_link', { componentId: 'card', link: { exportName: 'Card', filePath: 'src/Card.tsx' } });
+  assert.deepEqual(await link(), { exportName: 'Card', filePath: 'src/Card.tsx' });
   await reopen(p);
-  assert.deepEqual(await link(), { fileId: 'file-1' });
+  assert.deepEqual(await link(), { exportName: 'Card', filePath: 'src/Card.tsx' });
   await ok(p, 'set_component_link', { componentId: 'card', link: null });
   assert.equal(await link(), null);
   await undo(p);
-  assert.deepEqual(await link(), { fileId: 'file-1' });
+  assert.deepEqual(await link(), { exportName: 'Card', filePath: 'src/Card.tsx' });
   await fails(p, 'set_component_link', { componentId: 'nope', link: null }, /not found/i);
 });
 
-flow('update_pages changes titles, icons, colors, layers and dividers', async (p) => {
-  await fails(p, 'update_pages', { updates: [{ id: 'page3', divider: true }] }, /not empty/);
-  await ok(p, 'delete_nodes', { nodeIds: ['ab3'] });
-  await ok(p, 'update_pages', { updates: [
-    { id: 'page1', title: 'Start', background: '#112233', html: '<h2>Fresh start</h2>' },
-    { id: 'page3', divider: true, html: '<p>never</p>' }
-  ] });
-  assert.match(await query(p, '#canvasWorld', (el) => el.textContent), /Fresh start/, 'the page on screen shows its new layers');
-  assert.equal(await query(p, node('ab')), null);
-  assert.equal(await p.run(() => window.__paperApp.stageEl.style.backgroundColor), 'rgb(17, 34, 51)');
-  assert.match(await query(p, '#pagesList', (el) => el.textContent), /Start/);
+flow('update_pages renames pages and sets or clears icons', async (p) => {
+  const icon = CANONICAL_TOOLS.find((t) => t.name === 'create_page').inputSchema.properties.icon.enum[0];
+  await ok(p, 'update_pages', { updates: [{ pageId: 'page1', name: 'Start', icon }, { pageId: 'page3', name: 'End' }] });
+  assert.match(await query(p, '#pagesList', (el) => el.textContent), /Start[\s\S]*End/);
   await reopen(p);
-  const state = await saved(p);
-  assert.match(state.pages.page1, /Fresh start/);
-  assert.equal(state.pages.page3 ?? '', '');
-  assert.equal(state.pageMeta.find((m) => m.id === 'page3').divider, true);
-  assert.equal(state.pageMeta.find((m) => m.id === 'page1').title, 'Start');
-  await fails(p, 'update_pages', { updates: [{ id: 'missing', title: 'x' }] }, /missing/);
+  const meta = async (id) => (await saved(p)).pageMeta.find((m) => m.id === id);
+  assert.deepEqual([(await meta('page1')).title, (await meta('page1')).icon], ['Start', icon]);
+  await ok(p, 'update_pages', { updates: [{ pageId: 'page1', icon: null }] });
+  assert.deepEqual([(await meta('page1')).title, (await meta('page1')).icon ?? null], ['Start', null]);
+  await fails(p, 'update_pages', { updates: [{ pageId: 'page1', name: 'Kept' }, { pageId: 'missing', name: 'x' }] }, /missing/);
+  assert.equal((await meta('page1')).title, 'Start');
+  await fails(p, 'update_pages', { updates: [{ pageId: 'page3', divider: true }] }, /divider/);
+  assert.ok(await query(p, node('ab')));
 });
 
 flow('the native side is told about every open panel and comment card', async (p) => {
@@ -321,9 +374,10 @@ flow('agents see comment threads and can resolve them', async (p) => {
   const listed = await ok(p, 'list_comment_threads');
   const thread = (listed.threads ?? listed)[0];
   assert.equal(thread.nodeId, 'box');
-  assert.match(textOf(await call(p, 'get_comment_thread', { threadId: thread.id })), /Too red/);
-  assert.match(textOf(await call(p, 'list_comment_thread_authors')), /You/);
-  await ok(p, 'set_comment_thread_status', { threadId: thread.id, status: 'resolved' });
+  assert.match(textOf(await call(p, 'get_comment_thread', { commentThreadId: thread.id })), /Too red/);
+  const authors = await ok(p, 'list_comment_thread_authors');
+  assert.deepEqual((authors.authors ?? authors).map((a) => [a.displayName, a.threadCount, a.messageCount]), [['You', 1, 1]]);
+  await ok(p, 'set_comment_thread_status', { commentThreadId: thread.id, status: 'resolved' });
   assert.equal(await query(p, '.comment-pin', (el) => el.classList.contains('resolved')), true);
   await undo(p);
   assert.equal(await query(p, '.comment-pin', (el) => el.classList.contains('resolved')), false);
@@ -331,25 +385,28 @@ flow('agents see comment threads and can resolve them', async (p) => {
 
 flow('layers an agent works on are outlined until it finishes or disconnects', async (p) => {
   const marked = () => p.run(() => document.querySelectorAll('#canvasWorld .mcp-working').length);
-  const made = await ok(p, 'create_artboard', { name: 'Busy' });
+  const made = await ok(p, 'create_artboard', { name: 'Busy', styles: { width: '100px', height: '100px' } });
   assert.ok(await marked() > 0);
   assert.doesNotMatch((await saved(p)).pages.page1, /mcp-working/);
   await ok(p, 'finish_working_on_nodes', { nodeIds: [made.nodeId ?? made.id] });
   assert.equal(await marked(), 0);
-  await ok(p, 'create_artboard', { name: 'Busy again' }, 's2');
+  await ok(p, 'create_artboard', { name: 'Busy again', styles: { width: '100px', height: '100px' } }, 's2');
   assert.ok(await marked() > 0);
   await p.run(() => window.__paperBridge.mcpRemoveSession('s2'));
   assert.equal(await marked(), 0);
 });
 
 flow('exports and node rects', async (p) => {
-  const svg = await call(p, 'export', { nodeIds: ['ab'], format: 'svg' });
+  const svg = await call(p, 'export', { nodes: { ab: [{ format: 'svg', scale: '1x' }] } });
   assert.match(textOf(svg), /<svg[\s\S]*Hello/);
   const webp = await call(p, 'export', { nodes: { box: [{ format: 'webp', scale: '1x' }] } });
   const image = webp.content.find((c) => c.type === 'image');
   assert.equal(image.mimeType, 'image/webp');
   assert.equal(Buffer.from(image.data, 'base64').toString('latin1', 8, 12), 'WEBP');
-  await fails(p, 'export', { nodeIds: ['ab'], format: 'gif' }, /gif/);
+  await fails(p, 'export', { nodes: { ab: [{ format: 'gif', scale: '1x' }] } }, /gif/);
+  await p.run(() => Object.assign(document.querySelector('[data-node-id="box"]').dataset, { export: '1', exportFormat: 'png', exportScale: '1x' }));
+  const marked = JSON.parse((await call(p, 'export', { nodes: 'nodes-with-exports-only' })).content[0].text).files;
+  assert.deepEqual(marked.map((f) => [f.nodeIds[0], f.format, f.width]), [['box', 'png', 200]]);
   const rect = await p.run(() => window.__paperBridge.mcpGetNodeRect('box'));
   const real = await query(p, node('box'), (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
   assert.deepEqual([rect.left, rect.top, rect.width, rect.height], real);
@@ -359,11 +416,11 @@ flow('exports and node rects', async (p) => {
 
 // ─── Shaders ─────────────────────────────────────────────────────────────────
 
-flow('all 17 shaders can be picked, set by props, and saved', async (p) => {
+flow('all 31 shaders can be picked, set by props, and saved', async (p) => {
   await select(p, 'box');
   await tap(p, '#fillModeSeg [data-fmode="shader"]');
   const types = await p.run(() => [...document.querySelectorAll('#shaderTypeGrid button')].map((b) => b.dataset.stype));
-  assert.equal(new Set(types).size, 17);
+  assert.equal(new Set(types).size, 31);
   for (const type of types) {
     await tap(p, `#shaderTypeGrid [data-stype="${type}"]`);
     const state = await p.run(() => {
@@ -372,7 +429,7 @@ flow('all 17 shaders can be picked, set by props, and saved', async (p) => {
     });
     assert.deepEqual(state, [type, type, type]);
   }
-  await ok(p, 'update_props', { nodeId: 'box', props: { type: 'Metaballs', speed: 2, tintHex: '#22C58B' } });
+  await ok(p, 'update_props', { updates: [{ nodeIds: ['box'], props: { type: 'Metaballs', speed: 2, tintHex: '#22C58B' } }] });
   assert.equal(await value(p, '#inpShaderSpeed'), '200');
   await reopen(p);
   const live = await p.run(() => window.__paperApp.shaderEngine.getProps(document.querySelector('[data-node-id="box"] canvas')));
@@ -385,7 +442,7 @@ flow('Home shows a picture of every shader, and an older Shader Kit gains the mi
   await p.waitFor(() => !document.getElementById('projectsHome').classList.contains('hidden'));
   await p.click('[data-hnav="shaders"]');
   const loaded = await p.run(() => Promise.all([...document.querySelectorAll('#homeShadersGrid img')].map((img) => fetch(img.src).then((r) => r.ok))));
-  assert.deepEqual(loaded, Array(17).fill(true));
+  assert.deepEqual(loaded, Array(31).fill(true));
   await p.click('[data-launch-shader="voronoi"]');
   await p.waitFor(() => window.__paperApp.scene.selectedEl?.dataset.shader === 'voronoi');
   assert.equal(await p.run(() => window.__paperApp.activePage), 'page2');
@@ -455,7 +512,7 @@ flow('fills can be stacked, recolored, removed and exported as code', async (p) 
 });
 
 flow('theme tokens can be renamed, deleted and brought back', async (p) => {
-  await ok(p, 'update_styles', { nodeId: 'box', styles: { backgroundColor: 'var(--tok-primary)' } });
+  await restyle(p, 'box', { backgroundColor: 'var(--tok-primary)' });
   await enter(p, '[data-tok-rename="--tok-primary"]', 'brand');
   assert.equal(await value(p, '[data-tok-rename="--tok-primary"]'), 'brand');
   await enter(p, '[data-tok-rename="--tok-primary"]', 'color-teal');
@@ -498,8 +555,8 @@ flow('a layer can become a component, and its instances can be edited and reset'
 });
 
 flow('component props can be edited in the inspector', async (p) => {
-  await ok(p, 'write_jsx_component', { name: 'Card', jsx: CARD });
-  const { nodeId } = await ok(p, 'write_jsx', { jsx: '<Card title="One" />' });
+  await ok(p, 'write_jsx_component', { jsx: CARD });
+  const nodeId = await draw(p, '<Card title="One" />');
   await select(p, nodeId);
   await enter(p, '#instanceProps [data-inst-prop="title"]', 'Two');
   assert.match(await query(p, node(nodeId), (el) => el.textContent), /Two/);
@@ -568,4 +625,39 @@ flow('the web preview downloads images and prints one artboard per page', async 
   await p.run(() => document.getElementById('btnExportPdf').click());
   const sheets = await p.run(() => document.getElementById('printFrame')?.contentDocument.querySelectorAll('section > svg').length ?? -1);
   assert.equal(sheets, await p.run(() => document.querySelectorAll('#canvasWorld > .paper-artboard').length));
+}, { native: false });
+
+flow('a copied link leads to the project, page and selected layer', async (p) => {
+  await p.run(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { window.copied = text; } } }));
+  await select(p, 'box');
+  await tap(p, '#btnCopyLink');
+  assert.equal(await p.run(() => window.copied), 'paper://open/Alpha?page=page1&node=box');
+  await p.run(() => window.__paperApp.scene.select(null));
+  await tap(p, '#btnCopyLink');
+  assert.equal(await p.run(() => window.copied), 'paper://open/Alpha?page=page1');
+});
+
+const addBrand = (p) => ok(p, 'create_tokens', { tokens: [{ name: '--color-primary', type: 'color', value: '#ff0000' }] });
+
+flow('sharing a project as HTML sends its tokens as CSS', async (p) => {
+  await addBrand(p);
+  await p.run(() => document.getElementById('btnShareHtml').click());
+  await p.waitFor(() => window.__host.log.some((m) => m.type === 'shareHTML'));
+  const sent = await p.run(() => window.__host.log.find((m) => m.type === 'shareHTML'));
+  assert.match(sent.tokensCSS, /:root[\s\S]*--color-primary: #ff0000;/i);
+  assert.match(sent.plainHTML, /Hello/);
+});
+
+flow('the HTML file the web preview downloads stands on its own, tokens included', async (p) => {
+  await addBrand(p);
+  await p.run(() => {
+    HTMLAnchorElement.prototype.click = () => {};
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob) => { window.shared = blob; return create(blob); };
+  });
+  await p.run(() => document.getElementById('btnShareHtml').click());
+  await p.waitFor(() => window.shared);
+  const html = await p.run(() => window.shared.text());
+  assert.match(html, /<style id="paper-tokens">[^<]*--color-primary: #ff0000;/i);
+  assert.match(html, /<article class="paper-artboard"/);
 }, { native: false });
