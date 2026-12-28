@@ -21,6 +21,13 @@ export function escapeJsxText(str) {
  * Decodes numeric HTML entities and strips all ASCII control characters & whitespace
  * so bypasses like `java&#9;script:alert(1)` or `java\nscript:` are rejected.
  */
+/** Whether every candidate of a `srcset` is a safe URL */
+export function isSafeSrcset(value) {
+  // As browsers read it: a URL runs to the next space, so it may hold commas (data: URLs do), then an optional size runs to the next comma
+  const candidates = String(value ?? '').matchAll(/[\s,]*(\S+)([^,]*)/g);
+  return [...candidates].every(([, url]) => url.split(/,(?=\s*[a-z][a-z0-9+.-]*:)/i).every((part) => isSafeUrl(part.replace(/,+$/, ''))));
+}
+
 export function isSafeUrl(rawVal) {
   if (rawVal == null) return true;
   const safeFromCodePoint = (cp) => (Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '');
