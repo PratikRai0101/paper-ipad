@@ -197,6 +197,43 @@ final class LocalMCPServer {
         return false
     }
 
+    /// Rejects loopback, LAN/RFC1918, link-local, CGNAT, and mDNS hosts so remote image fills cannot hit local services.
+    static func isPublicRemoteImageURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let rawHost = url.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !rawHost.isEmpty else {
+            return false
+        }
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") || host.hasSuffix(".internal") {
+            return false
+        }
+        if host == "::1" || host == "::" || host == "0:0:0:0:0:0:0:1" || host == "0:0:0:0:0:0:0:0" {
+            return false
+        }
+        if host.contains(":") {
+            // Reject IPv6 ULA (fc00::/7), link-local (fe80::/10), and IPv4-mapped (::ffff:...)
+            if host.hasPrefix("fc") || host.hasPrefix("fd") || host.hasPrefix("fe8") || host.hasPrefix("fe9")
+                || host.hasPrefix("fea") || host.hasPrefix("feb") || host.hasPrefix("::ffff:") {
+                return false
+            }
+            return true
+        }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 4, let octets = Optional(parts.compactMap { Int($0) }),
+           octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) {
+            let (a, b) = (octets[0], octets[1])
+            if a == 0 || a == 10 || a == 127 { return false }
+            if a == 100 && (64...127).contains(b) { return false } // CGNAT
+            if a == 169 && b == 254 { return false } // link-local / cloud metadata
+            if a == 172 && (16...31).contains(b) { return false }
+            if a == 192 && b == 168 { return false }
+            if a >= 224 { return false } // multicast / reserved
+            return true
+        }
+        return true
+    }
+
     /// Strict Host & Origin validation — rejects `http://localhost.evil.com` and `10.evil.com`.
     private func isAllowedHostAndOrigin(headers: [String: String]) -> Bool {
         if let origin = headers["origin"], !origin.isEmpty {

@@ -1367,7 +1367,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         return window.__paperApp?.activePage ?? null;
         """)
         let openedPage = (activePage as? String) ?? ""
-        var basicArgs: [String: Any] = [:]
+        var basicArgs: [String: Any] = ["fileId": fileId]
         if !openedPage.isEmpty { basicArgs["pageId"] = openedPage }
         let basic = try await forwardToWebEngine("get_basic_info", sessionId: sessionId, args: basicArgs, argsJSON: Self.json(basicArgs))
         if let obj = Self.object(basic), (obj["isError"] as? Bool) != true {
@@ -1412,7 +1412,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
           const page = app.document.getPage(pageId);
           if (!page || page.divider) return 'The linked page no longer exists';
         }
-        const result = app.openDeepLink(pageId || null, nodeId || null);
+        const result = app.openDeepLink(null, pageId || null, nodeId || null);
         if (pageId && result.page !== pageId) return 'The linked page no longer exists';
         if (nodeId && !result.selected) return 'The linked layer no longer exists';
         return null;
@@ -1445,10 +1445,25 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
             guard let url = URL(string: src), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
                 return raw
             }
+            guard LocalMCPServer.isPublicRemoteImageURL(url) else {
+                throw ToolError("Refused to fetch private or local image URL: \(src)")
+            }
+            final class PublicRedirectGuard: NSObject, URLSessionTaskDelegate {
+                func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+                    if let target = request.url, LocalMCPServer.isPublicRemoteImageURL(target) {
+                        completionHandler(request)
+                    } else {
+                        completionHandler(nil)
+                    }
+                }
+            }
+            let session = URLSession(configuration: .ephemeral, delegate: PublicRedirectGuard(), delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
             var request = URLRequest(url: url)
             request.timeoutInterval = 15
-            let (downloaded, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let (downloaded, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let finalURL = http.url, LocalMCPServer.isPublicRemoteImageURL(finalURL) else {
                 throw ToolError("Could not fetch the image at \(src).")
             }
             guard downloaded.count <= 16 * 1024 * 1024 else { throw ToolError("The image at \(src) is too large.") }

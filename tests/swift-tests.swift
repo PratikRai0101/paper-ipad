@@ -647,7 +647,21 @@ func runLocalMCPServerTests() {
     let id2 = ((try? JSONSerialization.jsonObject(with: dW2) as? [String: Any])?["id"] as? String) ?? ""
     expect(!id1.isEmpty && !id2.isEmpty && id1 != id2, "Same-second artboards must get unique IDs (\(id1) vs \(id2))")
 
-    print("✓ LocalMCPServer Swift HTTP tests passed (/health, 401 /mcp/tree, 403 Origin and preflight, protocol versions, auth tree, ping, unique IDs)")
+    // 7. Remote image URL guard blocks loopback, private LAN, link-local, mDNS, and non-http schemes
+    for allowed in ["https://images.example.com/photo.png", "http://93.184.216.34/a.jpg"] {
+        expect(LocalMCPServer.isPublicRemoteImageURL(URL(string: allowed)!), "Expected public image URL allowed: \(allowed)")
+    }
+    for blocked in [
+        "http://127.0.0.1:4318/health", "http://localhost/a.png", "http://sub.localhost/a.png",
+        "http://10.0.0.1/a.png", "http://172.16.5.4/a.png", "http://192.168.1.1/a.png",
+        "http://169.254.169.254/latest/meta-data/", "http://100.64.0.1/a.png",
+        "http://[::1]:4318/health", "http://[fe80::1]/a.png", "http://[fd00::1]/a.png",
+        "http://myipad.local/a.png", "file:///etc/passwd"
+    ] {
+        expect(!LocalMCPServer.isPublicRemoteImageURL(URL(string: blocked)!), "Expected private/local URL blocked: \(blocked)")
+    }
+
+    print("✓ LocalMCPServer Swift HTTP tests passed (/health, 401 /mcp/tree, 403 Origin and preflight, protocol versions, auth tree, ping, unique IDs, image URL guard)")
 }
 
 @main
