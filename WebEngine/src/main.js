@@ -258,6 +258,7 @@ class PaperApp {
     card.querySelector('.mcp-trace-head span').textContent = 'PAPER MCP · LIVE STREAM';
     card.classList.remove('hidden');
     document.getElementById('mcpTraceLines').innerHTML = lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('');
+    this.#syncFloatingExcludedRects();
   }
 
   /** Returns the saved snapshot, or null when there is no project to save or a rename is still in flight. */
@@ -465,14 +466,19 @@ class PaperApp {
     if (!shaderId) return;
     const selector = `[data-shader="${CSS.escape(shaderId)}"]`;
     if (!this.worldEl.querySelector(selector)) {
-      const pageId = Object.keys(this.pageSnapshots).find((id) => {
+      const holds = (id, wanted) => {
         const tpl = document.createElement('template');
         tpl.innerHTML = this.pageSnapshots[id] || '';
-        return id !== this.activePage && tpl.content.querySelector(selector);
-      });
-      if (pageId) this.switchPage(pageId);
+        return Boolean(tpl.content.querySelector(wanted));
+      };
+      const pages = this.document.pages.filter((p) => !p.divider);
+      const page = pages.find((p) => p.id !== this.activePage && holds(p.id, selector))
+        || pages.find((p) => p.title === 'Shader Kit')
+        || pages.find((p) => holds(p.id, '[data-node-id^="kit-"]'))
+        || pages.find((p) => p.id === 'page2');
+      if (page) this.switchPage(page.id);
     }
-    // Shader Kits saved before a shader existed get its tile added
+    // Shader Kits saved before a shader existed get its tile added, on the kit's own page
     const el = this.worldEl.querySelector(selector) || this.scene.addShaderTile(shaderId)?.querySelector(selector);
     if (!el) {
       this.showToast(`"${shaderId}" is no longer in this project`);
@@ -860,6 +866,7 @@ class PaperApp {
         this.document.commentThreads.delete(pin.dataset.threadId);
         pin.remove();
         this.onSceneMutated();
+        this.#syncFloatingExcludedRects();
         this.showToast('Comment deleted');
         return;
       }
@@ -1263,7 +1270,7 @@ class PaperApp {
       '#radialPalette:not(.hidden)', '#radialBackdrop:not(.hidden)', '#radialEditor:not(.hidden)',
       '#codeDrawer:not(.hidden)', '#agentPromptBar:not(.hidden)', '#mcpCalloutCard:not(.hidden)',
       '#mcpTraceCard:not(.hidden)', '#addTokenPopover:not(.hidden)',
-      '.sel-action-bar', '.comment-pin', '.comment-pin.open .comment-card'
+      '.sel-action-bar', '.comment-pin', '.comment-card:not(.hidden)'
     ];
     const rects = [];
     for (const s of selectors) {
@@ -2045,13 +2052,17 @@ class PaperApp {
 
     // Add Token Popover
     const tokPop = document.getElementById('addTokenPopover');
-    document.getElementById('btnAddTokenMenu').addEventListener('click', () => tokPop.classList.toggle('hidden'));
+    document.getElementById('btnAddTokenMenu').addEventListener('click', () => {
+      tokPop.classList.toggle('hidden');
+      this.#syncFloatingExcludedRects();
+    });
     tokPop.addEventListener('click', (e) => {
       const b = e.target.closest('[data-newtok]');
       if (!b) return;
       this.scene.addToken(b.dataset.newtok);
       this.renderThemeTokens();
       tokPop.classList.add('hidden');
+      this.#syncFloatingExcludedRects();
     });
 
     // Vertical Tool Rail
@@ -2062,6 +2073,7 @@ class PaperApp {
     document.getElementById('btnRailCode').addEventListener('click', () => {
       document.getElementById('codeDrawer').classList.toggle('hidden');
       this.renderCodeDrawer();
+      this.#syncFloatingExcludedRects();
     });
 
     // Native Photo Picker (iPadOS PHPickerViewController) + Web File Input Fallback
@@ -2109,6 +2121,7 @@ class PaperApp {
       this.#showEditor();
       document.getElementById('mcpCalloutCard').classList.remove('hidden');
       this.#renderMcpSnippet();
+      this.#syncFloatingExcludedRects();
     });
     document.getElementById('btnDismissMcp').addEventListener('click', () => {
       document.getElementById('mcpCalloutCard').classList.add('hidden');
@@ -2297,9 +2310,15 @@ class PaperApp {
     document.getElementById('btnAgentSend').addEventListener('click', sendPrompt);
     document.getElementById('agentPromptInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') sendPrompt();
-      if (e.key === 'Escape') document.getElementById('agentPromptBar').classList.add('hidden');
+      if (e.key === 'Escape') {
+        document.getElementById('agentPromptBar').classList.add('hidden');
+        this.#syncFloatingExcludedRects();
+      }
     });
-    document.getElementById('btnCloseTrace').addEventListener('click', () => document.getElementById('mcpTraceCard').classList.add('hidden'));
+    document.getElementById('btnCloseTrace').addEventListener('click', () => {
+      document.getElementById('mcpTraceCard').classList.add('hidden');
+      this.#syncFloatingExcludedRects();
+    });
 
     // Code Drawer
     document.getElementById('codeTabs').addEventListener('click', (e) => {
@@ -2309,7 +2328,10 @@ class PaperApp {
       document.querySelectorAll('#codeTabs .code-tab').forEach((t) => t.classList.toggle('active', t === b));
       this.renderCodeDrawer();
     });
-    document.getElementById('btnCloseCode').addEventListener('click', () => document.getElementById('codeDrawer').classList.add('hidden'));
+    document.getElementById('btnCloseCode').addEventListener('click', () => {
+      document.getElementById('codeDrawer').classList.add('hidden');
+      this.#syncFloatingExcludedRects();
+    });
     document.getElementById('btnCopyCode').addEventListener('click', () => {
       navigator.clipboard?.writeText(document.getElementById('codeOutput').textContent);
       document.getElementById('btnCopyCode').textContent = 'Copied';
