@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   FRAG_SHADERS,
   PaperShaderEngine,
   SHADER_CATALOG,
   SHADER_TYPES
 } from '../WebEngine/src/shaders/gl-engine.js';
+
+const SHADERS_DIR = fileURLToPath(new URL('../WebEngine/assets/shaders/', import.meta.url));
 
 const ORIGINAL_IDS = [
   'fluted-glass',
@@ -18,7 +23,7 @@ const ORIGINAL_IDS = [
   'paper-texture'
 ];
 
-const NEW_IDS = [
+const LEGACY_NEW_IDS = [
   'dot-orbit',
   'dot-grid',
   'warp',
@@ -30,7 +35,25 @@ const NEW_IDS = [
   'metaballs'
 ];
 
-const ALL_IDS = [...ORIGINAL_IDS, ...NEW_IDS];
+const NEW_IDS = [
+  'image-dithering',
+  'halftone-dots',
+  'lens-distortion',
+  'heatmap',
+  'gem-smoke',
+  'static-mesh-gradient',
+  'static-radial-gradient',
+  'dithering',
+  'swirl',
+  'waves',
+  'simplex-noise',
+  'pulsing-border',
+  'color-panels',
+  'smoke-ring'
+];
+
+const ADDED_IDS = [...LEGACY_NEW_IDS, ...NEW_IDS];
+const ALL_IDS = [...ORIGINAL_IDS, ...LEGACY_NEW_IDS, ...NEW_IDS];
 
 const EXPECTED_COMPONENT_NAMES = {
   'fluted-glass': 'FlutedGlass',
@@ -49,8 +72,56 @@ const EXPECTED_COMPONENT_NAMES = {
   'perlin-noise': 'PerlinNoise',
   voronoi: 'Voronoi',
   'neuro-noise': 'NeuroNoise',
-  metaballs: 'Metaballs'
+  metaballs: 'Metaballs',
+  'image-dithering': 'ImageDithering',
+  'halftone-dots': 'HalftoneDots',
+  'lens-distortion': 'LensDistortion',
+  heatmap: 'Heatmap',
+  'gem-smoke': 'GemSmoke',
+  'static-mesh-gradient': 'StaticMeshGradient',
+  'static-radial-gradient': 'StaticRadialGradient',
+  dithering: 'Dithering',
+  swirl: 'Swirl',
+  waves: 'Waves',
+  'simplex-noise': 'SimplexNoise',
+  'pulsing-border': 'PulsingBorder',
+  'color-panels': 'ColorPanels',
+  'smoke-ring': 'SmokeRing'
 };
+
+// The 30 Paper Desktop 0.5.20 shaders; halftone-dither is the extra backward-compatible sibling.
+const PAPER_DESKTOP_COMPONENTS = [
+  'FlutedGlass',
+  'LiquidMetal',
+  'MeshGradient',
+  'GrainGradient',
+  'HalftoneCMYK',
+  'GodRays',
+  'PaperTexture',
+  'DotOrbit',
+  'DotGrid',
+  'Warp',
+  'Spiral',
+  'Water',
+  'PerlinNoise',
+  'Voronoi',
+  'NeuroNoise',
+  'Metaballs',
+  'ImageDithering',
+  'HalftoneDots',
+  'LensDistortion',
+  'Heatmap',
+  'GemSmoke',
+  'StaticMeshGradient',
+  'StaticRadialGradient',
+  'Dithering',
+  'Swirl',
+  'Waves',
+  'SimplexNoise',
+  'PulsingBorder',
+  'ColorPanels',
+  'SmokeRing'
+];
 
 // Mirrors #compileProgram's automatic tint injection exactly.
 function injectTint(rawFrag) {
@@ -72,12 +143,36 @@ function assertIntegerMultiplier(matchText, numberText, id) {
   );
 }
 
-test('SHADER_CATALOG and FRAG_SHADERS expose all 17 shaders with the original 8 intact', () => {
+test('SHADER_CATALOG and FRAG_SHADERS expose all 31 shaders with the original 8 intact', () => {
   assert.deepEqual(SHADER_TYPES, ALL_IDS);
   assert.deepEqual(Object.keys(FRAG_SHADERS), ALL_IDS);
   assert.deepEqual(SHADER_CATALOG.map((entry) => entry.id), ALL_IDS);
-  assert.equal(SHADER_CATALOG.length, 17);
-  assert.equal(Object.keys(FRAG_SHADERS).length, 17);
+  assert.equal(SHADER_CATALOG.length, 31);
+  assert.equal(Object.keys(FRAG_SHADERS).length, 31);
+  assert.equal(ALL_IDS.length, 31);
+});
+
+test('all 30 Paper Desktop component names have full parity', () => {
+  assert.equal(PAPER_DESKTOP_COMPONENTS.length, 30);
+  const catalogComponents = SHADER_CATALOG.map((entry) => entry.componentName);
+  assert.equal(new Set(catalogComponents).size, 31);
+  for (const name of PAPER_DESKTOP_COMPONENTS) {
+    assert.ok(catalogComponents.includes(name), `missing Paper Desktop component ${name}`);
+  }
+  const parityEntries = SHADER_CATALOG.filter((entry) => entry.componentName !== 'HalftoneDither');
+  assert.equal(parityEntries.length, 30);
+  assert.deepEqual(
+    PAPER_DESKTOP_COMPONENTS.slice().sort(),
+    parityEntries.map((entry) => entry.componentName).sort()
+  );
+});
+
+test('static gradient shaders default to speed 0', () => {
+  for (const id of ['static-mesh-gradient', 'static-radial-gradient']) {
+    const entry = SHADER_CATALOG.find((item) => item.id === id);
+    assert.ok(entry, `${id} exists`);
+    assert.equal(entry.defaults.speed, 0, `${id} speed default`);
+  }
 });
 
 test('SHADER_CATALOG entries carry component names, descriptions and valid defaults', () => {
@@ -94,7 +189,7 @@ test('SHADER_CATALOG entries carry component names, descriptions and valid defau
     assert.ok(defaults && typeof defaults === 'object', `${id} defaults`);
     assert.deepEqual(
       Object.keys(defaults).sort(),
-      ['angle', 'intensity', 'speed', 'tilt', 'tintHex'],
+      ['angle', 'intensity', 'scale', 'speed', 'tilt', 'tintHex'],
       `${id} defaults keys`
     );
     assert.equal(typeof defaults.angle, 'number');
@@ -105,6 +200,8 @@ test('SHADER_CATALOG entries carry component names, descriptions and valid defau
     assert.ok(defaults.speed >= 0, `${id} speed non-negative`);
     assert.equal(typeof defaults.intensity, 'number');
     assert.ok(defaults.intensity >= 0 && defaults.intensity <= 1, `${id} intensity in 0..1`);
+    assert.equal(typeof defaults.scale, 'number');
+    assert.ok(defaults.scale > 0, `${id} scale positive`);
     assert.ok(
       defaults.tintHex === null || /^#[0-9A-F]{6}$/.test(defaults.tintHex),
       `${id} tintHex is null or uppercase 6-digit hex`
@@ -181,8 +278,8 @@ test('all shaders are 2pi-periodic in azimuth (zero non-integer rad multipliers)
     const src = FRAG_SHADERS[id];
     const radDecl = /float\s+rad\s*=\s*radians\s*\(\s*u_angle\s*\)\s*;/.test(src);
 
-    // Newly added shaders must explicitly derive rad from radians(u_angle).
-    if (NEW_IDS.includes(id)) {
+    // All shaders added after the original 8 must explicitly derive rad from radians(u_angle).
+    if (ADDED_IDS.includes(id)) {
       assert.ok(radDecl, `${id} declares float rad = radians(u_angle);`);
     }
 
@@ -242,7 +339,7 @@ test('PaperShaderEngine register + getProps reflects every catalog default', () 
     assert.equal(props.speed, entry.defaults.speed, `${entry.id} speed`);
     assert.equal(props.intensity, entry.defaults.intensity, `${entry.id} intensity`);
     assert.equal(props.tintHex, entry.defaults.tintHex, `${entry.id} tintHex`);
-    assert.equal(props.scale, 1, `${entry.id} scale`);
+    assert.equal(props.scale, entry.defaults.scale, `${entry.id} scale`);
     engine.unregister(canvas);
     assert.equal(engine.getProps(canvas), null, `${entry.id} unregistered`);
   }
@@ -311,9 +408,46 @@ test('PaperShaderEngine.updateProps accepts type/componentName plus angle, tilt,
   engine.register(second, { type: 'NeuroNoise' });
   assert.equal(engine.getProps(second).type, 'neuro-noise');
 
+  // Newly added shaders resolve through componentName, update and expose props cleanly.
+  const third = makeStubCanvas();
+  engine.register(third, { type: 'StaticMeshGradient' });
+  assert.equal(engine.getProps(third).type, 'static-mesh-gradient');
+  assert.equal(engine.getProps(third).label, 'Static Mesh Gradient');
+  const thirdUpdated = engine.updateProps(third, {
+    componentName: 'PulsingBorder',
+    angle: 12,
+    tilt: 0.2,
+    speed: 2,
+    intensity: 0.4,
+    scale: 2,
+    color: '#e052b4'
+  });
+  assert.equal(thirdUpdated.type, 'pulsing-border');
+  assert.equal(thirdUpdated.componentName, 'PulsingBorder');
+  assert.equal(thirdUpdated.angle, 12);
+  assert.equal(thirdUpdated.tilt, 0.2);
+  assert.equal(thirdUpdated.speed, 2);
+  assert.equal(thirdUpdated.intensity, 0.4);
+  assert.equal(thirdUpdated.scale, 2);
+  assert.equal(thirdUpdated.tintHex, '#E052B4');
+
   engine.unregister(canvas);
   engine.unregister(second);
+  engine.unregister(third);
   assert.equal(engine.instances.size, 0);
+});
+
+test('every shader has a real JPEG thumbnail on disk', () => {
+  for (const entry of SHADER_CATALOG) {
+    const file = path.join(SHADERS_DIR, `${entry.id}.jpg`);
+    assert.ok(existsSync(file), `${entry.id} thumbnail exists at assets/shaders/${entry.id}.jpg`);
+    const bytes = readFileSync(file);
+    assert.ok(bytes.length > 800, `${entry.id} thumbnail has real image content`);
+    assert.equal(bytes[0], 0xff, `${entry.id} JPEG SOI byte 0`);
+    assert.equal(bytes[1], 0xd8, `${entry.id} JPEG SOI byte 1`);
+    assert.equal(bytes[bytes.length - 2], 0xff, `${entry.id} JPEG EOI byte 0`);
+    assert.equal(bytes[bytes.length - 1], 0xd9, `${entry.id} JPEG EOI byte 1`);
+  }
 });
 
 test('PaperShaderEngine keeps the single rAF render loop, observers and context-loss recovery hooks', () => {

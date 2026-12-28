@@ -898,129 +898,1138 @@ void main() {
   col += vec3(0.98, 0.96, 0.92) * rim * (0.28 + 0.34 * tilt);
   col *= 0.82 + 0.24 * power;
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'image-dithering': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float bayer4(ivec2 p) {
+  int idx = (p.y & 3) * 4 + (p.x & 3);
+  const float M[16] = float[16](
+     0.0,  8.0,  2.0, 10.0,
+    12.0,  4.0, 14.0,  6.0,
+     3.0, 11.0,  1.0,  9.0,
+    15.0,  7.0, 13.0,  5.0
+  );
+  return (M[idx] + 0.5) / 16.0;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.35;
+
+  vec2 q = vec2(dot(p, dir), dot(p, perp));
+  float flow = sin(q.x * 3.4 + t + sin(q.y * 2.1 - t * 0.7) * 0.8);
+  float flow2 = cos(q.y * 3.8 - t * 0.8 + sin(q.x * 2.3 + t) * 0.7);
+
+  vec2 o1 = p - dir * 0.18;
+  vec2 o2 = p + perp * 0.26 - dir * 0.05;
+  vec2 o3 = p - perp * 0.28;
+  float orb = exp(-dot(o1, o1) * 5.0);
+  float cool = exp(-dot(o2, o2) * 4.0);
+  float warm = exp(-dot(o3, o3) * 4.5);
+
+  vec3 deep = vec3(0.055, 0.075, 0.16);
+  vec3 cobalt = vec3(0.18, 0.46, 0.95);
+  vec3 coral = vec3(0.98, 0.36, 0.24);
+  vec3 amber = vec3(1.0, 0.76, 0.36);
+  vec3 cream = vec3(0.98, 0.95, 0.86);
+
+  vec3 col = deep;
+  col = mix(col, cobalt, clamp(orb * 1.25 + 0.22 * (flow * 0.5 + 0.5), 0.0, 1.0));
+  col = mix(col, coral, clamp(cool * 1.15 + 0.12 * (flow2 * 0.5 + 0.5), 0.0, 1.0));
+  col = mix(col, amber, clamp(warm * 0.95, 0.0, 1.0));
+  col += cream * pow(clamp(orb * warm * 2.2, 0.0, 1.0), 1.5) * 0.55;
+  col *= 0.72 + 0.55 * power;
+  col = pow(clamp(col, 0.0, 1.0), vec3(0.9));
+
+  float cell = mix(2.0, 7.0, tilt);
+  ivec2 px = ivec2(floor(gl_FragCoord.xy / cell));
+  float bayer = bayer4(px);
+  float levels = mix(3.0, 6.0, power);
+  vec3 stepped = floor(col * levels + bayer) / levels;
+  stepped = clamp(stepped + (bayer - 0.5) * mix(0.03, 0.14, tilt), 0.0, 1.0);
+  vec3 dithered = mix(col, stepped, 0.92);
+  float vignette = 1.0 - 0.22 * smoothstep(0.45, 1.05, length(p));
+  outColor = vec4(clamp(dithered * vignette, 0.0, 1.0), 1.0);
+}`,
+
+  'halftone-dots': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float dotScreen(vec2 px, float rad, float cell, float value) {
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  vec2 rp = vec2(dot(px, dir), dot(px, perp));
+  vec2 g = fract(rp / cell) - 0.5;
+  float d = length(g);
+  float radius = sqrt(clamp(value, 0.0, 1.0)) * 0.47;
+  float aa = fwidth(d) * 1.2 + 0.002;
+  return 1.0 - smoothstep(radius - aa, radius + aa, d);
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.3;
+
+  vec2 q = vec2(dot(p, dir), dot(p, perp));
+  vec2 o1 = p - dir * 0.2;
+  vec2 o2 = p + perp * 0.25;
+  float band = 0.5 + 0.5 * sin(q.x * 2.8 + t + sin(q.y * 2.2 - t * 0.6) * 0.6);
+  float orb = exp(-dot(o1, o1) * 4.5);
+  float orb2 = exp(-dot(o2, o2) * 5.0);
+  float tone = clamp(0.14 + band * 0.55 * (0.55 + 0.65 * power) + orb * 0.55 + orb2 * 0.35, 0.0, 1.0);
+  tone = mix(0.55, tone, 0.35 + 0.65 * power) * (0.82 + 0.3 * power);
+  tone = clamp(tone, 0.0, 1.0);
+  float cell = mix(7.0, 17.0, tilt) * (0.7 + 0.5 * power);
+  float dots = dotScreen(gl_FragCoord.xy, rad, cell, tone);
+
+  vec3 ink = mix(vec3(0.06, 0.08, 0.14), vec3(0.12, 0.26, 0.62), band);
+  ink = mix(ink, vec3(0.86, 0.24, 0.2), orb * 0.7);
+  vec3 paper = vec3(0.955, 0.94, 0.875);
+  vec3 col = mix(paper * 0.92, ink, dots);
+  float shadow = dotScreen(gl_FragCoord.xy + vec2(cell * 0.12, -cell * 0.12), rad, cell, tone);
+  col *= 1.0 - 0.08 * (1.0 - dots) * shadow;
+  col += 0.04 * paper * (1.0 - dots) * exp(-length(p) * 2.5);
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'lens-distortion': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float gridLines(vec2 p, float scale, float width) {
+  vec2 g = abs(fract(p * scale) - 0.5);
+  float line = min(g.x, g.y);
+  return 1.0 - smoothstep(0.0, width, line);
+}
+
+vec3 lensScene(vec2 p, vec2 dir, vec2 perp, float t, float power) {
+  vec3 col = vec3(0.035, 0.045, 0.09);
+  vec2 o1 = p - dir * 0.24;
+  vec2 o2 = p + perp * 0.3 - dir * 0.06;
+  vec2 o3 = p + perp * 0.12 + dir * 0.28;
+  col += vec3(1.0, 0.42, 0.26) * exp(-dot(o1, o1) * 6.0) * 0.7;
+  col += vec3(0.25, 0.62, 1.0) * exp(-dot(o2, o2) * 5.0) * 0.65;
+  col += vec3(0.98, 0.92, 0.75) * exp(-dot(o3, o3) * 9.0) * 0.62;
+
+  vec2 gp = p * 2.6 + vec2(sin(p.y * 3.0 + t * 0.6), cos(p.x * 3.0 - t * 0.5)) * 0.04;
+  float gl1 = gridLines(gp, 1.0, 0.035);
+  float dist = length(p);
+  float ringRadius = mix(0.2, 0.52, 0.5 + 0.5 * sin(t * 0.6));
+  float ringLine = 1.0 - smoothstep(0.0, 0.012, abs(dist - ringRadius));
+  float rings = 0.5 + 0.5 * cos(dist * 28.0 - t * 0.8);
+  col += vec3(0.34, 0.68, 1.0) * gl1 * 0.5 * (0.5 + 0.5 * power);
+  col += vec3(0.95, 0.52, 0.85) * ringLine * (0.6 * power + 0.25);
+  col += vec3(0.55, 0.85, 0.78) * pow(rings, 8.0) * 0.18 * power;
+  return col;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.38;
+
+  float r2 = dot(p, p);
+  float k = mix(0.42, -0.26, tilt);
+  float warpScale = 1.0 + k * r2 * 1.15;
+  vec2 base = p * warpScale;
+  float chroma = mix(0.018, 0.085, tilt) * (0.25 + r2 * 2.4);
+  vec2 radialDir = normalize(p + vec2(1e-5));
+  vec2 pR = base + radialDir * chroma;
+  vec2 pG = base;
+  vec2 pB = base - radialDir * chroma;
+
+  vec3 colR = lensScene(pR, dir, perp, t, power);
+  vec3 colG = lensScene(pG, dir, perp, t, power);
+  vec3 colB = lensScene(pB, dir, perp, t, power);
+  vec3 col = vec3(colR.r, colG.g, colB.b);
+  col = col / (1.0 + col * 0.3);
+  float rim = smoothstep(0.35, 0.92, length(p));
+  col += rim * vec3(0.12, 0.18, 0.3) * (0.4 + 0.6 * tilt);
+  col *= 1.0 - 0.28 * smoothstep(0.52, 1.12, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'heatmap': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float heatField(vec2 p, vec2 dir, vec2 perp, float t, float tilt) {
+  vec2 q = vec2(dot(p, dir), dot(p, perp));
+  float wob = sin(q.x * 3.2 + t + sin(q.y * 2.4 - t * 0.7) * 0.9);
+  float wob2 = cos(q.y * 3.6 - t * 0.8 + sin(q.x * 2.6 + t) * 0.8);
+  vec2 o1 = p - dir * 0.2;
+  vec2 o2 = p + perp * 0.26;
+  float h = 0.0;
+  h += exp(-dot(o1, o1) * 4.6) * 0.78;
+  h += exp(-dot(o2, o2) * 5.2) * 0.60;
+  h += 0.24 * (wob * 0.5 + 0.5) + 0.18 * (wob2 * 0.5 + 0.5);
+  h += 0.07 * sin((q.x + q.y) * 5.0 + t * 0.5);
+  float v = clamp(h * mix(0.66, 0.86, tilt), 0.0, 1.8);
+  return clamp(v / (1.0 + max(v - 0.4, 0.0) * 0.45), 0.0, 1.0);
+}
+
+vec3 thermalRamp(float v) {
+  vec3 c0 = vec3(0.03, 0.025, 0.13);
+  vec3 c1 = vec3(0.20, 0.04, 0.42);
+  vec3 c2 = vec3(0.72, 0.10, 0.52);
+  vec3 c3 = vec3(0.98, 0.36, 0.16);
+  vec3 c4 = vec3(1.0, 0.74, 0.24);
+  vec3 c5 = vec3(1.0, 0.98, 0.9);
+  vec3 c = mix(c0, c1, smoothstep(0.0, 0.22, v));
+  c = mix(c, c2, smoothstep(0.18, 0.44, v));
+  c = mix(c, c3, smoothstep(0.42, 0.65, v));
+  c = mix(c, c4, smoothstep(0.62, 0.84, v));
+  c = mix(c, c5, smoothstep(0.82, 1.0, v));
+  return c;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.45;
+
+  float heat = heatField(p, dir, perp, t, tilt);
+  vec3 col = thermalRamp(heat);
+  float bands = mix(5.0, 11.0, tilt);
+  float iso = abs(fract(heat * bands + t * 0.15) - 0.5);
+  float line = 1.0 - smoothstep(0.0, 0.042, iso - 1e-4);
+  col += vec3(1.0, 0.86, 0.62) * line * (0.12 + 0.34 * power);
+  col *= 0.86 + 0.22 * power;
+  col += vec3(0.16, 0.04, 0.28) * exp(-length(p) * 2.4) * 0.35;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'gem-smoke': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float amp = 0.5;
+  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 4; i++) {
+    v += amp * vnoise(p);
+    p = rot * p * 2.03 + vec2(3.1, 1.7);
+    amp *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.4;
+
+  vec2 gp = p * mix(3.2, 5.4, tilt) + dir * 1.3;
+  vec2 gi = floor(gp);
+  vec2 gf = fract(gp);
+  float d1 = 8.0;
+  float d2 = 8.0;
+  vec2 cellId = vec2(0.0);
+  vec2 bestOff = vec2(0.0);
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 cell = gi + g;
+      vec2 o = vec2(hash21(cell + 11.3), hash21(cell + 27.7));
+      vec2 r = g + o - gf;
+      float d = dot(r, r);
+      if (d < d1) {
+        d2 = d1;
+        d1 = d;
+        cellId = cell;
+        bestOff = g + o;
+      } else if (d < d2) {
+        d2 = d;
+      }
+    }
+  }
+  float gap = sqrt(d2) - sqrt(d1);
+  float edge = exp(-gap * 22.0);
+  vec2 toCenter = bestOff - gf;
+  float facet = hash21(cellId + 3.7);
+  float facetShade = 0.5 + 0.5 * dot(normalize(toCenter + vec2(1e-4)), dir);
+  float phase = facet * 1.5 + facetShade * 1.4 + t + dot(p, dir) * 1.6;
+  vec3 irid = 0.5 + 0.5 * cos(6.2831853 * (phase + vec3(0.0, 0.33, 0.67)));
+  vec3 gem = irid * (0.35 + 0.65 * facetShade) * (0.55 + 0.55 * power);
+  gem += vec3(1.0, 0.97, 0.9) * pow(facetShade, 6.0) * 0.55;
+  gem += irid * edge * 0.55;
+
+  vec2 sp = p * mix(1.5, 2.6, tilt);
+  float curl = sin(sp.y * 2.2 + t * 0.6) * 0.9 + sin(sp.x * 1.7 - t * 0.5) * 0.7;
+  vec2 wp = sp + vec2(fbm(sp + t * vec2(0.18, -0.12)), fbm(sp + vec2(4.2, 1.7) - t * vec2(0.1, 0.16))) * 1.4;
+  float smoke = fbm(wp + curl * 0.2);
+  smoke = smoothstep(0.26, 0.72, smoke) * mix(0.55, 0.9, tilt) * (0.6 + 0.5 * power);
+  vec3 smokeCol = mix(vec3(0.14, 0.10, 0.28), vec3(0.82, 0.72, 0.98), smoothstep(0.2, 0.85, smoke * 0.55 + 0.3));
+
+  vec3 bg = vec3(0.035, 0.03, 0.07);
+  float gemMask = 1.0 - smoothstep(0.55, 1.05, length(p));
+  vec3 col = bg + gem * gemMask;
+  col = mix(col, smokeCol * (0.45 + 0.65 * power), clamp(smoke * 0.72, 0.0, 0.8));
+  col += irid * pow(smoke, 2.0) * 0.35 * power;
+  col *= 1.0 - 0.28 * smoothstep(0.55, 1.1, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'static-mesh-gradient': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+
+  float warp = mix(0.06, 0.22, tilt);
+  vec2 w = p + vec2(sin(p.y * 3.1 + 0.7) * warp, cos(p.x * 2.8 - 0.4) * warp);
+
+  vec2 c1 = dir * 0.22 + perp * 0.06;
+  vec2 c2 = -dir * 0.20 + perp * 0.18;
+  vec2 c3 = perp * 0.32 - dir * 0.04;
+  vec2 c4 = -perp * 0.28 + dir * 0.12;
+  vec2 c5 = dir * 0.04 - perp * 0.10;
+
+  float spread = mix(5.5, 9.0, tilt);
+  float b1 = exp(-dot(w - c1, w - c1) * spread);
+  float b2 = exp(-dot(w - c2, w - c2) * spread * 1.08);
+  float b3 = exp(-dot(w - c3, w - c3) * spread * 0.95);
+  float b4 = exp(-dot(w - c4, w - c4) * spread * 1.15);
+  float b5 = exp(-dot(w - c5, w - c5) * spread * 0.8);
+
+  float w1 = b1 * 1.0;
+  float w2 = b2 * 1.05;
+  float w3 = b3 * 0.95;
+  float w4 = b4 * 0.85;
+  float w5 = b5 * 0.9;
+  float wsum = 0.06 + w1 + w2 + w3 + w4 + w5;
+  vec3 col = (vec3(0.05, 0.055, 0.11) * 0.06 +
+    vec3(0.98, 0.88, 0.68) * w1 +
+    vec3(0.16, 0.44, 0.98) * w2 +
+    vec3(0.98, 0.20, 0.60) * w3 +
+    vec3(0.06, 0.74, 0.54) * w4 +
+    vec3(1.0, 0.52, 0.14) * w5) / wsum;
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.06));
+  float lum = dot(col, vec3(0.299, 0.587, 0.114));
+  col = clamp(mix(vec3(lum), col, 1.3), 0.0, 1.0);
+
+  vec2 lightDir = normalize(dir + perp * (tilt * 1.4 - 0.7));
+  float sheen = pow(clamp(0.5 + dot(w, lightDir) * 0.9, 0.0, 1.0), 2.0);
+  col += vec3(0.96, 0.94, 0.88) * sheen * mix(0.18, 0.03, tilt);
+  col *= 0.82 + 0.26 * power;
+  col *= 1.0 - 0.24 * smoothstep(0.48, 1.12, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'static-radial-gradient': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+
+  vec2 focus = dir * mix(0.04, 0.26, tilt);
+  float r = length(p - focus);
+  vec3 col = vec3(0.04, 0.035, 0.11);
+  vec3 indigo = vec3(0.16, 0.10, 0.42);
+  vec3 cobalt = vec3(0.20, 0.48, 0.98);
+  vec3 magenta = vec3(0.88, 0.28, 0.68);
+  vec3 amber = vec3(1.0, 0.68, 0.30);
+  vec3 cream = vec3(1.0, 0.96, 0.86);
+
+  col = mix(col, indigo, 1.0 - smoothstep(0.25, 0.75, r));
+  float halo = 1.0 - smoothstep(0.0, mix(0.58, 0.36, tilt), r);
+  col = mix(col, cobalt, halo * 0.85 * (0.55 + 0.55 * power));
+  col = mix(col, magenta, exp(-r * 5.5) * 0.7);
+  col = mix(col, amber, exp(-r * 10.5) * 0.85);
+  col += cream * exp(-r * mix(17.0, 9.0, tilt)) * (0.55 + 0.55 * power);
+
+  float rings = 0.5 + 0.5 * cos(r * mix(34.0, 20.0, tilt) - 1.2);
+  col += vec3(0.65, 0.76, 1.0) * pow(rings, 3.0) * exp(-r * 2.6) * mix(0.05, 0.16, power);
+  col *= 1.0 - 0.36 * smoothstep(0.45, 1.1, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'dithering': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+vec3 permute(vec3 x) {
+  return mod(((x * 34.0) + 1.0) * x, 289.0);
+}
+
+float snoise(vec2 v) {
+  const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+  vec2 i = floor(v + dot(v, C.yy));
+  vec2 x0 = v - i + dot(i, C.xx);
+  vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+  vec4 x12 = x0.xyxy + C.xxzz;
+  x12.xy -= i1;
+  i = mod(i, 289.0);
+  vec3 p = permute(permute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+  vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+  m = m * m;
+  m = m * m;
+  vec3 x = 2.0 * fract(p * C.www) - 1.0;
+  vec3 h = abs(x) - 0.5;
+  vec3 ox = floor(x + 0.5);
+  vec3 a0 = x - ox;
+  m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
+  vec3 g;
+  g.x = a0.x * x0.x + h.x * x0.y;
+  g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+  return 130.0 * dot(m, g);
+}
+
+float bayer4(ivec2 p) {
+  int idx = (p.y & 3) * 4 + (p.x & 3);
+  const float M[16] = float[16](
+     0.0,  8.0,  2.0, 10.0,
+    12.0,  4.0, 14.0,  6.0,
+     3.0, 11.0,  1.0,  9.0,
+    15.0,  7.0, 13.0,  5.0
+  );
+  return (M[idx] + 0.5) / 16.0;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.32;
+
+  vec2 q = vec2(dot(p, dir), dot(p, perp));
+  float s1 = snoise(q * mix(2.0, 3.8, tilt) + vec2(t * 0.55, -t * 0.35));
+  float s2 = snoise(q * mix(4.2, 7.4, tilt) + vec2(-t * 0.4, t * 0.6) + 8.3);
+  float waves = 0.5 + 0.5 * (s1 * 0.68 + s2 * 0.32);
+  float crest = pow(1.0 - abs(s1), 4.0);
+  float lum = clamp(mix(0.1, 0.9, waves) * (0.72 + 0.42 * power) + crest * 0.16, 0.0, 1.0);
+  lum = clamp((lum - 0.5) * (0.75 + 0.75 * power) + 0.5 + 0.08 * sin(q.x * 6.0 + t), 0.0, 1.0);
+
+  float cell = mix(1.0, 3.0, tilt);
+  ivec2 px = ivec2(floor(gl_FragCoord.xy / cell));
+  float threshold = bayer4(px);
+  float on = step(threshold, lum);
+
+  vec3 toneA = vec3(0.055, 0.062, 0.085);
+  vec3 toneB = vec3(0.96, 0.92, 0.80);
+  vec3 col = mix(toneA, toneB, on);
+  col += vec3(0.96, 0.72, 0.34) * crest * on * 0.16;
+  col *= 1.0 - 0.22 * smoothstep(0.45, 1.1, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'swirl': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.5;
+
+  vec2 center = dir * mix(0.04, 0.24, tilt) + perp * 0.03;
+  vec2 d = p - center;
+  float r = length(d) + 1e-4;
+  float a = atan(d.y, d.x);
+  float twistRadius = mix(0.35, 0.82, tilt);
+  float twist = mix(1.4, 4.6, tilt) * (1.0 - smoothstep(0.0, twistRadius, r));
+  float spiral = a + twist + t + rad;
+  float bands = 0.5 + 0.5 * cos(spiral * 3.0 + r * 7.0 - t * 0.6);
+  float spiral2 = 0.5 + 0.5 * cos(spiral * 2.0 - r * 11.0 + 2.1);
+  vec3 paletteA = 0.5 + 0.5 * cos(spiral * 2.0 + vec3(0.0, 2.0943951, 4.1887902));
+  vec3 paletteB = 0.5 + 0.5 * cos(spiral * 2.0 + vec3(3.1415927, 5.2359878, 1.0471976));
+  vec3 col = mix(paletteA, paletteB, spiral2 * 0.55);
+  col = mix(col, vec3(0.055, 0.06, 0.12), smoothstep(0.42, 0.88, r) * 0.7);
+  col *= 0.55 + 0.55 * bands;
+  col += vec3(1.0, 0.96, 0.88) * exp(-r * mix(4.0, 7.5, tilt)) * (0.3 + 0.55 * power);
+  col += paletteA * pow(clamp(1.0 - r * 0.9, 0.0, 1.0), 2.0) * 0.25;
+  col *= 1.0 - 0.25 * smoothstep(0.5, 1.08, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'waves': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.55;
+
+  vec2 q = vec2(dot(p, dir), dot(p, perp));
+  float freq = mix(5.0, 9.0, tilt);
+  float phase1 = q.x * freq + sin(q.y * 3.0 + t) * mix(0.5, 1.4, tilt);
+  float phase2 = (q.x * 0.7 + q.y * 0.7) * freq * 0.8 - sin(q.y * 4.0 - t * 0.8) * 1.1;
+  float phase3 = (q.x * 0.6 - q.y * 0.8) * freq * 1.15 + cos(q.x * 3.4 + t * 0.7) * 0.9;
+
+  float w1 = 0.5 + 0.5 * sin(phase1 + t);
+  float w2 = 0.5 + 0.5 * sin(phase2 - t * 0.8);
+  float w3 = 0.5 + 0.5 * sin(phase3 + t * 0.6);
+  float ribbon = smoothstep(0.42, 0.68, w1) * (0.55 + 0.45 * w2);
+  float ribbon2 = smoothstep(0.5, 0.74, w2) * (0.5 + 0.5 * w3);
+  float crest = pow(w1, 8.0) + pow(w2, 8.0) * 0.7 + pow(w3, 8.0) * 0.5;
+
+  vec3 abyss = vec3(0.035, 0.045, 0.10);
+  vec3 cobalt = vec3(0.22, 0.50, 0.98);
+  vec3 cyan = vec3(0.35, 0.86, 0.86);
+  vec3 magenta = vec3(0.93, 0.30, 0.66);
+  vec3 cream = vec3(0.98, 0.95, 0.85);
+
+  vec3 col = abyss;
+  col += cobalt * ribbon * 0.7;
+  col += magenta * ribbon2 * 0.62;
+  col += cyan * pow(w3, 3.0) * 0.22;
+  col += cream * crest * (0.45 + 0.55 * power);
+  col *= 0.55 + 0.6 * power;
+  col += vec3(0.12, 0.16, 0.32) * exp(-length(p) * 2.2);
+  col *= 1.0 - 0.25 * smoothstep(0.48, 1.1, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'simplex-noise': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+vec3 permute(vec3 x) {
+  return mod(((x * 34.0) + 1.0) * x, 289.0);
+}
+
+float snoise(vec2 v) {
+  const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+  vec2 i = floor(v + dot(v, C.yy));
+  vec2 x0 = v - i + dot(i, C.xx);
+  vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+  vec4 x12 = x0.xyxy + C.xxzz;
+  x12.xy -= i1;
+  i = mod(i, 289.0);
+  vec3 p = permute(permute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+  vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+  m = m * m;
+  m = m * m;
+  vec3 x = 2.0 * fract(p * C.www) - 1.0;
+  vec3 h = abs(x) - 0.5;
+  vec3 ox = floor(x + 0.5);
+  vec3 a0 = x - ox;
+  m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
+  vec3 g;
+  g.x = a0.x * x0.x + h.x * x0.y;
+  g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+  return 130.0 * dot(m, g);
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.22;
+
+  vec2 q = vec2(dot(p, dir), dot(p, perp));
+  float scale = mix(2.0, 4.4, tilt);
+  float n = 0.0;
+  float amp = 0.55;
+  float freq = scale;
+  vec2 drift = vec2(t, -t * 0.7);
+  for (int i = 0; i < 4; i++) {
+    n += amp * snoise(q * freq + drift);
+    freq *= 1.72;
+    amp *= 0.5;
+    drift += vec2(3.7, 1.9);
+  }
+  float h = clamp(0.5 + 0.5 * n, 0.0, 1.0);
+  float bands = mix(6.0, 10.0, power);
+  float bandCoord = h * bands;
+  float contour = abs(fract(bandCoord) - 0.5);
+  float line = 1.0 - smoothstep(0.0, 0.025 + fwidth(bandCoord) * 1.5, contour);
+
+  vec3 deep = vec3(0.04, 0.06, 0.12);
+  vec3 teal = vec3(0.10, 0.52, 0.58);
+  vec3 cobalt = vec3(0.24, 0.46, 0.96);
+  vec3 cream = vec3(1.0, 0.94, 0.80);
+  vec3 col = mix(deep, teal, smoothstep(0.18, 0.55, h));
+  col = mix(col, cobalt, smoothstep(0.5, 0.82, h) * 0.75);
+  col = mix(col, cream, smoothstep(0.78, 0.98, h) * 0.72);
+  col += vec3(0.95, 0.86, 0.64) * pow(max(h - 0.6, 0.0) * 2.5, 3.0) * 0.65;
+  col += vec3(0.55, 0.66, 1.0) * line * (0.12 + 0.3 * power);
+  col *= 0.82 + 0.26 * power;
+  col *= 1.0 - 0.24 * smoothstep(0.5, 1.1, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'pulsing-border': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float roundedBox(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + r;
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 aspect = vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  vec2 p = (uv - 0.5) * aspect;
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 1.35;
+
+  float radius = mix(0.10, 0.28, tilt);
+  vec2 halfSize = aspect * 0.43;
+  halfSize = vec2(max(halfSize.x, 0.28), max(halfSize.y, 0.26));
+  float d = roundedBox(p, halfSize, radius);
+  float borderW = mix(0.008, 0.028, tilt);
+  float line = 1.0 - smoothstep(borderW * 0.4, borderW, abs(d));
+  float pulse = 0.65 + 0.35 * sin(t + dot(p, dir) * 7.0 + atan(p.y, p.x) * 2.0);
+  float innerLine = 1.0 - smoothstep(0.0, borderW * 1.8, abs(d + 0.028 + 0.012 * sin(t * 0.8)));
+  float ang = atan(p.y, p.x);
+  float plasma = 0.5 + 0.5 * sin(ang * 5.0 + t * 1.2 + dot(p, dir) * 9.0);
+  vec3 c1 = vec3(0.20, 0.55, 1.0);
+  vec3 c2 = vec3(0.95, 0.30, 0.72);
+  vec3 c3 = vec3(0.42, 0.95, 0.86);
+  vec3 neon = mix(c1, c2, plasma);
+  neon = mix(neon, c3, pow(0.5 + 0.5 * sin(t * 0.7 + dot(p, perp) * 6.0), 3.0) * 0.45);
+
+  vec3 bg = vec3(0.045, 0.045, 0.085) + c1 * 0.025 * exp(-abs(d) * 3.5);
+  float innerMask = 1.0 - smoothstep(-0.04, 0.02, d);
+  vec3 col = bg;
+  col += neon * line * (0.9 + 0.9 * pulse) * (0.55 + 0.65 * power);
+  col += neon * innerLine * 0.35 * (0.4 + 0.6 * power);
+  float bloom = exp(-max(d, 0.0) * mix(18.0, 9.0, tilt));
+  col += neon * bloom * (0.40 + 0.55 * power) * (0.55 + 0.45 * pulse);
+  col += neon * 0.11 * innerMask * exp(d * 5.0) * (0.6 + 0.6 * power);
+  col += neon * 0.18 * exp(-max(-d, 0.0) * 14.0) * (1.0 - innerMask) * power;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'color-panels': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float roundedBox(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + r;
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.32;
+
+  vec3 col = vec3(0.06, 0.065, 0.11);
+  vec2 bg1 = p - dir * 0.25;
+  vec2 bg2 = p + perp * 0.3;
+  col += vec3(0.16, 0.20, 0.36) * exp(-dot(bg1, bg1) * 2.0) * 0.7;
+  col += vec3(0.28, 0.12, 0.26) * exp(-dot(bg2, bg2) * 2.4) * 0.6;
+
+  vec2 pr = vec2(dot(p, dir), dot(p, perp));
+  vec3 lightDir = normalize(vec3(dir + perp * (tilt - 0.5) * 0.8, 0.65));
+  vec3 cA = vec3(0.98, 0.56, 0.26);
+  vec3 cB = vec3(0.30, 0.62, 0.98);
+  vec3 cC = vec3(0.90, 0.30, 0.66);
+  vec3 cD = vec3(0.20, 0.78, 0.60);
+  vec3 cE = vec3(0.98, 0.92, 0.78);
+
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float ang = t * (0.35 + 0.08 * fi) + fi * 1.17;
+    float ca = cos(ang);
+    float sa = sin(ang);
+    vec2 center = vec2(cos(fi * 2.4 + 0.3), sin(fi * 1.9 + 0.7)) * mix(0.16, 0.34, tilt);
+    vec2 local = pr - center;
+    vec2 rlocal = vec2(local.x * ca + local.y * sa, -local.x * sa + local.y * ca);
+    vec2 halfSize = vec2(0.16 + 0.07 * sin(fi * 1.3 + t * 0.5), 0.26 + 0.10 * cos(fi * 1.7 - t * 0.4));
+    float d = roundedBox(rlocal, halfSize, 0.055);
+
+    float selector = fract(fi * 0.381966 + 0.17);
+    vec3 panelCol = mix(cA, cB, smoothstep(0.0, 0.4, selector));
+    panelCol = mix(panelCol, cC, smoothstep(0.25, 0.65, selector));
+    panelCol = mix(panelCol, cD, smoothstep(0.55, 0.9, selector));
+    panelCol = mix(panelCol, cE, smoothstep(0.85, 1.0, selector) * 0.55);
+
+    float body = 1.0 - smoothstep(-0.004, 0.004, d);
+    float edgeSoft = exp(-abs(d) * mix(60.0, 32.0, tilt));
+    float rimLine = 1.0 - smoothstep(0.0, 0.013, abs(d));
+    vec2 panelN = rlocal / max(halfSize, vec2(0.05));
+    float facing = clamp(dot(normalize(vec3(panelN * 0.55, 0.55)), lightDir), 0.0, 1.0);
+    float spec = pow(facing, mix(10.0, 22.0, tilt));
+    float innerShade = 0.72 + 0.36 * clamp(dot(panelN, lightDir.xy) * 0.5 + 0.5, 0.0, 1.0);
+
+    vec3 glass = panelCol * innerShade * (0.42 + 0.38 * power);
+    glass += panelCol * pow(clamp(1.0 - abs(d) * 6.0, 0.0, 1.0), 2.0) * 0.18;
+    glass += vec3(1.0, 0.97, 0.92) * spec * 0.55;
+    float alpha = body * mix(0.36, 0.62, tilt);
+    col = mix(col, glass + panelCol * 0.22, alpha);
+    col += panelCol * edgeSoft * 0.35 * (0.5 + 0.5 * power);
+    col += vec3(1.0, 0.96, 0.9) * rimLine * (0.2 + 0.35 * spec);
+  }
+  col *= 1.0 - 0.24 * smoothstep(0.5, 1.12, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'smoke-ring': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float amp = 0.5;
+  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 4; i++) {
+    v += amp * vnoise(p);
+    p = rot * p * 2.02 + vec2(1.7, 9.2);
+    amp *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 p = (uv - 0.5) * vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+  float rad = radians(u_angle);
+  vec2 dir = vec2(cos(rad), sin(rad));
+  vec2 perp = vec2(-dir.y, dir.x);
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float t = u_time * 0.42;
+
+  vec2 center = dir * mix(0.03, 0.14, tilt) * 0.5;
+  vec2 d = p - center;
+  float r = length(d) + 1e-4;
+  float a = atan(d.y, d.x);
+  float ringR = mix(0.18, 0.27, tilt);
+  float tube = mix(0.10, 0.075, tilt);
+  float sr = (r - ringR) / tube;
+
+  float ringDist = abs(r - ringR);
+  float halo = exp(-pow(ringDist / (tube * 2.1), 2.0));
+  vec2 fp = p * mix(3.2, 4.8, tilt) + center;
+  float curl1 = fbm(fp + vec2(-t * 0.45, t * 0.3));
+  float curl2 = fbm(fp * 1.8 + vec2(t * 0.35, -t * 0.5) + 5.2);
+  float wisps = fbm(fp * 2.2 + vec2(curl1, curl2) * 1.4 + vec2(t * 0.15, -t * 0.2));
+  float radialPulse = 0.5 + 0.5 * sin(r * mix(22.0, 16.0, tilt) - t * 1.8 + wisps * 5.0);
+  float smokeDensity = smoothstep(0.30, 0.82, wisps * 0.72 + radialPulse * 0.28);
+  float smokeMask = clamp(halo * smokeDensity * (0.55 + 0.55 * power), 0.0, 1.0);
+
+  float core = exp(-pow(sr, 2.0) * mix(7.0, 4.2, tilt));
+  float swirl = 0.5 + 0.5 * sin(a * 2.0 + sr * 2.2 + t * 0.9 + dot(d, perp) * 4.0);
+  vec3 violet = vec3(0.42, 0.26, 0.95);
+  vec3 cyan = vec3(0.24, 0.82, 1.0);
+  vec3 ember = vec3(1.0, 0.46, 0.22);
+  vec3 glowCol = mix(violet, cyan, swirl);
+  glowCol = mix(glowCol, ember, pow(clamp(1.0 - abs(sr), 0.0, 1.0), 3.0) * 0.4);
+
+  vec3 bg = vec3(0.025, 0.028, 0.065) + vec3(0.10, 0.12, 0.28) * exp(-r * 2.2) * 0.55;
+  vec3 smokeCol = mix(vec3(0.18, 0.18, 0.38), vec3(0.72, 0.58, 0.95), smoothstep(0.3, 0.8, wisps));
+  vec3 col = bg;
+  col = mix(col, smokeCol * (0.5 + 0.5 * power), smokeMask * 0.72);
+  col += glowCol * core * (0.65 + 1.05 * power);
+  col += glowCol * halo * 0.18 * (0.4 + 0.7 * power) * smokeDensity;
+  col += ember * pow(clamp(1.0 - abs(sr), 0.0, 1.0), 5.0) * 0.3 * power;
+  col *= 1.0 - 0.38 * smoothstep(0.55, 1.12, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`
 };
 
-/** Unified catalog of all 17 Paper-style WebGL2 shaders with component names and safe defaults. */
+/** Unified catalog of all 31 Paper-style WebGL2 shaders with component names and safe defaults. */
 export const SHADER_CATALOG = [
   {
     id: 'fluted-glass',
     componentName: 'FlutedGlass',
     label: 'Fluted Glass',
     desc: 'Ribbed optical refraction',
-    defaults: { angle: 132, tilt: 0.58, speed: 1, intensity: 0.58, tintHex: null }
+    defaults: { angle: 132, tilt: 0.58, speed: 1, intensity: 0.58, scale: 1, tintHex: null }
   },
   {
     id: 'liquid-metal',
     componentName: 'LiquidMetal',
     label: 'Liquid Metal',
     desc: 'Brushed titanium specular',
-    defaults: { angle: 42, tilt: 0.64, speed: 1, intensity: 0.55, tintHex: null }
+    defaults: { angle: 42, tilt: 0.64, speed: 1, intensity: 0.55, scale: 1, tintHex: null }
   },
   {
     id: 'mesh-gradient',
     componentName: 'MeshGradient',
     label: 'Mesh Gradient',
     desc: 'Wide-gamut warped mesh',
-    defaults: { angle: 110, tilt: 0.48, speed: 1, intensity: 0.6, tintHex: null }
+    defaults: { angle: 110, tilt: 0.48, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
   },
   {
     id: 'halftone-dither',
     componentName: 'HalftoneDither',
     label: 'Halftone Dither',
     desc: 'Bayer 4×4 ordered matrix',
-    defaults: { angle: 90, tilt: 0.52, speed: 1, intensity: 0.6, tintHex: null }
+    defaults: { angle: 90, tilt: 0.52, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
   },
   {
     id: 'grain-gradient',
     componentName: 'GrainGradient',
     label: 'Grain Gradient',
     desc: 'Analog film grain wash',
-    defaults: { angle: 35, tilt: 0.5, speed: 1, intensity: 0.6, tintHex: null }
+    defaults: { angle: 35, tilt: 0.5, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
   },
   {
     id: 'halftone-cmyk',
     componentName: 'HalftoneCMYK',
     label: 'Halftone CMYK',
     desc: 'Retro 4-plate print dots',
-    defaults: { angle: 24, tilt: 0.42, speed: 1, intensity: 0.6, tintHex: null }
+    defaults: { angle: 24, tilt: 0.42, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
   },
   {
     id: 'god-rays',
     componentName: 'GodRays',
     label: 'God Rays',
     desc: 'Volumetric light shafts',
-    defaults: { angle: 125, tilt: 0.55, speed: 1, intensity: 0.6, tintHex: null }
+    defaults: { angle: 125, tilt: 0.55, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
   },
   {
     id: 'paper-texture',
     componentName: 'PaperTexture',
     label: 'Paper Texture',
     desc: 'Deckled fiber raking light',
-    defaults: { angle: 140, tilt: 0.6, speed: 1, intensity: 0.6, tintHex: null }
+    defaults: { angle: 140, tilt: 0.6, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
   },
   {
     id: 'dot-orbit',
     componentName: 'DotOrbit',
     label: 'Dot Orbit',
     desc: 'Animated orbital dot clusters',
-    defaults: { angle: 132, tilt: 0.52, speed: 1, intensity: 0.62, tintHex: null }
+    defaults: { angle: 132, tilt: 0.52, speed: 1, intensity: 0.62, scale: 1, tintHex: null }
   },
   {
     id: 'dot-grid',
     componentName: 'DotGrid',
     label: 'Dot Grid',
     desc: 'Architectural precision dot grid',
-    defaults: { angle: 118, tilt: 0.48, speed: 1, intensity: 0.58, tintHex: null }
+    defaults: { angle: 118, tilt: 0.48, speed: 1, intensity: 0.58, scale: 1, tintHex: null }
   },
   {
     id: 'warp',
     componentName: 'Warp',
     label: 'Warp',
     desc: 'Domain-warped fluid ribbons',
-    defaults: { angle: 210, tilt: 0.55, speed: 1, intensity: 0.64, tintHex: null }
+    defaults: { angle: 210, tilt: 0.55, speed: 1, intensity: 0.64, scale: 1, tintHex: null }
   },
   {
     id: 'spiral',
     componentName: 'Spiral',
     label: 'Spiral',
     desc: 'Logarithmic optical spiral',
-    defaults: { angle: 132, tilt: 0.48, speed: 1, intensity: 0.6, tintHex: null }
+    defaults: { angle: 132, tilt: 0.48, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
   },
   {
     id: 'water',
     componentName: 'Water',
     label: 'Water',
     desc: 'Refractive caustic ripples',
-    defaults: { angle: 96, tilt: 0.52, speed: 1, intensity: 0.6, tintHex: null }
+    defaults: { angle: 96, tilt: 0.52, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
   },
   {
     id: 'perlin-noise',
     componentName: 'PerlinNoise',
     label: 'Perlin Noise',
     desc: 'Layered FBM topographic contours',
-    defaults: { angle: 225, tilt: 0.45, speed: 1, intensity: 0.58, tintHex: null }
+    defaults: { angle: 225, tilt: 0.45, speed: 1, intensity: 0.58, scale: 1, tintHex: null }
   },
   {
     id: 'voronoi',
     componentName: 'Voronoi',
     label: 'Voronoi',
     desc: 'Lit cellular Voronoi facets',
-    defaults: { angle: 45, tilt: 0.55, speed: 1, intensity: 0.62, tintHex: null }
+    defaults: { angle: 45, tilt: 0.55, speed: 1, intensity: 0.62, scale: 1, tintHex: null }
   },
   {
     id: 'neuro-noise',
     componentName: 'NeuroNoise',
     label: 'Neuro Noise',
     desc: 'Glowing neural interference filaments',
-    defaults: { angle: 300, tilt: 0.5, speed: 1, intensity: 0.64, tintHex: null }
+    defaults: { angle: 300, tilt: 0.5, speed: 1, intensity: 0.64, scale: 1, tintHex: null }
   },
   {
     id: 'metaballs',
     componentName: 'Metaballs',
     label: 'Metaballs',
     desc: 'Smooth-min glowing liquid metaballs',
-    defaults: { angle: 150, tilt: 0.52, speed: 1, intensity: 0.62, tintHex: null }
+    defaults: { angle: 150, tilt: 0.52, speed: 1, intensity: 0.62, scale: 1, tintHex: null }
+  },
+  {
+    id: 'image-dithering',
+    componentName: 'ImageDithering',
+    label: 'Image Dithering',
+    desc: 'Ordered Bayer tonal color dithering',
+    defaults: { angle: 118, tilt: 0.55, speed: 1, intensity: 0.62, scale: 1, tintHex: null }
+  },
+  {
+    id: 'halftone-dots',
+    componentName: 'HalftoneDots',
+    label: 'Halftone Dots',
+    desc: 'Geometric dot-screen halftone grid',
+    defaults: { angle: 42, tilt: 0.5, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
+  },
+  {
+    id: 'lens-distortion',
+    componentName: 'LensDistortion',
+    label: 'Lens Distortion',
+    desc: 'Chromatic barrel and pincushion refraction',
+    defaults: { angle: 132, tilt: 0.52, speed: 1, intensity: 0.64, scale: 1, tintHex: null }
+  },
+  {
+    id: 'heatmap',
+    componentName: 'Heatmap',
+    label: 'Heatmap',
+    desc: 'Thermal infrared contour palette',
+    defaults: { angle: 215, tilt: 0.55, speed: 1, intensity: 0.62, scale: 1, tintHex: null }
+  },
+  {
+    id: 'gem-smoke',
+    componentName: 'GemSmoke',
+    label: 'Gem Smoke',
+    desc: 'Iridescent facets veiled in curled smoke',
+    defaults: { angle: 60, tilt: 0.52, speed: 1, intensity: 0.62, scale: 1, tintHex: null }
+  },
+  {
+    id: 'static-mesh-gradient',
+    componentName: 'StaticMeshGradient',
+    label: 'Static Mesh Gradient',
+    desc: 'Stationary organic multi-stop mesh',
+    defaults: { angle: 110, tilt: 0.48, speed: 0, intensity: 0.6, scale: 1, tintHex: null }
+  },
+  {
+    id: 'static-radial-gradient',
+    componentName: 'StaticRadialGradient',
+    label: 'Static Radial Gradient',
+    desc: 'Luminous multi-ring radial glow',
+    defaults: { angle: 135, tilt: 0.46, speed: 0, intensity: 0.62, scale: 1, tintHex: null }
+  },
+  {
+    id: 'dithering',
+    componentName: 'Dithering',
+    label: 'Dithering',
+    desc: 'Two-tone Bayer stipple over simplex waves',
+    defaults: { angle: 200, tilt: 0.45, speed: 1, intensity: 0.6, scale: 1, tintHex: null }
+  },
+  {
+    id: 'swirl',
+    componentName: 'Swirl',
+    label: 'Swirl',
+    desc: 'Spiral vortex chroma bands',
+    defaults: { angle: 132, tilt: 0.5, speed: 1, intensity: 0.62, scale: 1, tintHex: null }
+  },
+  {
+    id: 'waves',
+    componentName: 'Waves',
+    label: 'Waves',
+    desc: 'Layered interference wave ribbons',
+    defaults: { angle: 96, tilt: 0.52, speed: 1, intensity: 0.62, scale: 1, tintHex: null }
+  },
+  {
+    id: 'simplex-noise',
+    componentName: 'SimplexNoise',
+    label: 'Simplex Noise',
+    desc: 'Multi-octave simplex contours',
+    defaults: { angle: 225, tilt: 0.48, speed: 1, intensity: 0.58, scale: 1, tintHex: null }
+  },
+  {
+    id: 'pulsing-border',
+    componentName: 'PulsingBorder',
+    label: 'Pulsing Border',
+    desc: 'Luminous neon plasma frame border',
+    defaults: { angle: 300, tilt: 0.52, speed: 1, intensity: 0.64, scale: 1, tintHex: null }
+  },
+  {
+    id: 'color-panels',
+    componentName: 'ColorPanels',
+    label: 'Color Panels',
+    desc: 'Rotating translucent glass panels',
+    defaults: { angle: 45, tilt: 0.55, speed: 1, intensity: 0.62, scale: 1, tintHex: null }
+  },
+  {
+    id: 'smoke-ring',
+    componentName: 'SmokeRing',
+    label: 'Smoke Ring',
+    desc: 'Glowing torus smoke ring wisps',
+    defaults: { angle: 150, tilt: 0.52, speed: 1, intensity: 0.64, scale: 1, tintHex: null }
   }
 ];
 
