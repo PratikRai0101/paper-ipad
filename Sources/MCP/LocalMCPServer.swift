@@ -157,6 +157,16 @@ final class LocalMCPServer {
         return map
     }
 
+    /// The media types in `Accept`, without those refused with `q=0`. No header means anything is accepted.
+    private static func acceptedTypes(_ headers: [String: String]) -> Set<String> {
+        guard let accept = headers["accept"], !accept.isEmpty else { return ["*/*"] }
+        return Set(accept.lowercased().split(separator: ",").compactMap { range -> String? in
+            let parts = range.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            let refused = parts.dropFirst().contains { $0.hasPrefix("q=") && Double($0.dropFirst(2)) == 0 }
+            return refused ? nil : parts.first
+        })
+    }
+
     /// Strict loopback / RFC1918 IPv4 & bracketed IPv6 loopback host validation — rejects DNS-rebinding hostnames like `10.evil.com`.
     private static func isStrictLocalOrPrivateHost(_ rawHost: String) -> Bool {
         let trimmed = rawHost.trimmingCharacters(in: .whitespaces).lowercased()
@@ -339,8 +349,8 @@ final class LocalMCPServer {
         // Exact discovery match ONLY (never shadows /mcp/tree or /mcp/selection!)
         if method == "GET" && isMCPPath && sessionHeader == nil {
             // An event stream belongs to a session. Without one, the spec's answer to a stream request is 405.
-            let accept = headers["accept"]?.lowercased() ?? ""
-            if accept.contains("text/event-stream") && !accept.contains("application/json") {
+            // Wildcards don't count as asking for a stream, so browsers and curl still get the discovery document.
+            if Self.acceptedTypes(headers).contains("text/event-stream") {
                 sendJSON(connection, status: "405 Method Not Allowed", extraHeaders: ["Allow: POST, DELETE, OPTIONS"], body: #"{"ok":false,"error":"An event stream needs an Mcp-Session-Id. Send initialize with POST first"}"#)
                 return
             }
@@ -357,7 +367,7 @@ final class LocalMCPServer {
         }
 
         if method == "GET" && isMCPPath, let sessionHeader {
-            openEventStream(sessionId: sessionHeader, connection: connection)
+            openEventStream(sessionId: sessionHeader, headers: headers, connection: connection)
             return
         }
 
@@ -487,9 +497,13 @@ final class LocalMCPServer {
 
     // MARK: - Sessions
 
-    private func openEventStream(sessionId: String, connection: NWConnection) {
+    private func openEventStream(sessionId: String, headers: [String: String], connection: NWConnection) {
         guard activeSessions.contains(sessionId) else {
             sendJSON(connection, status: "404 Not Found", body: #"{"ok":false,"error":"Unknown Mcp-Session-Id. Send initialize again"}"#)
+            return
+        }
+        guard !Self.acceptedTypes(headers).isDisjoint(with: ["text/event-stream", "text/*", "*/*"]) else {
+            sendJSON(connection, status: "406 Not Acceptable", sessionId: sessionId, body: #"{"ok":false,"error":"GET /mcp returns an event stream. Send Accept: text/event-stream"}"#)
             return
         }
         let replaced = eventStreams.removeValue(forKey: sessionId)

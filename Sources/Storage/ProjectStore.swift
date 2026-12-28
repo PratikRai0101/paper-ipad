@@ -18,13 +18,10 @@ final class ProjectStore {
 
     /// Validates and sanitizes a project folder name.
     /// Maps legacy separators like `/` (e.g. "Login / Signup" -> "Login - Signup") while strictly rejecting
-    /// empty names, ".", "..", dot-only names, or any path escaping `rootDir`.
+    /// empty names, names starting with "." (hidden folders never show up in the project list), or any path escaping `rootDir`.
     func sanitizedFolderName(_ rawName: String) -> String? {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if trimmed == "." || trimmed == ".." || trimmed.allSatisfy({ $0 == "." }) {
-            return nil
-        }
         // Reject explicit traversal segments like "../foo" or "foo/../bar"
         let segments = trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" })
         if segments.contains(where: { $0 == "." || $0 == ".." }) {
@@ -33,7 +30,7 @@ final class ProjectStore {
         let safe = trimmed
             .replacingOccurrences(of: "[^A-Za-z0-9._ -]", with: "-", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !safe.isEmpty, safe != ".", safe != "..", !safe.allSatisfy({ $0 == "." }) else {
+        guard !safe.isEmpty, !safe.hasPrefix(".") else {
             return nil
         }
         let candidate = rootDir.appendingPathComponent(safe, isDirectory: true).standardizedFileURL
@@ -528,11 +525,16 @@ final class ProjectStore {
     }
 
     /// Lists resources, most recently updated first. Without `parentId`, items from every folder are included.
-    func listResourcesJSON(parentId: String?, includeArchived: Bool, limit: Int?) -> String {
+    /// `types` keeps only "file" or "folder" items; an empty list keeps both.
+    func listResourcesJSON(parentId: String?, includeArchived: Bool, limit: Int?, types: [String] = []) -> String {
         updateResources { resources in
             let parent = try checkedParent(parentId, in: resources)
+            let wanted = Set(types.map { $0.lowercased() })
+            if let unknown = wanted.subtracting(["file", "folder"]).sorted().first {
+                throw ResourceError("Unknown resource type \"\(unknown)\". Use \"file\" or \"folder\".")
+            }
             let matches = resources
-                .filter { (includeArchived || !$0.archived) && (parent == nil || $0.parentId == parent) }
+                .filter { (includeArchived || !$0.archived) && (parent == nil || $0.parentId == parent) && (wanted.isEmpty || wanted.contains($0.type)) }
                 .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
             let count = min(max(limit ?? Self.defaultListLimit, 1), Self.maxListLimit)
             var result: [String: Any] = ["resources": matches.prefix(count).map(describe)]
@@ -611,7 +613,8 @@ final class ProjectStore {
             let i = try checkedIndices([resourceId], in: resources)[0]
             let isFolder = resources[i].isFolder
             let clean = Self.cleanName(name, limit: isFolder ? Self.maxNameLength : Self.maxFileNameLength)
-            guard !clean.isEmpty, clean != resources[i].name else { return describe(resources[i]) }
+            guard !clean.isEmpty else { throw ResourceError("The new name is empty. Nothing was renamed.") }
+            guard clean != resources[i].name else { return describe(resources[i]) }
 
             if !isFolder, let old = resources[i].folderName {
                 guard let new = sanitizedFolderName(clean) else { throw ResourceError("Invalid project name \"\(clean)\".") }

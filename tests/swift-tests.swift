@@ -58,6 +58,15 @@ func runProjectStoreTests(_ store: ProjectStore) {
     expect(store.save(projectName: legacySlash, stateJSON: "{\"name\":\"Slash\"}", plainHTML: "<div>S</div>") == nil, "Save legacy '/' project must succeed")
     expect(store.loadProjectState(named: legacySlash)?.contains("\"Slash\"") == true, "Load legacy '/' project must succeed")
 
+    // 4b. A leading dot would make a hidden folder that never shows up in the project list
+    for hidden in [".secret", "  .secret ", ".", "..", "..."] {
+        expect(store.sanitizedFolderName(hidden) == nil, "\"\(hidden)\" must be rejected")
+        expect(store.save(projectName: hidden, stateJSON: "{}", plainHTML: "") != nil, "Saving \"\(hidden)\" must fail")
+        expect(store.renameProject(from: pA, to: hidden) != nil, "Renaming to \"\(hidden)\" must fail")
+    }
+    expect(store.loadProjectState(named: pA) != nil, "A refused rename must leave A in place")
+    expect(store.sanitizedFolderName("v1.2 notes") == "v1.2 notes", "Dots inside a name must stay allowed")
+
     // 5. Valid rename A -> C moves folder cleanly
     expect(store.renameProject(from: pA, to: pC) == nil, "Valid rename A -> C must succeed")
     expect(store.loadProjectState(named: pC)?.contains("\"A\"") == true, "Renamed C must contain A's state")
@@ -202,6 +211,25 @@ func runResourceTests() {
         expect((truncated["resources"] as? [Any])?.count == 2 && truncated["truncated"] as? Bool == true, "limit must truncate")
     }
 
+    // 2b. `types` filters before `limit` is applied, and combines with a folder
+    withTemporaryStore { store, _, _ in
+        let folder = ok(store.createFolderJSON(name: "Work", parentId: nil), "createFolder")["id"] as! String
+        let nested = ok(store.createFolderJSON(name: "Nested", parentId: folder), "createFolder")["id"] as! String
+        let inside = ok(store.createFileJSON(name: "Inside", parentId: folder, cloneFileId: nil), "createFile")["id"] as! String
+        let outside = ok(store.createFileJSON(name: "Outside", parentId: nil, cloneFileId: nil), "createFile")["id"] as! String
+        func listed(_ types: [String], parentId: String? = nil, limit: Int? = nil) -> [String: Any] {
+            ok(store.listResourcesJSON(parentId: parentId, includeArchived: false, limit: limit, types: types), "list \(types)")
+        }
+        func found(_ result: [String: Any]) -> Set<String> { ids(result["resources"] as? [[String: Any]] ?? []) }
+        expect(found(listed(["file"])) == [inside, outside], "types [file] must list only files")
+        expect(found(listed(["Folder"])) == [folder, nested], "types [folder] must list only folders")
+        expect(found(listed(["file", "folder"])).count == 4 && found(listed([])).count == 4, "Both types, or none, must list everything")
+        expect(found(listed(["file"], parentId: folder)) == [inside], "types must combine with a folder")
+        let limited = listed(["folder"], limit: 2)
+        expect(found(limited).count == 2 && limited["truncated"] == nil, "limit must count only matching items")
+        fails(store.listResourcesJSON(parentId: nil, includeArchived: false, limit: nil, types: ["image"]), "An unknown type must fail")
+    }
+
     // 3. Rename keeps the ID, moves the directory and refuses collisions
     withTemporaryStore { store, _, _ in
         let a = ok(store.createFileJSON(name: "A", parentId: nil, cloneFileId: nil), "create A")["id"] as! String
@@ -216,7 +244,13 @@ func runResourceTests() {
         expect(store.loadProjectState(named: "A") == nil, "The old directory must be gone")
         let folder = ok(store.createFolderJSON(name: nil, parentId: nil), "unnamed folder")["id"] as! String
         expect(ok(store.renameResourceJSON(resourceId: folder, name: "Work"), "rename folder")["name"] as? String == "Work", "Folders must be renamable")
-        expect(ok(store.renameResourceJSON(resourceId: folder, name: " "), "empty rename")["name"] as? String == "Work", "An empty name must change nothing")
+        for empty in ["", " \n"] {
+            fails(store.renameResourceJSON(resourceId: folder, name: empty), "An empty folder name must fail")
+            fails(store.renameResourceJSON(resourceId: a, name: empty), "An empty file name must fail")
+        }
+        fails(store.renameResourceJSON(resourceId: a, name: ".secret"), "A hidden file name must fail")
+        fails(store.createFileJSON(name: ".secret", parentId: nil, cloneFileId: nil), "Creating a hidden file must fail")
+        expect(Set(list(store).compactMap { $0["name"] as? String }) == ["Cart / Checkout", "B", "Work"], "Refused renames must change nothing")
     }
 
     // 4. Move is all or nothing and can't create a loop. Archiving covers everything nested.
@@ -363,6 +397,24 @@ func runMCPTransportTests() {
     expect(send(request("DELETE", session: unknown)).status == 404, "DELETE with an unknown session expected 404")
     expect(send(request("DELETE", session: session, authorized: false)).status == 401, "DELETE without a token expected 401")
     expect(send(request("GET", session: session, authorized: false)).status == 401, "Event stream without a token expected 401")
+
+    // 4b. An event stream needs a matching Accept. Without a session, asking for one explicitly gets 405.
+    for accept in ["application/json", "text/html, application/json;q=0.9", "text/event-stream;q=0, application/json"] {
+        expect(send(request("GET", session: session, accept: accept)).status == 406, "GET with a session and Accept \(accept) expected 406")
+    }
+    for accept in ["text/event-stream", "application/json, text/event-stream", "Text/Event-Stream; q=0.5"] {
+        expect(send(request("GET", accept: accept)).status == 405, "GET without a session and Accept \(accept) expected 405")
+    }
+    for accept in ["application/json", "*/*"] {
+        expect(send(request("GET", accept: accept)).status == 200, "Discovery with Accept \(accept) expected 200")
+    }
+    for accept in ["*/*", "application/json, text/event-stream"] {
+        let wide = StreamProbe()
+        let wideStreams = URLSession(configuration: .ephemeral, delegate: wide, delegateQueue: nil)
+        wideStreams.dataTask(with: request("GET", session: session, accept: accept)).resume()
+        expect(wide.opened.wait(timeout: .now() + 5) == .success && wide.response?.statusCode == 200, "Accept \(accept) must open the stream")
+        wideStreams.invalidateAndCancel()
+    }
 
     // 5. A session has an event stream, and DELETE ends both
     let probe = StreamProbe()
