@@ -27,6 +27,39 @@ const TOKEN_PROPERTY = {
 };
 const TEXT_EXPORTS = { html: ['html', 'text/html'], jsx: ['jsx', 'text/jsx'], tailwind: ['jsx', 'text/jsx'], css: ['css', 'text/css'], svg: ['svg', 'image/svg+xml'] };
 const MAX_LISTED = 600;
+const SYSTEM_FONTS = [
+  'SF Pro Text', 'SF Pro Display', 'New York', 'SF Mono', 'Helvetica Neue', 'Avenir Next',
+  'Georgia', 'Menlo', 'Courier New', 'Futura', 'Didot', 'Baskerville', 'Arial', 'Times New Roman'
+];
+const GOOGLE_FONTS = [
+  'Inter', 'Roboto', 'Open Sans', 'Lato', 'Montserrat', 'Poppins', 'Plus Jakarta Sans', 'DM Sans',
+  'DM Serif Display', 'Geist', 'Geist Mono', 'Space Grotesk', 'Space Mono', 'Playfair Display',
+  'Instrument Serif', 'Instrument Sans', 'Newsreader', 'Fraunces', 'Lora', 'Merriweather',
+  'Source Serif 4', 'Source Sans 3', 'IBM Plex Sans', 'IBM Plex Mono', 'IBM Plex Serif',
+  'JetBrains Mono', 'Fira Code', 'Sora', 'Manrope', 'Outfit', 'Syne', 'Bricolage Grotesque',
+  'Work Sans', 'Rubik', 'Nunito', 'Raleway', 'Oswald', 'Bebas Neue', 'Archivo', 'Figtree',
+  'Onest', 'Urbanist', 'Cormorant Garamond', 'Libre Baskerville', 'Crimson Pro', 'Bitter',
+  'PT Serif', 'Karla', 'Barlow', 'Mulish', 'Quicksand', 'Inconsolata', 'Roboto Mono'
+];
+const GOOGLE_FONT_MAP = new Map(GOOGLE_FONTS.map((name) => [name.toLowerCase(), name]));
+const LOADED_GOOGLE_FONTS = new Set();
+
+function wildcardMatch(pattern, value) {
+  const text = String(value ?? '');
+  const raw = String(pattern ?? '');
+  if (!raw.includes('*')) return text.toLowerCase() === raw.toLowerCase();
+  const escaped = raw.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${escaped}$`, 'i').test(text);
+}
+
+function parsePxNumber(val) {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const m = val.trim().match(/^(-?\d+(?:\.\d+)?)(?:px)?$/i);
+    if (m) return Number(m[1]);
+  }
+  return NaN;
+}
 
 /** CSS variables the app draws itself with. A project's tokens may not replace them. */
 export const isAppVariable = (cssVar) => /^--(?:(?:c|paper)-|font-(?:sans|display|serif|mono)$)/.test(cssVar);
@@ -128,11 +161,15 @@ export class McpAdapter {
   #prepare(name, args) {
     const doc = this.document;
     if (name === 'reset_overrides') {
-      const nodeId = [args.nodeId, args.instanceId].find((id) => typeof id === 'string' && id.trim());
-      if (!nodeId) throw new Error('reset_overrides requires nodeId or instanceId.');
-      const instance = this.#find(nodeId).el.closest(INSTANCE);
-      if (!instance) throw new Error(`${nodeId} is not part of a component instance.`);
-      recordOverrides(this.app.scene, doc, instance);
+      const ids = Array.isArray(args.nodeIds) && args.nodeIds.length
+        ? args.nodeIds.filter((id) => typeof id === 'string' && id.trim())
+        : [args.nodeId, args.instanceId].filter((id) => typeof id === 'string' && id.trim());
+      if (!ids.length) throw new Error('reset_overrides requires nodeIds (or nodeId/instanceId).');
+      for (const nodeId of ids) {
+        const instance = this.#find(nodeId).el.closest(INSTANCE);
+        if (!instance) throw new Error(`${nodeId} is not part of a component instance.`);
+        recordOverrides(this.app.scene, doc, instance);
+      }
     }
     if (name === 'write_jsx_component') {
       const comp = doc.getComponent(args.id || args.componentId || args.name || args.jsx?.match(/(?:function|const|let|var)\s+([A-Z][\w$]*)/)?.[1]);
@@ -286,7 +323,22 @@ export class McpAdapter {
     const scale = root === this.app.worldEl ? this.app.camera.scale : 1;
     const r = el.getBoundingClientRect();
     const base = root.getBoundingClientRect();
-    return Object.fromEntries(Object.entries({ x: r.left - base.left, y: r.top - base.top, width: r.width, height: r.height }).map(([k, v]) => [k, Math.round(v / scale)]));
+    const worldX = Math.round((r.left - base.left) / scale);
+    const worldY = Math.round((r.top - base.top) / scale);
+    const parent = el.parentElement?.closest('[data-node-id]');
+    let x = worldX;
+    let y = worldY;
+    if (parent && root.contains(parent)) {
+      const pr = parent.getBoundingClientRect();
+      x = Math.round((r.left - pr.left) / scale);
+      y = Math.round((r.top - pr.top) / scale);
+    }
+    return { x, y, worldX, worldY, width: Math.round(r.width / scale), height: Math.round(r.height / scale) };
+  }
+
+  #isVisible(el) {
+    const cs = getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) !== 0;
   }
 
   #type(el) {
@@ -308,6 +360,7 @@ export class McpAdapter {
       name: el.dataset.label || el.tagName.toLowerCase(),
       type: this.#type(el),
       tag: el.tagName.toLowerCase(),
+      isVisible: this.#isVisible(el),
       ...(text && { text: text.slice(0, 200) }),
       ...this.#rect(el),
       ...(el.dataset.shader && { shader: el.dataset.shader }),
@@ -330,32 +383,62 @@ export class McpAdapter {
     return out;
   }
 
+  #subtreeSummary(el, maxDepth = 3, depth = 0) {
+    const info = this.#describe(el);
+    const kids = el.tagName.toLowerCase() === 'svg' ? [] : layers(el);
+    if (depth >= maxDepth) return { ...info, ...(kids.length && { truncatedChildrenCount: kids.length }) };
+    return { ...info, children: kids.map((child) => this.#subtreeSummary(child, maxDepth, depth + 1)) };
+  }
+
   /* ─────────────────────────── reading ─────────────────────────── */
 
-  getBasicInfo() {
+  getBasicInfo(args = {}) {
     const { app, document: doc } = this;
-    const artboards = layers(app.worldEl).filter(isArtboard);
+    const root = this.#root(args?.pageId);
+    const pageId = this.#pageIdOf(root);
+    const artboards = layers(root).filter(isArtboard);
     return {
+      fileId: args?.fileId || doc.name || app._lastSavedDocName || 'local',
+      fileName: doc.name || app._lastSavedDocName || 'Untitled',
+      activePageId: app.activePage,
+      pageId,
+      rootNodeId: pageId,
+      pages: doc.pages.map((p) => ({ id: p.id, name: p.title, title: p.title, ...(p.icon && { icon: p.icon }), ...(p.divider && { divider: true }) })),
       artboards: artboards.map((el) => this.#describe(el)),
       components: doc.listComponents().map((c) => ({ id: c.id, name: c.name, props: Object.keys(c.props || {}), slots: c.slots })),
-      fontFamilies: [...new Set([app.worldEl, ...app.worldEl.querySelectorAll('[data-node-id]')].map((el) => getComputedStyle(el).fontFamily))].slice(0, 12)
+      fontFamilies: [...new Set([root, ...root.querySelectorAll('[data-node-id]')].map((el) => getComputedStyle(el).fontFamily))].slice(0, 12),
+      tokensCount: doc.tokens.length
     };
   }
 
-  getNodeInfo({ nodeId, includeStyles }) {
-    const { el, pageId } = this.#find(nodeId);
+  #describeNodeDetailed(el, pageId, includeStyles) {
     const comp = el.matches(INSTANCE) ? this.document.getComponent(el.dataset.componentRef) : null;
     if (comp) recordOverrides(this.app.scene, this.document, el);
     return {
-      ok: true,
       ...this.#describe(el),
       pageId,
-      parentId: el.parentElement?.closest('[data-node-id]')?.dataset.nodeId || null,
+      parentId: el.parentElement?.closest('[data-node-id]')?.dataset.nodeId || pageId,
       childIds: layers(el).map((child) => child.dataset.nodeId),
       ...(comp && { props: { ...comp.props, ...instanceProps(el) }, overrides: this.document.getOverrides(el.dataset.nodeId) || {} }),
       ...(el.dataset.shader && { shaderProps: this.#shaderProps(el) }),
       ...(includeStyles && { styles: this.#styles(el) })
     };
+  }
+
+  getNodeInfo(args = {}) {
+    const { nodeId, nodeIds, includeStyles } = args;
+    if (Array.isArray(nodeIds)) {
+      const nodes = [];
+      const notFound = [];
+      for (const id of nodeIds) {
+        const found = this.#lookup(String(id ?? '').trim());
+        if (!found) { notFound.push(id); continue; }
+        nodes.push(this.#describeNodeDetailed(found.el, found.pageId, includeStyles));
+      }
+      return { ok: true, nodes, notFound };
+    }
+    const { el, pageId } = this.#find(nodeId);
+    return { ok: true, ...this.#describeNodeDetailed(el, pageId, includeStyles) };
   }
 
   #shaderProps(el) {
@@ -370,25 +453,146 @@ export class McpAdapter {
     return Object.fromEntries(styleDeclarations(el, true).map(([prop, value]) => [camel(prop), value]));
   }
 
-  getChildren({ nodeId, depth }) {
+  getChildren(args = {}) {
+    const { nodeId, nodeIds, depth } = args;
+    const maxDepth = finite(depth) ? Math.max(1, Number(depth)) : 1;
+    if (Array.isArray(nodeIds)) {
+      const parents = [];
+      const notFound = [];
+      for (const id of nodeIds) {
+        const key = String(id ?? '').trim();
+        const page = this.document.getPage(key);
+        if (page && !page.divider) {
+          const root = this.#root(page.id);
+          parents.push({ nodeId: page.id, pageId: page.id, children: this.#list(root, maxDepth) });
+          continue;
+        }
+        const found = this.#lookup(key);
+        if (!found) { notFound.push(id); continue; }
+        parents.push({ nodeId: found.el.dataset.nodeId, pageId: found.pageId, children: this.#list(found.el, maxDepth) });
+      }
+      return { ok: true, parents, notFound };
+    }
     const { el, pageId } = this.#find(nodeId);
-    return { ok: true, nodeId, pageId, children: this.#list(el, finite(depth) ? Math.max(1, Number(depth)) : 1) };
+    return { ok: true, nodeId, pageId, children: this.#list(el, maxDepth) };
   }
 
-  getTreeSummary({ pageId, maxDepth }) {
+  getTreeSummary(args = {}) {
+    const { nodeIds, pageId, maxDepth, depth } = args;
+    const limitDepth = finite(depth) ? Math.max(0, Math.min(10, Number(depth)))
+      : finite(maxDepth) ? Math.max(1, Number(maxDepth)) : 3;
+    if (Array.isArray(nodeIds) && nodeIds.length) {
+      const summaries = [];
+      const notFound = [];
+      for (const id of nodeIds.slice(0, 20)) {
+        const key = String(id ?? '').trim();
+        const page = this.document.getPage(key);
+        if (page && !page.divider) {
+          const root = this.#root(page.id);
+          summaries.push({
+            nodeId: page.id, name: page.title, type: 'page', pageId: page.id,
+            children: layers(root).map((child) => this.#subtreeSummary(child, limitDepth, 1))
+          });
+          continue;
+        }
+        const found = this.#lookup(key);
+        if (!found) { notFound.push(id); continue; }
+        summaries.push({ ...this.#subtreeSummary(found.el, limitDepth, 0), pageId: found.pageId });
+      }
+      return { ok: true, summaries, notFound };
+    }
     const root = this.#root(pageId);
+    const resolvedPage = this.#pageIdOf(root);
     const nodes = this.#list(root, finite(maxDepth) ? Math.max(1, Number(maxDepth)) : Infinity);
-    return { ok: true, pageId: this.#pageIdOf(root), count: nodes.length, truncated: nodes.length >= MAX_LISTED, nodes };
+    const summaries = layers(root).map((child) => this.#subtreeSummary(child, limitDepth, 0));
+    return { ok: true, pageId: resolvedPage, count: nodes.length, truncated: nodes.length >= MAX_LISTED, nodes, summaries, notFound: [] };
   }
 
-  findNodes({ query, tag, type, shader, limit }) {
-    const wanted = query.trim().toLowerCase();
+  #normalizeColor(val) {
+    const s = String(val ?? '').trim();
+    if (!s || !CSS.supports('color', s)) return null;
+    return this.#computedColor(s);
+  }
+
+  #matchesStyleFilter(el, { styleName, styleValue }) {
+    const cs = getComputedStyle(el);
+    const authored = {};
+    for (const prop of el.style) authored[prop] = el.style.getPropertyValue(prop).trim();
+    const candidates = new Set([...Object.keys(authored)]);
+    if (styleName && !styleName.includes('*')) {
+      candidates.add(cssProperty(styleName));
+    } else {
+      for (const [p] of styleDeclarations(el, true)) candidates.add(p);
+      ['color', 'background-color', 'border-color', 'fill', 'stroke', 'font-family', 'font-size', 'font-weight', 'padding', 'gap', 'display', 'border-radius', 'opacity'].forEach((p) => candidates.add(p));
+    }
+    const wantedColor = styleValue && !styleValue.includes('*') && !/^var\(|^--/.test(styleValue.trim()) ? this.#normalizeColor(styleValue) : null;
+    const tokenNeedle = styleValue ? styleValue.trim().replace(/^var\(\s*(--[\w-]+)\s*\)$/, '$1') : null;
+    const isTokenQuery = Boolean(tokenNeedle && tokenNeedle.startsWith('--'));
+    for (const prop of candidates) {
+      if (styleName) {
+        const camelName = camel(prop);
+        if (!wildcardMatch(styleName, prop) && !wildcardMatch(styleName, camelName)) continue;
+      }
+      const rawAuthored = authored[prop] || '';
+      const computed = cs.getPropertyValue(prop).trim() || el.getAttribute(prop) || '';
+      if (!styleValue) {
+        if (rawAuthored || computed) return true;
+        continue;
+      }
+      if (isTokenQuery) {
+        if (rawAuthored.includes(`var(${tokenNeedle})`) || rawAuthored.includes(tokenNeedle)) return true;
+        continue;
+      }
+      if (wildcardMatch(styleValue, computed) || (rawAuthored && wildcardMatch(styleValue, rawAuthored))) return true;
+      if (wantedColor && computed && this.#normalizeColor(computed) === wantedColor) return true;
+    }
+    return false;
+  }
+
+  findNodes(args = {}) {
+    const { name, textValue, filters, componentId, nodeId, pageId, query, tag, type, shader, limit } = args;
     const same = (value, filter) => !filter || String(value || '').toLowerCase() === String(filter).trim().toLowerCase();
-    const matches = this.#pages().flatMap((pageId) => [...this.#root(pageId).querySelectorAll('[data-node-id]')]
-      .filter((el) => isLayer(el) && same(el.tagName, tag) && same(this.#type(el), type) && same(el.dataset.shader, shader))
-      .map((el) => ({ ...this.#describe(el), pageId }))
-      .filter((n) => wanted === '*' || [n.nodeId, n.name, n.text, n.tag, n.type, n.shader, n.component].join(' ').toLowerCase().includes(wanted)));
-    return { ok: true, query, count: matches.length, matches: matches.slice(0, finite(limit) && Number(limit) > 0 ? Number(limit) : 100) };
+    const wantedQuery = typeof query === 'string' && query.trim() ? query.trim().toLowerCase() : null;
+
+    let scopes = [];
+    if (nodeId) {
+      const page = this.document.getPage(nodeId);
+      if (page && !page.divider) {
+        scopes = [{ pageId: page.id, els: [...this.#root(page.id).querySelectorAll('[data-node-id]')] }];
+      } else {
+        const found = this.#find(nodeId);
+        scopes = [{ pageId: found.pageId, els: [found.el, ...found.el.querySelectorAll('[data-node-id]')] }];
+      }
+    } else if (pageId) {
+      const root = this.#root(pageId);
+      scopes = [{ pageId: this.#pageIdOf(root), els: [...root.querySelectorAll('[data-node-id]')] }];
+    } else {
+      scopes = this.#pages().map((pid) => ({ pageId: pid, els: [...this.#root(pid).querySelectorAll('[data-node-id]')] }));
+    }
+
+    const matches = [];
+    for (const scope of scopes) {
+      for (const el of scope.els) {
+        if (!isLayer(el)) continue;
+        if (!same(el.tagName, tag) || !same(this.#type(el), type) || !same(el.dataset.shader, shader)) continue;
+        const desc = { ...this.#describe(el), pageId: scope.pageId };
+        if (name && !wildcardMatch(name, desc.name)) continue;
+        if (textValue && (!desc.text || !wildcardMatch(textValue, desc.text))) continue;
+        if (componentId) {
+          const ref = el.dataset.componentRef || '';
+          const comp = ref ? this.document.getComponent(ref) : null;
+          if (ref !== componentId && comp?.id !== componentId && comp?.name !== componentId) continue;
+        }
+        if (Array.isArray(filters) && filters.length && !filters.every((f) => this.#matchesStyleFilter(el, f))) continue;
+        if (wantedQuery && wantedQuery !== '*') {
+          const hay = [desc.nodeId, desc.name, desc.text, desc.tag, desc.type, desc.shader, desc.component].join(' ').toLowerCase();
+          if (!hay.includes(wantedQuery)) continue;
+        }
+        matches.push(desc);
+      }
+    }
+    const max = finite(limit) && Number(limit) > 0 ? Number(limit) : 100;
+    return { ok: true, ...(wantedQuery && { query }), count: matches.length, nodes: matches.slice(0, max), matches: matches.slice(0, max) };
   }
 
   getSelection() {
@@ -404,41 +608,104 @@ export class McpAdapter {
 
   getPencilTelemetry() { return this.mcpGetSelection().pencilHover; }
 
-  getComputedStyles({ nodeId, properties }) {
-    const { el } = this.#find(nodeId);
+  #stylesForEl(el, properties) {
     const cs = getComputedStyle(el);
     const linked = [...el.style].filter((prop) => el.style.getPropertyValue(prop).includes('var('));
     return {
-      ok: true,
-      nodeId,
+      nodeId: el.dataset.nodeId,
       styles: properties?.length ? Object.fromEntries(properties.map((p) => [p, cs.getPropertyValue(cssProperty(String(p)))])) : this.#styles(el),
       ...(linked.length && { tokens: Object.fromEntries(linked.map((prop) => [camel(prop), el.style.getPropertyValue(prop)])) })
     };
   }
 
-  getFillImage({ nodeId, includeData }) {
+  getComputedStyles(args = {}) {
+    const { nodeId, nodeIds, properties } = args;
+    if (Array.isArray(nodeIds)) {
+      const nodes = [];
+      const notFound = [];
+      for (const id of nodeIds) {
+        const found = this.#lookup(String(id ?? '').trim());
+        if (!found) { notFound.push(id); continue; }
+        nodes.push(this.#stylesForEl(found.el, properties));
+      }
+      return { ok: true, nodes, notFound };
+    }
+    const { el } = this.#find(nodeId);
+    return { ok: true, ...this.#stylesForEl(el, properties) };
+  }
+
+  getFillImage({ nodeId, includeData = true }) {
     const { el } = this.#find(nodeId);
     const layer = fillLayers(getComputedStyle(el).backgroundImage).find((fill) => /^url\(/.test(fill));
     const src = el.tagName === 'IMG' ? el.getAttribute('src') : layer?.match(/^url\(["']?(.*?)["']?\)$/)?.[1];
     if (!src) return { ok: true, nodeId, image: null };
     const embedded = src.startsWith('data:');
+    let mimeType = null;
+    let data = null;
+    if (embedded) {
+      const match = src.match(/^data:([^;,]+);base64,(.+)$/i);
+      if (match) {
+        mimeType = match[1];
+        data = match[2];
+      } else {
+        mimeType = src.slice(5).split(/[;,]/)[0] || 'image/png';
+      }
+    }
     return {
       ok: true,
       nodeId,
-      image: { embedded, ...(embedded && { mimeType: src.slice(5).split(/[;,]/)[0], bytes: Math.round(src.length * 0.75) }), ...((!embedded || includeData) && { src }) }
+      image: {
+        embedded,
+        ...(mimeType && { mimeType }),
+        ...(data && includeData && { data }),
+        ...(embedded && { bytes: Math.round((data?.length || src.length) * 0.75) }),
+        ...((!embedded || includeData) && { src })
+      }
     };
   }
 
-  getFontFamilyInfo({ fontFamily, family }) {
+  #ensureGoogleFont(fontFamilyValue) {
+    if (typeof document === 'undefined' || !fontFamilyValue) return;
+    if (window.location.protocol === 'paper-app:') return; // Keep offline WKWebView strictly self-contained
+    const parts = String(fontFamilyValue).split(',').map((s) => s.trim().replace(/^["']|["']$/g, ''));
+    for (const part of parts) {
+      const canonical = GOOGLE_FONT_MAP.get(part.toLowerCase());
+      if (!canonical || LOADED_GOOGLE_FONTS.has(canonical)) continue;
+      LOADED_GOOGLE_FONTS.add(canonical);
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(canonical).replace(/%20/g, '+')}:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap`;
+      document.head.appendChild(link);
+    }
+  }
+
+  getFontFamilyInfo(args = {}) {
     const ctx = document.createElement('canvas').getContext('2d');
     const width = (stack) => { ctx.font = `72px ${stack}`; return ctx.measureText('mmmmwwwwlli0O&Qg').width; };
-    const has = (name) => ['monospace', 'serif'].some((base) => width(`${JSON.stringify(name)}, ${base}`) !== width(base));
-    const wanted = (fontFamily || family || '').trim().replace(/["\\]/g, '');
-    const known = ['SF Pro Text', 'SF Pro Display', 'New York', 'SF Mono', 'Inter', 'Helvetica Neue', 'Avenir Next', 'Georgia', 'Menlo', 'Courier New', 'Futura', 'Didot', 'Baskerville', 'Arial', 'Times New Roman'];
+    const hasLocal = (name) => ['monospace', 'serif'].some((base) => width(`${JSON.stringify(name)}, ${base}`) !== width(base));
+    const names = Array.isArray(args.familyNames)
+      ? args.familyNames.map((n) => String(n || '').trim().replace(/["\\]/g, '')).filter(Boolean)
+      : [args.fontFamily || args.family].map((n) => String(n || '').trim().replace(/["\\]/g, '')).filter(Boolean);
+    const families = names.map((family) => {
+      const local = hasLocal(family);
+      const google = GOOGLE_FONT_MAP.get(family.toLowerCase()) || null;
+      return {
+        family: google || family,
+        available: local || Boolean(google),
+        source: local ? 'system' : google ? 'google-fonts' : 'unavailable',
+        weights: local || google ? [300, 400, 500, 600, 700] : [],
+        styles: local || google ? ['normal', 'italic'] : []
+      };
+    });
+    const wanted = names[0] || '';
+    const availableSystem = SYSTEM_FONTS.filter(hasLocal);
     return {
       ok: true,
-      ...(wanted && { requested: wanted, available: has(wanted) }),
-      fontFamilies: known.filter(has),
+      ...(wanted && { requested: wanted, available: families[0]?.available ?? false }),
+      families,
+      fontFamilies: [...new Set([...availableSystem, ...GOOGLE_FONTS])],
+      systemFonts: availableSystem,
+      googleFonts: GOOGLE_FONTS,
       projectFonts: { sans: 'var(--font-sans)', serif: 'var(--font-serif)', mono: 'var(--font-mono)' }
     };
   }
@@ -490,20 +757,42 @@ export class McpAdapter {
     return el;
   }
 
-  createArtboard(args) {
+  createArtboard(args = {}) {
     const root = this.#root(args.pageId);
-    const { name, html, parentId } = args;
-    const size = ['width', 'height'].filter((key) => args[key] != null && !(Number(args[key]) > 0));
-    if (size.length) throw new Error(`${size.join(' and ')} must be more than 0.`);
+    const { name, html, parentId, styles } = args;
+    const styleObj = styles && typeof styles === 'object' && !Array.isArray(styles) ? styles : null;
+    const width = args.width ?? (styleObj ? parsePxNumber(styleObj.width) : undefined);
+    const height = args.height ?? (styleObj ? parsePxNumber(styleObj.height) : undefined);
+    const bg = args.background ?? styleObj?.backgroundColor ?? styleObj?.background;
+    if (args.width != null && !(Number(args.width) > 0)) throw new Error('width must be more than 0.');
+    if (args.height != null && !(Number(args.height) > 0)) throw new Error('height must be more than 0.');
+    if (styleObj?.width != null && Number.isFinite(width) && width <= 0) throw new Error('width must be more than 0.');
+    if (styleObj?.height != null && Number.isFinite(height) && height <= 0) throw new Error('height must be more than 0.');
     const id = this.#newId(args.id);
     const fragment = html ? this.#fragment(jsxToSafeHtml(html, { components: this.document.listComponents(), slotMarkers: true })) : null;
-    let el = this.#newArtboard(root, { ...args, id }, fragment);
+    const el = this.#newArtboard(root, {
+      ...args,
+      id,
+      ...(Number.isFinite(width) && { width }),
+      ...(Number.isFinite(height) && { height }),
+      ...(typeof bg === 'string' && CSS.supports('background-color', bg) && { background: bg })
+    }, fragment);
+    if (styleObj) {
+      const normalized = { display: 'flex', flexDirection: 'column', ...Object.fromEntries(Object.entries(styleObj).map(([k, v]) => (
+        typeof v === 'number' && !CSS.supports(cssProperty(k), String(v)) ? [k, `${v}px`] : [k, v]
+      ))) };
+      const invalid = invalidStyles(normalized);
+      if (invalid.length) throw new Error(`Nothing was changed. Not valid CSS here: ${invalid.join('; ')}`);
+      applyStyles(el, normalized);
+      if (normalized.height && !('minHeight' in normalized) && !('min-height' in normalized)) el.style.removeProperty('min-height');
+      if (normalized.fontFamily) this.#ensureGoogleFont(normalized.fontFamily);
+    }
     if (parentId) {
       const parent = this.#find(parentId).el;
       this.#asChild(el);
       if (finite(args.x) || finite(args.y)) Object.assign(el.style, { position: 'relative', left: px(args.x || 0), top: px(args.y || 0) });
       parent.append(el);
-      el.dataset.label = name;
+      el.dataset.label = name || 'Artboard';
     } else root.append(el);
     this.#touch(el);
     return { ok: true, ...this.#describe(el), id: el.dataset.nodeId, pageId: this.#pageIdOf(el), parentId: parentId || null };
@@ -517,22 +806,30 @@ export class McpAdapter {
   }
 
   /** The element that takes children written into `el`: an instance takes them in its slot, in place of the slot's fallback */
-  #container(el) {
+  #container(el, slotName = null, replaceSlot = false) {
     if (!el.matches(INSTANCE) && !el.dataset.slot) return el;
     const instance = el.closest(INSTANCE);
     if (!instance) return el;
     const slots = [...instance.querySelectorAll('[data-slot]')].filter((s) => s.closest(INSTANCE) === instance);
-    const slot = el.dataset.slot ? el : slots.find((s) => /^(default|children)$/.test(s.dataset.slot)) || (slots.length === 1 ? slots[0] : null);
+    let slot = null;
+    if (slotName) {
+      slot = slots.find((s) => s.dataset.slot === slotName)
+        || (slotName === 'children' ? slots.find((s) => s.dataset.slot === 'default') : null)
+        || (slotName === 'default' ? slots.find((s) => s.dataset.slot === 'children') : null);
+      if (!slot) throw new Error(`Slot "${slotName}" not found on component instance ${instance.dataset.nodeId}.`);
+    } else {
+      slot = el.dataset.slot ? el : slots.find((s) => /^(default|children)$/.test(s.dataset.slot)) || (slots.length === 1 ? slots[0] : null);
+    }
     if (!slot) return el;
     recordOverrides(this.app.scene, this.document, instance);
-    if (!slotIsCustom(instance, slot.dataset.slot)) slot.replaceChildren();
+    if (replaceSlot || !slotIsCustom(instance, slot.dataset.slot)) slot.replaceChildren();
     return slot;
   }
 
   writeJsx(args) { return this.writeHtml(args); }
 
-  writeHtml(args) {
-    const { nodeId, parentId, name, id } = args;
+  writeHtml(args = {}) {
+    const { targetNodeId, mode, slot, nodeId, parentId, name, id } = args;
     const { app } = this;
     if (this.tool === 'paper_write_html') {
       const found = this.#lookup(id);
@@ -544,6 +841,49 @@ export class McpAdapter {
     const fragment = this.#fragment(args.html);
     const added = [...fragment.children].filter(isLayer);
     if (!added.length && !fragment.textContent.trim()) throw new Error('There was nothing to draw in that markup.');
+
+    // Paper Desktop exact semantics: targetNodeId + mode ('insert-children' | 'replace') + optional slot
+    if (targetNodeId) {
+      const page = this.document.getPage(targetNodeId);
+      if (page && !page.divider) {
+        const root = this.#root(page.id);
+        const ab = this.#newArtboard(root, { ...args, id: this.#newId(id) }, fragment);
+        root.append(ab);
+        this.#touch(ab);
+        return { ok: true, ...this.#describe(ab), id: ab.dataset.nodeId, nodeIds: [ab.dataset.nodeId, ...layers(ab).map((n) => n.dataset.nodeId)], pageId: page.id };
+      }
+      const { el: found, pageId } = this.#find(targetNodeId);
+      if (slot) {
+        const slotEl = this.#container(found, slot, mode === 'replace');
+        slotEl.append(fragment);
+        this.#touch(found);
+        return { ok: true, nodeId: found.dataset.nodeId, slot, nodeIds: added.map((n) => n.dataset.nodeId), parentId: found.dataset.nodeId, pageId };
+      }
+      if (mode === 'replace') {
+        const wasArtboard = isArtboard(found);
+        const prevLeft = found.style.left;
+        const prevTop = found.style.top;
+        const prevLabel = found.dataset.label;
+        const parent = found.parentElement;
+        if (!parent) throw new Error(`Cannot replace detached node ${targetNodeId}.`);
+        if (wasArtboard && added.length === 1) {
+          asArtboard(added[0], { name: name || added[0].dataset.label || prevLabel || 'Artboard', x: parseFloat(prevLeft) || 60, y: parseFloat(prevTop) || 60 });
+          found.replaceWith(added[0]);
+        } else {
+          found.replaceWith(fragment);
+        }
+        this.#touch(parent);
+        const primary = added[0]?.dataset.nodeId || targetNodeId;
+        return { ok: true, replacedNodeId: targetNodeId, nodeId: primary, nodeIds: added.map((n) => n.dataset.nodeId), pageId };
+      }
+      if (/^(img|input|svg|hr|video)$/i.test(found.tagName)) throw new Error(`A <${found.tagName.toLowerCase()}> can't hold other layers.`);
+      const container = this.#container(found);
+      container.append(fragment);
+      if (name) this.#rename(found, name);
+      this.#touch(found);
+      return { ok: true, nodeId: added[0]?.dataset.nodeId || found.dataset.nodeId, nodeIds: added.map((n) => n.dataset.nodeId), parentId: found.dataset.nodeId, pageId };
+    }
+
     const target = nodeId || (this.tool === 'paper_write_html' ? id : null);
     let el;
     if (target || parentId) {
@@ -572,27 +912,52 @@ export class McpAdapter {
     return holder.innerHTML;
   }
 
-  updateStyles({ nodeId, styles }) {
+  #applyStylesOne(nodeId, styles) {
     const { el } = this.#find(nodeId);
-    // A bare number means pixels wherever CSS wants a length
     const wanted = Object.fromEntries(Object.entries(styles).map(([key, value]) => (
       typeof value === 'number' && !CSS.supports(cssProperty(key), String(value)) ? [key, `${value}px`] : [key, value])));
     const invalid = invalidStyles(wanted);
     if (invalid.length) throw new Error(`Nothing was changed. Not valid CSS here: ${invalid.join('; ')}`);
     applyStyles(el, wanted);
+    if (wanted.fontFamily || wanted['font-family']) this.#ensureGoogleFont(wanted.fontFamily || wanted['font-family']);
     if (isArtboard(el) && 'height' in wanted && !('minHeight' in wanted) && !('min-height' in wanted)) el.style.removeProperty('min-height');
     this.#touch(el);
-    return { ok: true, nodeId, styles: wanted, ...this.#rect(el) };
+    return { nodeId, styles: wanted, ...this.#rect(el) };
   }
 
-  setTextContent({ nodeId, text }) {
+  updateStyles(args = {}) {
+    if (Array.isArray(args.updates)) {
+      const updated = [];
+      for (const item of args.updates) {
+        const ids = Array.isArray(item.nodeIds) ? item.nodeIds : [item.nodeId].filter(Boolean);
+        for (const id of ids) updated.push(this.#applyStylesOne(id, item.styles || {}));
+      }
+      return { ok: true, updated };
+    }
+    return { ok: true, ...this.#applyStylesOne(args.nodeId, args.styles || {}) };
+  }
+
+  #setTextOne(nodeId, rawValue, isHtml = false) {
     const { el } = this.#find(nodeId);
     if (/^(img|svg|input|canvas)$/i.test(el.tagName)) throw new Error(`${nodeId} is a <${el.tagName.toLowerCase()}>, which has no text.`);
-    if (layers(el).length) throw new Error(`${nodeId} contains other layers. Set the text of the layer inside it: ${layers(el).map((n) => n.dataset.nodeId).join(', ')}`);
+    if (layers(el).length && !isHtml) throw new Error(`${nodeId} contains other layers. Set the text of the layer inside it: ${layers(el).map((n) => n.dataset.nodeId).join(', ')}`);
     const keep = [...el.children].filter((child) => child.matches('.ab-label, canvas, [data-shader-chip]'));
-    el.replaceChildren(...keep, text);
+    const text = String(rawValue ?? '');
+    if (isHtml && /<[a-z!/]/i.test(text)) {
+      el.replaceChildren(...keep, safeFragment(this.app.scene, text));
+    } else {
+      el.replaceChildren(...keep, text);
+    }
     this.#touch(el);
-    return { ok: true, nodeId, text };
+    return { nodeId, text: el.textContent };
+  }
+
+  setTextContent(args = {}) {
+    if (Array.isArray(args.updates)) {
+      const updated = args.updates.map((u) => this.#setTextOne(u.nodeId, u.html !== undefined ? u.html : u.text, u.html !== undefined));
+      return { ok: true, updated };
+    }
+    return { ok: true, ...this.#setTextOne(args.nodeId, args.html !== undefined ? args.html : args.text, args.html !== undefined) };
   }
 
   #rename(el, name) {
@@ -616,24 +981,51 @@ export class McpAdapter {
     return { ok: true, deleted: nodeIds };
   }
 
-  duplicateNodes(args) {
+  duplicateNodes(args = {}) {
     const dx = args.offsetX ?? args.dx;
     const dy = args.offsetY ?? args.dy;
-    const found = args.nodeIds.map((id) => this.#find(id).el);
+    const specs = Array.isArray(args.nodes)
+      ? args.nodes.map((n) => ({ id: n.id ?? n.nodeId, parentId: n.parentId ?? n.targetParentId ?? null }))
+      : (args.nodeIds || []).map((id) => ({ id, parentId: null }));
+    const resolved = specs.map((spec) => ({
+      ...spec,
+      el: this.#find(spec.id).el,
+      targetParent: spec.parentId
+        ? (this.document.getPage(spec.parentId) ? this.#root(spec.parentId) : this.#container(this.#find(spec.parentId).el))
+        : null
+    }));
     const idMap = {};
-    const nodeIds = found.map((el) => {
+    const nodeIds = [];
+    const results = resolved.map(({ id, el, targetParent, parentId }) => {
       const { clone, ids } = copyLayer(el);
       Object.assign(idMap, ids);
-      if (isArtboard(el)) {
-        this.#rename(clone, `${el.dataset.label || 'Frame'} Copy`);
-        clone.style.left = px((parseFloat(el.style.left) || 0) + (finite(dx) ? Number(dx) : finite(dy) ? 0 : el.offsetWidth + 40));
-        clone.style.top = px((parseFloat(el.style.top) || 0) + (finite(dy) ? Number(dy) : 0));
-      } else if (finite(dx) || finite(dy)) this.#shift(clone, el, Number(dx) || 0, Number(dy) || 0);
-      el.after(clone);
-      this.#touch(el);
-      return clone.dataset.nodeId;
+      if (targetParent) {
+        if (targetParent.classList.contains('canvas-world') && !isArtboard(clone)) {
+          clone.style.width = px(el.offsetWidth);
+          asArtboard(clone, { name: `${el.dataset.label || 'Frame'} Copy`, ...this.#freeSpot(targetParent) });
+        } else if (!targetParent.classList.contains('canvas-world') && isArtboard(clone)) {
+          this.#asChild(clone);
+        } else if (isArtboard(clone)) {
+          this.#rename(clone, `${el.dataset.label || 'Frame'} Copy`);
+          const spot = this.#freeSpot(targetParent);
+          clone.style.left = px(spot.x);
+          clone.style.top = px(spot.y);
+        }
+        targetParent.append(clone);
+        this.#touch(targetParent);
+      } else {
+        if (isArtboard(el)) {
+          this.#rename(clone, `${el.dataset.label || 'Frame'} Copy`);
+          clone.style.left = px((parseFloat(el.style.left) || 0) + (finite(dx) ? Number(dx) : finite(dy) ? 0 : el.offsetWidth + 40));
+          clone.style.top = px((parseFloat(el.style.top) || 0) + (finite(dy) ? Number(dy) : 0));
+        } else if (finite(dx) || finite(dy)) this.#shift(clone, el, Number(dx) || 0, Number(dy) || 0);
+        el.after(clone);
+        this.#touch(el);
+      }
+      nodeIds.push(clone.dataset.nodeId);
+      return { sourceId: id, nodeId: clone.dataset.nodeId, parentId: parentId || clone.parentElement?.closest('[data-node-id]')?.dataset.nodeId || this.#pageIdOf(clone) };
     });
-    return { ok: true, duplicated: args.nodeIds, nodeIds, idMap };
+    return { ok: true, duplicated: specs.map((s) => s.id), nodeIds, nodes: results, idMap };
   }
 
   #shift(el, from, dx, dy) {
@@ -642,7 +1034,56 @@ export class McpAdapter {
     el.style.top = px((parseFloat(from.style.top) || 0) + dy);
   }
 
-  moveNodes(args) {
+  #resolveMoveParent(parentId, sourceEl) {
+    if (parentId === 'root') return this.#root(this.#pageIdOf(sourceEl));
+    if (this.document.getPage(parentId)) return this.#root(parentId);
+    return this.#container(this.#find(parentId).el);
+  }
+
+  moveNodes(args = {}) {
+    if (Array.isArray(args.moves)) {
+      const affected = new Set();
+      const results = [];
+      for (const op of args.moves) {
+        const { el } = this.#find(op.nodeId);
+        const oldParent = el.parentElement;
+        if (oldParent) affected.add(oldParent);
+        this.#touch(el);
+        let destParent;
+        if (op.before || op.after) {
+          const sibId = op.before || op.after;
+          if (sibId === op.nodeId) throw new Error('Cannot move a node relative to itself.');
+          const { el: sib } = this.#find(sibId);
+          destParent = sib.parentElement;
+          if (!destParent) throw new Error(`Sibling ${sibId} has no parent.`);
+          if (el.contains(destParent)) throw new Error('A layer can\'t be moved into itself.');
+          const toPage = destParent.classList.contains('canvas-world');
+          if (toPage && !isArtboard(el)) { el.style.width = px(el.offsetWidth); asArtboard(el, { name: el.dataset.label || 'Frame', ...this.#freeSpot(destParent) }); }
+          else if (!toPage && isArtboard(el)) this.#asChild(el);
+          if (op.before) sib.before(el); else sib.after(el);
+        } else {
+          destParent = this.#resolveMoveParent(op.parentId ?? op.targetParentId ?? 'root', el);
+          if (/^(img|input|svg|hr|video)$/i.test(destParent.tagName)) throw new Error(`A <${destParent.tagName.toLowerCase()}> can't hold other layers.`);
+          if (el.contains(destParent)) throw new Error('A layer can\'t be moved into itself.');
+          const toPage = destParent.classList.contains('canvas-world');
+          if (toPage && !isArtboard(el)) { el.style.width = px(el.offsetWidth); asArtboard(el, { name: el.dataset.label || 'Frame', ...this.#freeSpot(destParent) }); }
+          else if (!toPage && isArtboard(el)) this.#asChild(el);
+          const siblings = layers(destParent).filter((s) => s !== el);
+          const at = finite(op.index) ? Math.max(0, Math.min(siblings.length, Math.round(Number(op.index)))) : siblings.length;
+          if (siblings[at]) siblings[at].before(el); else destParent.append(el);
+        }
+        this.#touch(el);
+        affected.add(destParent);
+        const index = layers(destParent).indexOf(el);
+        const resolvedParentId = destParent.classList.contains('canvas-world') ? this.#pageIdOf(el) : destParent.dataset.nodeId;
+        results.push({ nodeId: op.nodeId, parentId: resolvedParentId, index, pageId: this.#pageIdOf(el) });
+      }
+      const affectedParents = [...affected].map((p) => ({
+        parentId: p.classList.contains('canvas-world') ? this.#pageIdOf(p) : p.dataset.nodeId,
+        childIds: layers(p).map((c) => c.dataset.nodeId)
+      }));
+      return { ok: true, results, moved: args.moves.map((m) => m.nodeId), affectedParents };
+    }
     const found = args.nodeIds.map((id) => this.#find(id).el);
     const hasParent = args.parentId !== undefined || args.targetParentId !== undefined || args.pageId !== undefined;
     const parentId = args.parentId ?? args.targetParentId;
@@ -705,17 +1146,31 @@ export class McpAdapter {
     return true;
   }
 
-  updateProps({ nodeId, props }) {
+  #updatePropsOne(nodeId, props, resetProps = []) {
+    const merged = { ...(props || {}) };
+    if (Array.isArray(resetProps)) for (const key of resetProps) merged[key] = null;
     const { el } = this.#find(nodeId);
     let result;
-    if (el.dataset.shader && !el.matches(INSTANCE)) result = this.#updateShader(el, props);
+    if (el.dataset.shader && !el.matches(INSTANCE)) result = this.#updateShader(el, merged);
     else {
       const instance = el.closest(INSTANCE);
       const comp = instance && this.document.getComponent(instance.dataset.componentRef);
-      result = comp ? this.#updateInstance(instance, comp, props) : this.#updateBuiltIn(el, props);
+      result = comp ? this.#updateInstance(instance, comp, merged) : this.#updateBuiltIn(el, merged);
     }
     this.#touch(this.#find(result.nodeId).el);
     return result;
+  }
+
+  updateProps(args = {}) {
+    if (Array.isArray(args.updates)) {
+      const updated = [];
+      for (const item of args.updates) {
+        const ids = Array.isArray(item.nodeIds) ? item.nodeIds : [item.nodeId].filter(Boolean);
+        for (const id of ids) updated.push(this.#updatePropsOne(id, item.props, item.resetProps));
+      }
+      return { ok: true, updated };
+    }
+    return this.#updatePropsOne(args.nodeId, args.props || {}, args.resetProps || []);
   }
 
   #updateShader(el, props) {
@@ -754,10 +1209,15 @@ export class McpAdapter {
   }
 
   /** The dispatcher has already dropped the overrides from the document */
-  resetOverrides({ nodeId }) {
-    const instance = this.#find(nodeId).el.closest(INSTANCE);
-    this.#touch(redrawInstance(this.app.scene, this.document, instance));
-    return { ok: true };
+  resetOverrides(args = {}) {
+    const ids = Array.isArray(args.nodeIds) && args.nodeIds.length
+      ? args.nodeIds
+      : [args.nodeId || args.instanceId].filter(Boolean);
+    for (const id of ids) {
+      const instance = this.#find(id).el.closest(INSTANCE);
+      this.#touch(redrawInstance(this.app.scene, this.document, instance));
+    }
+    return { ok: true, reset: ids };
   }
 
   applyShader({ nodeId, shader, angle, tilt }) {
@@ -780,13 +1240,23 @@ export class McpAdapter {
     return boards;
   }
 
-  #inlineJsx(el) { return layerToJsx(el, { doc: this.document, scene: this.app.scene }); }
+  #inlineJsx(el, opts = {}) {
+    return layerToJsx(el, {
+      doc: this.document,
+      scene: this.app.scene,
+      includeRootPositioning: Boolean(opts.includeRootPositioning),
+      expandInstances: Boolean(opts.expandInstances)
+    });
+  }
 
-  getJsx(args) { return this.#targets(args).map((el) => this.#inlineJsx(el)).join('\n\n'); }
+  getJsx(args = {}) {
+    const tailwind = args.styles === 'tailwind';
+    return this.#targets(args).map((el) => (tailwind ? serializeCode(el, 'tailwind') : this.#inlineJsx(el, args))).join('\n\n');
+  }
 
-  exportJsx(args) {
-    const inline = /^inline/.test(args.format || '');
-    return this.#targets(args).map((el) => (inline ? this.#inlineJsx(el) : serializeCode(el, 'tailwind'))).join('\n\n');
+  exportJsx(args = {}) {
+    const inline = args.styles === 'inline' || /^inline/.test(args.format || '');
+    return this.#targets(args).map((el) => (inline ? this.#inlineJsx(el, args) : serializeCode(el, 'tailwind'))).join('\n\n');
   }
 
   /** An SVG of any layer. Shaders are drawn as they look right now. */
@@ -802,7 +1272,13 @@ export class McpAdapter {
       const [el] = args.nodeId ? this.#targets(args) : [this.app.scene.selectedEl?.closest('.paper-artboard') || this.#targets(args, false)[0]];
       return [{ el, format: args.format || 'png', scale: args.scale || 1 }];
     }
-    if (args.nodes) {
+    if (args.nodes === 'nodes-with-exports-only') {
+      const root = this.#root(args.pageId);
+      const marked = [...root.querySelectorAll('[data-export]')].filter(isLayer);
+      const targets = marked.length ? marked : layers(root).filter(isArtboard);
+      return targets.map((el) => ({ el, format: el.dataset.exportFormat || 'png', scale: el.dataset.exportScale || '2x' }));
+    }
+    if (args.nodes && typeof args.nodes === 'object') {
       return Object.entries(args.nodes).flatMap(([id, jobs]) => (Array.isArray(jobs) && jobs.length ? jobs : [{}])
         .map((job) => ({ el: this.#find(id).el, format: job.format || 'png', scale: job.scale })));
     }

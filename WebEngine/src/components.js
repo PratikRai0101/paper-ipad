@@ -305,14 +305,14 @@ const cssObject = (el, skip) => splitTopLevel(el.style?.cssText || '', ';').map(
  * JSX with inline styles, which write_jsx can read back without losing anything.
  * As a component template, slots become <slot> and text bound to a prop becomes that prop, collected in `props`.
  */
-export function layerToJsx(el, { doc = null, scene = null, template = false, props = {}, depth = 0 } = {}) {
+export function layerToJsx(el, { doc = null, scene = null, template = false, props = {}, depth = 0, includeRootPositioning = false, expandInstances = false } = {}) {
   const pad = '  '.repeat(depth);
-  const next = { doc, scene, template, props, depth: depth + 1 };
+  const next = { doc, scene, template, props, depth: depth + 1, includeRootPositioning, expandInstances };
   const inSvg = el.namespaceURI === 'http://www.w3.org/2000/svg';
   let tag = inSvg ? el.localName : el.tagName.toLowerCase();
   const attrs = [];
 
-  const comp = depth || !template ? doc?.getComponent(el.dataset?.componentRef || '') : null;
+  const comp = (depth || !template) && !expandInstances ? doc?.getComponent(el.dataset?.componentRef || '') : null;
   if (comp && /^[A-Z][\w$]*$/.test(comp.name) && !recordOverrides(scene, doc, el)) {
     for (const [key, value] of Object.entries(ownProps(el, comp))) {
       attrs.push(typeof value === 'string' && !/["\\\n{}<>&]/.test(value) ? `${key}="${value}"` : `${key}={${JSON.stringify(value)}}`);
@@ -336,7 +336,7 @@ export function layerToJsx(el, { doc = null, scene = null, template = false, pro
       const jsxName = /^(data|aria)-/.test(name) ? name : name === 'for' ? 'htmlFor' : /[-:]/.test(name) ? camel(name) : name;
       attrs.push(/["&{}<>\n]/.test(value) ? `${jsxName}={${JSON.stringify(value)}}` : `${jsxName}="${value}"`);
     }
-    const style = cssObject(el, depth === 0 && (template || el.classList.contains('paper-artboard')) ? ROOT_PLACEMENT : []);
+    const style = cssObject(el, depth === 0 && !includeRootPositioning && (template || el.classList.contains('paper-artboard')) ? ROOT_PLACEMENT : []);
     if (style.length) attrs.push(`style={{ ${style.join(', ')} }}`);
   }
 

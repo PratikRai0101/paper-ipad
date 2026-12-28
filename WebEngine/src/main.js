@@ -159,10 +159,14 @@ class PaperApp {
     const plainHTML = this.scene.serialize();
     this.pageSnapshots[this.activePage] = plainHTML;
     const pages = this.document.pages.filter((p) => !p.divider && typeof this.pageSnapshots[p.id] === 'string');
+    const theme = document.body.dataset.theme || 'light';
+    const pageBg = this.pageColors[this.activePage] || null;
+    this.document.tokens = this.scene.tokens.map((t) => ({ ...t }));
+    const tokensCSS = this.document.toTokensCss();
     const stateJSON = JSON.stringify({
       version: 1,
       name,
-      theme: document.body.dataset.theme || 'light',
+      theme,
       activePage: this.activePage,
       pageMeta: this.document.pages.map(({ id, title, icon, divider }) => ({ id, title, ...(icon && { icon }), ...(divider && { divider }) })),
       pages: Object.fromEntries(pages.map((p) => [p.id, this.pageSnapshots[p.id]])),
@@ -171,7 +175,7 @@ class PaperApp {
       ...(!this.scene.tokens.length && { tokensCleared: true }), // Without this, no tokens means "use the defaults"
       ...this.#documentExtras()
     });
-    return { name, stateJSON, plainHTML };
+    return { name, stateJSON, plainHTML, tokensCSS, theme, ...(pageBg && { pageBg }) };
   }
 
   /** A component that can't be drawn must never stop a project from being saved */
@@ -1610,9 +1614,29 @@ class PaperApp {
       if (nameNode) show('propName', nameNode.textContent);
       if (latinNode) show('propLatin', latinNode.textContent);
       document.querySelectorAll('[data-prop-for]').forEach((n) => n.classList.toggle('hidden', !(n.dataset.propFor === 'name' ? nameNode : latinNode)));
+      const dynHost = document.getElementById('legacyDynamicProps');
+      if (dynHost) {
+        const extraNodes = [...compRoot.querySelectorAll('[data-prop-bind]')].filter((n) => n.dataset.propBind !== 'name' && n.dataset.propBind !== 'latin');
+        dynHost.classList.toggle('hidden', !extraNodes.length);
+        const key = extraNodes.map((n) => n.dataset.propBind).join(',');
+        if (dynHost.dataset.keys !== key || dynHost.dataset.compId !== (compRoot.dataset.nodeId || '')) {
+          dynHost.dataset.keys = key;
+          dynHost.dataset.compId = compRoot.dataset.nodeId || '';
+          dynHost.innerHTML = extraNodes.map((n) => {
+            const prop = n.dataset.propBind;
+            return `<label class="prop-lbl">${escapeHtml(prop)}</label><input class="p-text-in" type="text" data-legacy-bind="${escapeHtml(prop)}" value="${escapeHtml(n.textContent)}" />`;
+          }).join('');
+        } else {
+          extraNodes.forEach((n) => {
+            const inp = dynHost.querySelector(`[data-legacy-bind="${CSS.escape(n.dataset.propBind)}"]`);
+            if (inp && document.activeElement !== inp) inp.value = n.textContent;
+          });
+        }
+      }
       mark('propCompact', (d) => d.val === (compRoot.style.padding === '8px' ? 'on' : 'off'));
     } else {
       propsSec.classList.add('hidden');
+      document.getElementById('legacyDynamicProps')?.classList.add('hidden');
     }
     this.#syncInstanceProps(instance, show);
 
@@ -1936,7 +1960,11 @@ class PaperApp {
           window.webkit.messageHandlers.paperNative.postMessage({ type: 'shareHTML', ...snap });
           return;
         }
-        const blob = new Blob([snap.plainHTML], { type: 'text/html' });
+        const bg = snap.pageBg || (snap.theme === 'dark' ? '#282828' : '#EEEEEE');
+        const fg = snap.theme === 'dark' ? '#F5F5F7' : '#181818';
+        const safeCss = (snap.tokensCSS || '').replace(/<\//g, '<\\/');
+        const docHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(snap.name)} — Paper for iPad</title><style>*{box-sizing:border-box;margin:0;padding:0;}body{background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;min-height:100vh;padding:40px;position:relative;}.paper-artboard{position:absolute;box-shadow:0 12px 32px rgba(0,0,0,0.08);}.ab-label{display:none;}[data-shader]{background:linear-gradient(135deg,#243b6b 0%,#81ACEC 48%,#e6a17a 100%) !important;}[data-shader] canvas.paper-gl-canvas{display:none;}</style><style id="paper-tokens">${safeCss}</style></head><body>${snap.plainHTML}</body></html>`;
+        const blob = new Blob([docHtml], { type: 'text/html' });
         download(blob, `${snap.name}.html`);
       });
     });
@@ -2534,13 +2562,25 @@ class PaperApp {
       this.onSceneMutated();
     });
 
-    // Component Props live binding
+    // Component Props live binding (including dynamic data-prop-bind inputs)
     for (const [id, bind] of [['propName', 'name'], ['propLatin', 'latin']]) {
       bindStyle(id, (el, v) => {
         const node = el.closest('[data-component="true"]')?.querySelector(`[data-prop-bind="${bind}"]`);
         if (node) node.textContent = v;
       });
     }
+    document.getElementById('legacyDynamicProps')?.addEventListener('input', (e) => {
+      const prop = e.target.dataset?.legacyBind;
+      const comp = this.scene.selectedEl?.closest('[data-component="true"]');
+      if (!prop || !comp) return;
+      snapOncePerEdit(`legacyProp.${prop}`, comp);
+      const target = comp.querySelector(`[data-prop-bind="${CSS.escape(prop)}"]`);
+      if (target) {
+        target.textContent = e.target.value;
+        this.onSceneMutated();
+      }
+    });
+    document.getElementById('legacyDynamicProps')?.addEventListener('change', () => { inspSnapKey = ''; });
     document.getElementById('propCompact').addEventListener('click', (e) => {
       const b = e.target.closest('[data-val]');
       const comp = this.scene.selectedEl?.closest('[data-component="true"]');
@@ -2682,7 +2722,15 @@ class PaperApp {
     // Zoom Reset (fits all artboards cleanly) & Copy Link
     document.getElementById('btnZoomReset').addEventListener('click', () => this.fitWorkspace());
     document.getElementById('btnCopyLink').addEventListener('click', () => {
-      navigator.clipboard?.writeText(window.location.href);
+      const docName = this._lastSavedDocName || document.getElementById('docName')?.textContent?.trim() || 'Untitled';
+      const selId = this.scene.selectedEl?.dataset?.nodeId || '';
+      const params = new URLSearchParams({ page: this.activePage });
+      if (selId) params.set('node', selId);
+      const isAppOrigin = this.isNativeHost || window.location.protocol === 'paper-app:' || window.location.protocol === 'file:';
+      const link = isAppOrigin
+        ? `paper://open/${encodeURIComponent(docName)}?${params.toString()}`
+        : `${window.location.origin}${window.location.pathname}?project=${encodeURIComponent(docName)}&${params.toString()}`;
+      navigator.clipboard?.writeText(link);
       const btn = document.getElementById('btnCopyLink');
       btn.innerHTML = '<span>Copied link</span>';
       setTimeout(() => { btn.innerHTML = '<span>Copy link</span><span class="kbd">⌘L</span>'; }, 1000);
