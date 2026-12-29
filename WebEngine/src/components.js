@@ -4,7 +4,7 @@
  */
 import { jsxToSafeHtml } from './jsx-parser.js';
 import { camel, escapeJsxText, splitTopLevel } from './codegen.js';
-import { nextId, remapSvgIds } from './scene.js';
+import { nextId, remapCloneIds } from './scene.js';
 import { SHADER_CATALOG, SHADER_TYPES } from './shaders/gl-engine.js';
 
 const APP_CLASSES = ['paper-artboard', 'mcp-working', 'comment-pin', 'ab-label', 'animating-bp'];
@@ -289,7 +289,7 @@ export function copyLayer(el) {
     ids[node.dataset.nodeId] = id;
     node.dataset.nodeId = id;
   }
-  remapSvgIds(clone);
+  remapCloneIds(clone, el);
   return { clone, ids };
 }
 

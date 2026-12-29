@@ -381,7 +381,7 @@ button, input, select { font-family: inherit; }
   gap: 16px;
 }
 .home-header > div:first-child { flex: 1 1 auto; min-width: 0; }
-.home-header h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.025em; color: var(--c-ink); }
+.home-header h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.025em; color: var(--c-ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-sub { font-size: 12.5px; color: var(--c-ink-2); margin-top: 3px; }
 .home-actions {
   display: flex;

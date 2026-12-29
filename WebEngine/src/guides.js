@@ -249,6 +249,7 @@ function shaderGuide(shader) {
   }
   props.angle.default = shader.defaults.angle;
   props.tilt.default = shader.defaults.tilt;
+  props.speed.default = shader.defaults.speed ?? 1;
   const extraPropLines = Object.entries(shader.props || {}).map(([key, meta]) => {
     const typeLabel = meta.type || 'string';
     const defaultLabel = meta.default == null ? 'optional' : `default ${meta.default}`;
@@ -278,7 +279,7 @@ The tag expands to a \`div[data-shader="${shader.id}"]\` with a \`canvas.paper-g
 
 - \`angle\` (number, default ${shader.defaults.angle}) — direction in degrees (0–360). Steers ribs, light vectors, grids or orbit planes.
 - \`tilt\` (number, default ${shader.defaults.tilt}) — tilt strength (0–100). Controls density, refraction, dot size, relief or turbulence.
-- \`speed\` (number, default 1) — animation speed multiplier; \`0\` freezes the shader.
+- \`speed\` (number, default ${props.speed.default}) — animation speed multiplier; \`0\` freezes the shader.
 - \`tint\` (string hex, optional) — optional color tint blended into the shader.
 ${extraPropLines.length ? `${extraPropLines.join('\n')}\n` : ''}
 ## Notes

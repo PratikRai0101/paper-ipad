@@ -9,10 +9,10 @@ import { PaperScene, applyStyles, invalidStyles, nextId, renderCommentPin } from
 import { PencilTools, canRemix } from './tools.js';
 import { cssColor, escapeHtml, extractSelectionColors, rgbToHex, roundedOr, serializeCode, splitTopLevel } from './codegen.js';
 import { INSTANCE, asArtboard, copyLayer, drawInstance, instanceProps, nodeSelector } from './components.js';
-import { FILTER_PRESETS, applyFiltersToElement, parseFilterCss } from './filters.js';
+import { FILTER_PRESETS, applyFiltersToElement, effectiveFilters, parseFilterCss, withBackdropBlur } from './filters.js';
 import { ICON_PACK, UI_KIT_COMPONENTS, renderIconSvg, searchIcons } from './kits.js';
 import { applyRemixThemeToClone, pickRemixThemes } from './remix.js';
-import { isDerivedTokenExpr } from './tokens-expr.js';
+import { isDerivedTokenExpr, tokenSafetyProblem } from './tokens-expr.js';
 import { parseSvgPathToPoints, pointsToSvgPath } from './vector-pen.js';
 import { PaperDocument } from './document.js';
 import { rasterize } from './exporter.js';
@@ -57,10 +57,10 @@ const kitComponent = (kit) => ({
   jsx: kit.jsx.replace(/<(span|div)\b((?:=>|[^<>])*?)\s*\/>/g, '<$1$2></$1>')
 });
 
-/** The words on a page, for search */
+/** The words on a page, for search. Artboard names count, as they do in ProjectStore.swift. */
 function layerText(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  doc.querySelectorAll('script, style, .ab-label').forEach((el) => el.remove());
+  doc.querySelectorAll('script, style').forEach((el) => el.remove());
   const words = document.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   const out = [];
   while (words.nextNode()) if (words.currentNode.data.trim()) out.push(words.currentNode.data.trim());
@@ -80,17 +80,15 @@ const WARMTH_HUE = 0.12; // Degrees of hue-rotate() per unit of warmth, as filte
 
 /** A layer's adjustments. Cool tones alone are saved as a plain hue-rotate(), so the warmth it came from is kept on the layer. */
 function readFilters(el) {
-  const state = parseFilterCss(el.style.filter, el.style.backdropFilter || el.style.webkitBackdropFilter, el.dataset.filterSharpen);
+  const { filter, backdropFilter } = effectiveFilters(el);
+  const state = parseFilterCss(filter, backdropFilter, el.dataset.filterSharpen);
   const cool = Number(el.dataset.filterWarmth);
   if (cool < 0 && !state.warmth && Math.abs(state.hue + cool * WARMTH_HUE) < 0.011) Object.assign(state, { hue: 0, warmth: cool });
   return state;
 }
 
 function writeFilters(el, state) {
-  // The adjustments replace the whole filter list, so put back functions they have no control for
-  const other = splitTopLevel(el.style.filter, ' ').filter((fn) => /^(invert|grayscale|opacity)\(/.test(fn));
   applyFiltersToElement(el, state);
-  if (other.length) el.style.filter = [...other, el.style.filter].filter(Boolean).join(' ');
   if (state.warmth < 0) el.dataset.filterWarmth = state.warmth; else delete el.dataset.filterWarmth;
   if (!Number(el.dataset.filterSharpen)) delete el.dataset.filterSharpen;
 }
@@ -100,6 +98,14 @@ function gridTracks(template) {
   const repeat = template?.match(/^repeat\((\d+)/);
   if (repeat) return Number(repeat[1]);
   return !template || template === 'none' || template === 'auto' ? null : splitTopLevel(template, ' ').filter((t) => t.trim()).length;
+}
+/** How many tracks a grid item covers, from its computed start and end lines. Negative lines count back from the end of the grid. */
+function gridSpan(start, end, template) {
+  const named = `${start} ${end}`.match(/span (\d+)/);
+  const tracks = gridTracks(template?.replace(/\[[^\]]*\]/g, '')) || 1;
+  const line = (v) => (Number(v) < 0 ? tracks + 2 + Number(v) : Number(v));
+  const span = named ? Number(named[1]) : Math.abs(line(end) - line(start));
+  return clampInt(span || 1, 1, 12);
 }
 const equalTracks = (n) => `repeat(${n}, minmax(0, 1fr))`;
 const clampInt = (v, min, max) => Math.min(max, Math.max(min, Math.round(v)));
@@ -451,6 +457,11 @@ class PaperApp {
       return;
     }
     if (!this.isNativeHost) {
+      if (!this.#moveWebProject(from, next)) {
+        this.#setDocTitle(from);
+        this.showToast(`A project named "${next}" already exists.`);
+        return;
+      }
       this._lastSavedDocName = next;
       this.#saveCurrentProjectNow();
       return;
@@ -761,6 +772,7 @@ class PaperApp {
       this.#showPageColor();
       const tokens = Array.isArray(data.tokens)
         ? data.tokens.filter((t) => isObject(t) && ['group', 'name', 'type', 'value'].every((k) => typeof t[k] === 'string') && /^--[\w-]+$/.test(t.cssVar) && !isAppVariable(t.cssVar))
+          .map((t) => ({ ...t, value: t.value.replace(/\s+/g, ' ') })).filter((t) => !t.value.trim() || !tokenSafetyProblem(t.value))
         : [];
       if (tokens.length) this.scene.setTokens(tokens);
       else if (data.tokensCleared === true) this.scene.replaceTokens([]);
@@ -1502,6 +1514,23 @@ class PaperApp {
     return list.sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
+  /** Moves a project saved in this browser, with its folder, tags and archived state, to a new name. False when that name is taken. */
+  #moveWebProject(from, to) {
+    const [fromKey, toKey] = [projectKey(from), projectKey(to)];
+    if (fromKey === toKey) return true;
+    try {
+      if (localStorage.getItem(`paperpad.project:${toKey}`) !== null) return false;
+      const saved = localStorage.getItem(`paperpad.project:${fromKey}`);
+      localStorage.removeItem(`paperpad.project:${fromKey}`); // First, since a full browser has no room for both
+      if (saved !== null) localStorage.setItem(`paperpad.project:${toKey}`, JSON.stringify({ ...JSON.parse(saved), name: to }));
+    } catch {} // The save that follows writes the project again
+    this.#editHomeMeta(({ items }) => {
+      if (items[fromKey]) items[toKey] = items[fromKey];
+      delete items[fromKey];
+    });
+    return true;
+  }
+
   #deleteWebProject(name) {
     try {
       localStorage.removeItem(`paperpad.project:${projectKey(name)}`);
@@ -1765,7 +1794,7 @@ class PaperApp {
     const colorToks = this.scene.tokens.filter((t) => t.type === 'color');
     drop.innerHTML = colorToks.map((t) => `
       <button class="td-item" data-apply-token="${escapeHtml(t.cssVar)}">
-        <span class="td-sw" style="background:${escapeHtml(t.value)}"></span>
+        <span class="td-sw" style="background:var(${escapeHtml(t.cssVar)})"></span>
         <span>${escapeHtml(t.name.replace(/^--(color-)?/, ''))}</span>
       </button>
     `).join('');
@@ -2165,9 +2194,10 @@ class PaperApp {
     const inGrid = Boolean(sel.parentElement) && !sel.classList.contains('paper-artboard') && getComputedStyle(sel.parentElement).display.endsWith('grid');
     document.getElementById('gridItemControls').classList.toggle('hidden', !inGrid);
     if (inGrid) {
-      const span = (start, end) => Number(`${start} ${end}`.match(/span (\d+)/)?.[1]) || (Number(end) - Number(start)) || 1;
-      show('inpGridColSpan', span(cs.gridColumnStart, cs.gridColumnEnd));
-      show('inpGridRowSpan', span(cs.gridRowStart, cs.gridRowEnd));
+      const grid = getComputedStyle(sel.parentElement);
+      const own = sel.parentElement.style; // The computed template also lists tracks the browser added
+      show('inpGridColSpan', gridSpan(cs.gridColumnStart, cs.gridColumnEnd, own.gridTemplateColumns || grid.gridTemplateColumns));
+      show('inpGridRowSpan', gridSpan(cs.gridRowStart, cs.gridRowEnd, own.gridTemplateRows || grid.gridTemplateRows));
     }
 
     const vector = sel.matches('svg[data-vector="true"]') ? sel.querySelector('path') : null;
@@ -3061,8 +3091,9 @@ class PaperApp {
     bindStyle('inpShadowColor', (el, v) => editShadow(el, (shadow) => ({ color: keepAlpha(v, shadow.color) })));
     const setBlur = (el, v) => {
       const n = Math.max(0, Math.min(48, Number(v) || 0));
-      el.style.backdropFilter = n > 0 ? `blur(${n}px)` : 'none';
-      el.style.webkitBackdropFilter = n > 0 ? `blur(${n}px)` : 'none';
+      const list = withBackdropBlur(effectiveFilters(el).backdropFilter, n) || 'none';
+      el.style.backdropFilter = list;
+      el.style.webkitBackdropFilter = list;
       document.getElementById('inpBlur').value = n;
       document.getElementById('inpBlurSlider').value = Math.min(32, n);
     };

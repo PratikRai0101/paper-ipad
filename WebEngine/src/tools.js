@@ -129,6 +129,7 @@ export class PencilTools {
     const radialPal = document.getElementById('radialPalette');
     const radialEd = document.getElementById('radialEditor');
     if ((radialPal && !radialPal.classList.contains('hidden')) || (radialEd && !radialEd.classList.contains('hidden'))) {
+      this.updateParticlePointer();
       tipEl?.classList.remove('visible');
       if (this.hoverState.active) {
         this.hoverState.active = false;
@@ -146,6 +147,7 @@ export class PencilTools {
     // When open: NEVER hover canvas elements underneath; ONLY highlight rows inside #drillPopover!
     const drillPop = document.getElementById('drillPopover');
     if (drillPop && !drillPop.classList.contains('hidden')) {
+      this.updateParticlePointer();
       tipEl?.classList.remove('visible');
       if (this.hoverState.active) {
         this.hoverState.active = false;
@@ -174,12 +176,16 @@ export class PencilTools {
       if (insideCanvas) {
         if (tipEl && tipEl.classList.contains('visible')) tipEl.classList.remove('visible');
         if (phase === 'began') this._steeringBlocked = false;
-        if (this._steeringBlocked) return;
+        if (this._steeringBlocked) {
+          this.updateParticlePointer();
+          return;
+        }
         if (phase === 'began' || !this.#steerableCanvas(this._steering?.el)) {
           this.finishSteering();
           // A hover that starts on a floating button is about to tap it, not to steer the shader underneath
           if (this.#isOverControl(clientX, clientY)) {
             this._steeringBlocked = phase === 'began';
+            this.updateParticlePointer();
             return;
           }
           const hitSh = this.#hitNode(clientX, clientY)?.closest('[data-shader]');
@@ -1271,9 +1277,12 @@ export class PencilTools {
     const at = this.#toWorld(clientX, clientY);
     if (this.pen?.mode === 'edit') {
       if (this.#grabPathPart(clientX, clientY, breakSymmetry)) return;
+      const { nodeId, index } = this.pen;
       this.finishPen();
       const other = this.#vectorAt(clientX, clientY);
-      if (other) this.#editPath(other, clientX, clientY);
+      // A tap away from the line leaves the path, even when it lands on the path's own fill
+      const same = other?.svg.dataset.nodeId === nodeId && [...other.svg.querySelectorAll('path')].indexOf(other.path) === index;
+      if (other && !same) this.#editPath(other, clientX, clientY);
       return;
     }
     if (!this.pen) {
@@ -1395,18 +1404,21 @@ export class PencilTools {
   }
 
   #commitPath(closed) {
-    const { points, parentId } = this.pen;
+    const { parentId } = this.pen;
+    let { points } = this.pen; // On the canvas, until they are put in their parent's own coordinates
     this.pen = null;
     if (points.length < 2) return;
     const { scene, worldEl, camera, stageEl } = this.app;
     scene.snapshot();
     let parent = parentId && worldEl.querySelector(`[data-node-id="${CSS.escape(parentId)}"]`);
-    let origin;
-    const bounds = computeVectorBounds(points, 16);
-    if (parent) {
-      const r = parent.getBoundingClientRect();
+    let origin = { x: 0, y: 0 };
+    let bounds = computeVectorBounds(points, 16);
+    const boardMatrix = parent && this.#boxMatrix(parent);
+    if (boardMatrix && Math.abs(boardMatrix.a * boardMatrix.d - boardMatrix.b * boardMatrix.c) > 1e-6) {
       const sr = stageEl.getBoundingClientRect();
-      origin = { x: (r.left - sr.left - camera.tx) / camera.scale + parent.clientLeft, y: (r.top - sr.top - camera.ty) / camera.scale + parent.clientTop };
+      const toScreen = new DOMMatrix([camera.scale, 0, 0, camera.scale, sr.left + camera.tx, sr.top + camera.ty]);
+      points = this.#mapPoints(points, boardMatrix.translate(parent.clientLeft, parent.clientTop).inverse().multiply(toScreen));
+      bounds = computeVectorBounds(points, 16);
     } else {
       origin = { x: Math.round(bounds.minX), y: Math.round(bounds.minY) };
       parent = document.createElement('article');
@@ -1432,7 +1444,7 @@ export class PencilTools {
     this.emitAudio('commit');
   }
 
-  /** The drawing under a point, and which of its paths is closest */
+  /** The path at a point, if the point is on its line or painted fill. The empty part of a drawing's box doesn't count. */
   #vectorAt(clientX, clientY) {
     let svg = this.#hitNode(clientX, clientY)?.closest('svg');
     while (svg?.ownerSVGElement) svg = svg.ownerSVGElement;
@@ -1440,11 +1452,20 @@ export class PencilTools {
     if (!paths.length) return null;
     const under = document.elementsFromPoint(clientX, clientY).find((el) => paths.includes(el));
     if (under) return { svg, path: under };
-    const distance = (path) => {
-      const r = path.getBoundingClientRect();
-      return Math.hypot(Math.max(r.left - clientX, 0, clientX - r.right), Math.max(r.top - clientY, 0, clientY - r.bottom));
-    };
-    return { svg, path: paths.reduce((best, path) => (distance(path) < distance(best) ? path : best)) };
+    let best = null;
+    for (const path of paths) {
+      const matrix = this.#pathMatrix(svg, path);
+      const length = path.getTotalLength();
+      const zoom = Math.max(Math.hypot(matrix.a, matrix.b), Math.hypot(matrix.c, matrix.d));
+      const steps = Math.min(2000, Math.max(1, Math.ceil((length * zoom) / 4))); // A sample every 4 px on screen
+      for (let i = 0; i <= steps; i += 1) {
+        const { x, y } = path.getPointAtLength((length * i) / steps);
+        const p = new DOMPoint(x, y).matrixTransform(matrix);
+        const distance = Math.hypot(p.x - clientX, p.y - clientY);
+        if (distance <= PEN_HIT && !(best?.distance <= distance)) best = { path, distance };
+      }
+    }
+    return best && { svg, path: best.path };
   }
 
   editSelectedPath(svg) {
@@ -1486,12 +1507,43 @@ export class PencilTools {
     if (d !== pen.d) {
       try { Object.assign(pen, parseSvgPathToPoints(d), { d, selected: null }); } catch { this.pen = null; return null; }
     }
-    const cs = getComputedStyle(svg);
-    if (cs.rotate !== 'none' || cs.transform !== 'none') return { svg, path, matrix: DOMMatrix.fromMatrix(path.getScreenCTM()) };
-    // Not getScreenCTM here: WebKit leaves the canvas zoom out of it
-    const r = svg.getBoundingClientRect();
-    const zoom = this.app.camera.scale;
-    return { svg, path, matrix: new DOMMatrix([zoom, 0, 0, zoom, r.left, r.top]).multiply(DOMMatrix.fromMatrix(path.getCTM())) };
+    return { svg, path, matrix: this.#pathMatrix(svg, path) };
+  }
+
+  /** From a path's own units to screen pixels */
+  #pathMatrix(svg, path) {
+    return this.#boxMatrix(svg).multiply(DOMMatrix.fromMatrix(path.getCTM()));
+  }
+
+  /**
+   * From an element's own pixels, measured from its top left corner, to screen pixels, through every rotation and scale around it.
+   * Not getScreenCTM: WebKit leaves the canvas zoom out of it. A transformed box and its bounding box share their center.
+   */
+  #boxMatrix(el) {
+    const { scale: zoom } = this.app.camera;
+    let turn = new DOMMatrix();
+    for (let node = el; node && node !== this.app.worldEl; node = node.parentElement) {
+      const cs = getComputedStyle(node);
+      const own = new DOMMatrix();
+      if (cs.rotate && cs.rotate !== 'none') {
+        const parts = cs.rotate.split(' ');
+        const deg = parseFloat(parts.pop());
+        const axis = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[parts[0]] || (parts.length === 3 ? parts.map(Number) : [0, 0, 1]);
+        own.rotateAxisAngleSelf(...axis, deg);
+      }
+      if (cs.scale && cs.scale !== 'none') {
+        const [x, y = x] = cs.scale.split(' ').map(Number);
+        own.scaleSelf(x, y);
+      }
+      if (cs.transform !== 'none') own.multiplySelf(new DOMMatrix(cs.transform));
+      turn = new DOMMatrix([own.a, own.b, own.c, own.d, 0, 0]).multiply(turn);
+    }
+    const cs = getComputedStyle(el);
+    const size = (side, edges) => (parseFloat(cs[side]) || 0) + (cs.boxSizing === 'border-box' ? 0
+      : edges.reduce((sum, edge) => sum + (parseFloat(cs[`padding${edge}`]) || 0) + (parseFloat(cs[`border${edge}Width`]) || 0), 0));
+    const r = el.getBoundingClientRect();
+    return new DOMMatrix([zoom, 0, 0, zoom, r.left + r.width / 2, r.top + r.height / 2]).multiply(turn)
+      .translate(-size('width', ['Left', 'Right']) / 2, -size('height', ['Top', 'Bottom']) / 2);
   }
 
   /** The anchors of `pen.points` moved through a matrix, for hit tests and drawing in screen pixels */

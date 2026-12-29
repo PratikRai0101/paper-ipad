@@ -386,38 +386,84 @@ export function filterToTailwind(state = {}) {
 }
 
 /**
- * Applies filter state to a DOM element, preserving any existing drop-shadow()
- * functions and keeping the sharpen amount on dataset.filterSharpen.
+ * Whether filterToTailwind() can write a whole `filter` (or `backdrop-filter`) value. It can't when the list holds other
+ * functions, repeats one, or uses sepia() and hue-rotate() in a way that isn't a warmth, since those would be lost or changed.
+ */
+export function isTailwindFilter(value, { backdrop = false } = {}) {
+  const fns = cssFunctions(value);
+  if (!fns.length || new Set(fns.map((fn) => fn.name)).size !== fns.length) return false;
+  if (backdrop) return fns.length === 1 && fns[0].name === 'blur' && parseBlurPx(fns[0].args) != null;
+  const readable = ({ name, args }) => {
+    if (name === 'blur') return parseBlurPx(args) != null;
+    if (name === 'hue-rotate') return parseAngleDeg(args) != null;
+    if (!['brightness', 'contrast', 'saturate', 'sepia'].includes(name)) return false;
+    return parsePercentArg(args) != null && (/%\s*$/.test(args) || Number(args) <= 3); // Larger plain numbers are read as percentages
+  };
+  if (!fns.every(readable)) return false;
+  const amounts = (list) => ['sepia', 'hue-rotate'].map((name) => {
+    const fn = list.find((entry) => entry.name === name);
+    return !fn ? 0 : name === 'sepia' ? parsePercentArg(fn.args) : parseAngleDeg(fn.args);
+  });
+  const rebuilt = cssFunctions(buildFilterCss(parseFilterCss(value, '')).filter);
+  if (rebuilt.filter((fn) => fn.name === 'hue-rotate').length > 1) return false;
+  const [now, then] = [amounts(fns), amounts(rebuilt)];
+  return now.every((amount, i) => Math.abs(amount - then[i]) <= 0.25);
+}
+
+/** Functions of a filter list the adjustments have no control for, as written */
+const unmanagedFilters = (value) => cssFunctions(value)
+  .filter((fn) => !['brightness', 'contrast', 'saturate', 'hue-rotate', 'sepia', 'blur'].includes(fn.name) && !/paper-sharpen-/.test(fn.args))
+  .map((fn) => fn.raw);
+
+/** A backdrop-filter list with its blur() set to `px`, or taken out at 0. Everything else in it stays. */
+export function withBackdropBlur(value, px) {
+  const blur = px > 0 ? `blur(${fmt(px)}px)` : '';
+  const fns = cssFunctions(value);
+  const at = fns.findIndex((fn) => fn.name === 'blur');
+  const out = fns.map((fn, i) => (fn.name !== 'blur' ? fn.raw : i === at ? blur : ''));
+  if (at < 0) out.push(blur);
+  return out.filter(Boolean).join(' ');
+}
+
+/** The filter lists in effect on a layer: its own when it has them, otherwise what a stylesheet gives it */
+export function effectiveFilters(el) {
+  const style = el?.style || {};
+  let sheet = null;
+  const read = (...props) => {
+    const own = props.map((prop) => style[prop] || style.getPropertyValue?.(prop)).find(Boolean);
+    if (own) return own;
+    try { sheet ||= getComputedStyle(el); } catch { return ''; } // Plain mocks have no computed style
+    return props.map((prop) => sheet[prop]).find((value) => value && value !== 'none') || '';
+  };
+  return { filter: read('filter'), backdropFilter: read('backdropFilter', 'webkitBackdropFilter') };
+}
+
+/**
+ * Applies filter state to a DOM element, preserving drop-shadow() and any other function
+ * the state has no key for, and keeping the sharpen amount on dataset.filterSharpen.
  */
 export function applyFiltersToElement(el, state = {}) {
   if (!el) return el;
   const built = buildFilterCss(state);
   const style = el.style || (el.style = {});
 
-  let existing = '';
-  if (typeof style.getPropertyValue === 'function') {
-    try {
-      existing = style.getPropertyValue('filter') || '';
-    } catch {
-      existing = '';
-    }
-  }
-  if (!existing && typeof style.filter === 'string') existing = style.filter;
-
-  const shadows = cssFunctions(existing)
-    .filter((fn) => fn.name === 'drop-shadow')
-    .map((fn) => fn.raw);
-  const filter = [...shadows, built.filter].filter(Boolean).join(' ');
+  const existing = effectiveFilters(el);
+  let filter = [...unmanagedFilters(existing.filter), built.filter].filter(Boolean).join(' ');
+  let backdropFilter = withBackdropBlur(existing.backdropFilter, Math.max(0, num(state?.backdropBlur, 0)));
 
   style.filter = filter;
-  style.backdropFilter = built.backdropFilter;
-  style.webkitBackdropFilter = built.backdropFilter;
+  style.backdropFilter = backdropFilter;
+  style.webkitBackdropFilter = backdropFilter;
+  // With nothing left to write, a stylesheet's own filter would show again
+  const rest = effectiveFilters(el);
+  if (!filter && rest.filter) style.filter = filter = 'none';
+  if (!backdropFilter && rest.backdropFilter) style.backdropFilter = style.webkitBackdropFilter = backdropFilter = 'none';
 
   if (typeof style.setProperty === 'function') {
     try {
       style.setProperty('filter', filter);
-      style.setProperty('backdrop-filter', built.backdropFilter);
-      style.setProperty('-webkit-backdrop-filter', built.backdropFilter);
+      style.setProperty('backdrop-filter', backdropFilter);
+      style.setProperty('-webkit-backdrop-filter', backdropFilter);
     } catch {
       // Plain mock styles may only expose camelCase properties.
     }

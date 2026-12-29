@@ -388,7 +388,7 @@ final class ProjectStore {
 
     private static let defaultListLimit = 50
     private static let maxListLimit = 200
-    private static let maxNameLength = 500
+    private static let maxFolderNameLength = 120
     private static let maxTags = 12
     private static let maxTagLength = 32
     private static let maxSearchTextLength = 2000
@@ -623,7 +623,7 @@ final class ProjectStore {
     func createFolderJSON(name: String?, parentId: String?) -> String {
         updateResources { resources in
             let parent = try checkedParent(parentId, in: resources)
-            let clean = Self.cleanName(name, limit: Self.maxNameLength)
+            let clean = Self.cleanName(name, limit: Self.maxFolderNameLength)
             let folder = Resource(
                 id: newResourceID("folder", in: resources), type: "folder", name: clean.isEmpty ? "Untitled project" : clean,
                 parentId: parent, archived: false, updatedAt: Self.milliseconds(), folderName: nil
@@ -689,7 +689,7 @@ final class ProjectStore {
         updateResources { resources in
             let i = try checkedIndices([resourceId], in: resources)[0]
             let isFolder = resources[i].isFolder
-            let clean = Self.cleanName(name, limit: isFolder ? Self.maxNameLength : Self.maxFileNameLength)
+            let clean = Self.cleanName(name, limit: isFolder ? Self.maxFolderNameLength : Self.maxFileNameLength)
             guard !clean.isEmpty else { throw ResourceError("The new name is empty. Nothing was renamed.") }
             guard clean != resources[i].name else { return describe(resources[i]) }
 

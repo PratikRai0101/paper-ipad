@@ -3,7 +3,7 @@
  * Produces JSX + Tailwind, full plain .html source, Raw CSS, and Paper MCP JSON from live DOM.
  */
 
-import { filterToTailwind, parseFilterCss } from './filters.js';
+import { filterToTailwind, isTailwindFilter, parseFilterCss } from './filters.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -369,7 +369,8 @@ function tailwindClasses([prop, value]) {
   if (prop === 'grid-template-rows') return [twGridTrack('grid-rows', value)];
   if (prop === 'grid-column') return [twGridSpan('col', value)];
   if (prop === 'grid-row') return [twGridSpan('row', value)];
-  if (prop === 'filter' || prop === 'backdrop-filter') {
+  // Anything the utilities can't say in full is written out as the whole property below
+  if ((prop === 'filter' || prop === 'backdrop-filter') && isTailwindFilter(value, { backdrop: prop === 'backdrop-filter' })) {
     const state = prop === 'filter' ? parseFilterCss(value, '') : parseFilterCss('', value);
     const classes = filterToTailwind(state).split(' ').filter(Boolean);
     if (classes.length) return classes;

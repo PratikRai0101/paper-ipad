@@ -2228,10 +2228,10 @@ export const SHADER_CATALOG = [
   }
 ];
 
-/** A shader's default angle in degrees and tilt from 0 to 100, as JSX and `data-shader-*` attributes write them */
+/** A shader's default settings, with tilt from 0 to 100, as JSX and `data-shader-*` attributes write them */
 export function shaderDefaults(id) {
-  const { angle, tilt } = (SHADER_CATALOG.find((sh) => sh.id === id) || SHADER_CATALOG[0]).defaults;
-  return { angle, tilt: Math.round(tilt * 100) };
+  const { angle, tilt, speed, intensity, scale } = (SHADER_CATALOG.find((sh) => sh.id === id) || SHADER_CATALOG[0]).defaults;
+  return { angle, tilt: Math.round(tilt * 100), speed, intensity, scale };
 }
 
 
