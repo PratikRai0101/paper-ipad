@@ -334,6 +334,94 @@ func runResourceTests() {
     print("✓ ProjectStore resource tests passed (IDs, create, clone, rename, move, recursive archive, damaged index)")
 }
 
+func runHomeResourceTests() {
+    func ok(_ json: String, _ message: String) -> [String: Any] {
+        let result = parseJSON(json)
+        expect(result["ok"] as? Bool == true, "\(message): \(json)")
+        return result
+    }
+    func home(_ store: ProjectStore) -> [String: [String: Any]] {
+        let rows = ok(store.listHomeResourcesJSON(), "home list")["resources"] as? [[String: Any]] ?? []
+        return Dictionary(uniqueKeysWithValues: rows.map { ($0["id"] as! String, $0) })
+    }
+    func tags(_ row: [String: Any]?) -> [String]? { row?["tags"] as? [String] }
+
+    // 1. Tags are normalized, limited, persisted and kept through a rename
+    withTemporaryStore { store, root, defaults in
+        let id = ok(store.createFileJSON(name: "Tagged", parentId: nil, cloneFileId: nil), "createFile")["id"] as! String
+        func listed(_ store: ProjectStore) -> [String: Any]? {
+            (parseJSON(store.listResourcesJSON(parentId: nil, includeArchived: true, limit: nil))["resources"] as? [[String: Any]])?.first
+        }
+        let index = root.appendingPathComponent(".paper-resources.json")
+        expect(!(try! String(contentsOf: index, encoding: .utf8)).contains("\"tags\""), "An untagged index must look as it did before tags existed")
+        expect(tags(home(store)[id]) == [] && listed(store)?["tags"] == nil, "Without tags, home lists [] and list_resources omits them")
+
+        let updatedAt = home(store)[id]?["updatedAt"] as? Int
+        let set = ok(store.setResourceTagsJSON(resourceId: id, tags: ["  iOS ", "ios", "", " \n", "Client Work", "IOS"]), "set tags")
+        expect(tags(set["resource"] as? [String: Any]) == ["ios", "client work"], "Tags must be trimmed, lowercased and unique, got \(set)")
+        expect(home(store)[id]?["updatedAt"] as? Int == updatedAt, "Tagging must not reorder recent projects")
+        let reloaded = ProjectStore(rootDir: root, defaults: defaults)
+        expect(tags(home(reloaded)[id]) == ["ios", "client work"] && tags(listed(reloaded)) == ["ios", "client work"], "Tags must survive a relaunch")
+        expect(store.renameProject(from: "Tagged", to: "Renamed") == nil && tags(home(store)[id]) == ["ios", "client work"], "Tags must survive a rename")
+
+        let unknown = parseJSON(store.setResourceTagsJSON(resourceId: "file_missing", tags: ["x"]))
+        expect(unknown["ok"] as? Bool == false && unknown["error"] is String, "Tagging an unknown resource must fail")
+
+        let long = String(repeating: "a", count: 40)
+        _ = ok(store.setResourceTagsJSON(resourceId: id, tags: [long, long + "b"] + (1...20).map { "t\($0)" }), "many tags")
+        let limited = tags(home(store)[id]) ?? []
+        expect(limited.count == 12 && limited[0].count == 32 && limited[1] == "t1", "At most 12 tags of 32 characters, got \(limited)")
+        let cleared = ok(store.setResourceTagsJSON(resourceId: id, tags: []), "clear tags")
+        expect(tags(cleared["resource"] as? [String: Any]) == [] && tags(home(store)[id]) == [], "Tags must be clearable")
+    }
+
+    // 2. Folders, files and archived items are all listed, with previews and clean search text
+    withTemporaryStore { store, _, _ in
+        func save(_ pages: [String: String]) {
+            let state: [String: Any] = ["name": "Shop", "activePage": "page2", "theme": "dark", "pages": pages]
+            let json = String(decoding: try! JSONSerialization.data(withJSONObject: state), as: UTF8.self)
+            expect(store.save(projectName: "Shop", stateJSON: json, plainHTML: "") == nil, "Save must succeed")
+        }
+        let outer = ok(store.createFolderJSON(name: "Outer", parentId: nil), "createFolder")["id"] as! String
+        let inner = ok(store.createFolderJSON(name: "Inner", parentId: outer), "createFolder")["id"] as! String
+        let file = ok(store.createFileJSON(name: "Shop", parentId: inner, cloneFileId: nil), "createFile")["id"] as! String
+        let old = ok(store.createFileJSON(name: "Old", parentId: nil, cloneFileId: nil), "createFile")["id"] as! String
+        _ = ok(store.setArchivedJSON(resourceIds: [old], archived: true), "archive")
+        _ = ok(store.setResourceTagsJSON(resourceId: outer, tags: ["Clients"]), "tag a folder")
+        let second = "<p>Total</p>"
+        save([
+            "page1": """
+            <STYLE type="text/css">.hidden{color:red}</STYLE><script>if (a < b) { track("<p>secret</p>") }</script><!-- a > note -->
+            <div data-rule="x > y" title='leak'><h1>Checkout\n  now</h1><span>Tom &amp; Jerry&nbsp;&lt;3 &amp;lt; 5 < 6 café</span></div>
+            """,
+            "page2": second
+        ])
+
+        let rows = home(store)
+        expect(Set(rows.keys) == [outer, inner, file, old], "Everything must be listed, got \(rows.keys)")
+        expect(rows[old]?["archived"] as? Bool == true && rows[file]?["archived"] as? Bool == false, "Archived state must be listed")
+        expect(rows[outer]?["type"] as? String == "folder" && rows[outer]?["parentId"] is NSNull && rows[inner]?["parentId"] as? String == outer, "The folder tree must be listed")
+        expect(tags(rows[outer]) == ["clients"] && tags(rows[inner]) == [], "tags must always be an array")
+        expect(rows[outer]?["searchText"] == nil && rows[outer]?["folderName"] == nil, "Folders have no file fields")
+        expect(rows[file]?["parentId"] as? String == inner && rows[file]?["folderName"] as? String == "Shop", "File fields are missing")
+        expect(rows[file]?["previewHtml"] as? String == second && rows[file]?["thumbnail"] == nil, "The active page must be the preview")
+        let text = rows[file]?["searchText"] as? String
+        expect(text == "Checkout now Tom & Jerry <3 &lt; 5 < 6 café Total", "Unexpected searchText: \(text ?? "nil")")
+        expect(rows[old]?["searchText"] as? String == "", "A blank file has empty searchText")
+
+        store.saveThumbnail(projectName: "Shop", jpegData: Data([1, 2, 3]))
+        let withThumbnail = home(store)[file]
+        expect(withThumbnail?["thumbnail"] as? String == "data:image/jpeg;base64,AQID" && withThumbnail?["previewHtml"] == nil, "A thumbnail replaces the preview")
+        expect(withThumbnail?["searchText"] as? String == text, "Search text must not depend on the thumbnail")
+
+        save(["page1": String(repeating: "<b>é&amp;</b>", count: 3000)])
+        let long = home(store)[file]?["searchText"] as? String ?? ""
+        expect(long.count == 2000 && long.hasPrefix("é& é&"), "An edit must update searchText, capped at 2000, got \(long.count)")
+    }
+
+    print("✓ ProjectStore home tests passed (tags, folders, archive, previews, search text)")
+}
+
 func runStandaloneHTMLTests() {
     withTemporaryStore { store, root, _ in
         func html(_ name: String) -> String { try! String(contentsOf: root.appendingPathComponent("\(name)/index.html"), encoding: .utf8) }
@@ -671,6 +759,7 @@ enum PaperPadSwiftTests {
             withTemporaryStore { store, _, _ in runProjectStoreTests(store) }
             runProjectLoadTests()
             runResourceTests()
+            runHomeResourceTests()
             runStandaloneHTMLTests()
             runLinkTests()
             runLocalMCPServerTests()

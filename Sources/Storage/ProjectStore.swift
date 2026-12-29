@@ -6,6 +6,8 @@ final class ProjectStore {
     private let fm = FileManager.default
     private let rootDir: URL
     private let defaults: UserDefaults
+    /// Search text by directory name, reused until the project's state file changes. Parsing every project on each refresh is slow.
+    private var searchTextCache: [String: (modified: Date, text: String)] = [:]
 
     /// `rootDir` and `defaults` are only passed by tests, so they never touch the user's real documents.
     init(rootDir: URL? = nil, defaults: UserDefaults = .standard) {
@@ -368,6 +370,8 @@ final class ProjectStore {
         var archived: Bool
         var updatedAt: Int
         var folderName: String?
+        /// Nil when there are none, including in every index written before tags existed.
+        var tags: [String]?
 
         var isFolder: Bool { type == "folder" }
     }
@@ -385,6 +389,9 @@ final class ProjectStore {
     private static let defaultListLimit = 50
     private static let maxListLimit = 200
     private static let maxNameLength = 500
+    private static let maxTags = 12
+    private static let maxTagLength = 32
+    private static let maxSearchTextLength = 2000
     /// Leaves room for a " 2" suffix within the 255-byte limit of a directory name.
     private static let maxFileNameLength = 200
 
@@ -510,6 +517,7 @@ final class ProjectStore {
             "parentId": item.parentId ?? NSNull(), "archived": item.archived, "updatedAt": item.updatedAt
         ]
         if let folder = item.folderName { row["folderName"] = folder }
+        if let tags = item.tags { row["tags"] = tags }
         return row
     }
 
@@ -748,5 +756,139 @@ final class ProjectStore {
             }
             return ["archived": archived, "resources": changed]
         }
+    }
+
+    // MARK: - Projects home
+
+    /// Replaces a resource's tags. Tagging isn't an edit, so `updatedAt` and the order of recent projects stay as they are.
+    func setResourceTagsJSON(resourceId: String, tags: [String]) -> String {
+        updateResources { resources in
+            let i = try checkedIndices([resourceId], in: resources)[0]
+            var seen = Set<String>()
+            let clean = tags
+                .map { Self.cleanName($0.lowercased(), limit: Self.maxTagLength) }
+                .filter { !$0.isEmpty && seen.insert($0).inserted }
+                .prefix(Self.maxTags)
+            resources[i].tags = clean.isEmpty ? nil : Array(clean)
+            var row = describe(resources[i])
+            row["tags"] = Array(clean)
+            return ["resource": row]
+        }
+    }
+
+    /// Every folder and file, archived ones included, most recently updated first, with what the home screen needs to show and search them.
+    func listHomeResourcesJSON() -> String {
+        updateResources { resources in
+            let rows = resources
+                .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
+                .map { item -> [String: Any] in
+                    var row = describe(item)
+                    row["tags"] = item.tags ?? []
+                    if !item.isFolder, let folder = item.folderName {
+                        row.merge(homeDetails(folder: folder)) { _, new in new }
+                    }
+                    return row
+                }
+            let folders = Set(resources.compactMap(\.folderName))
+            searchTextCache = searchTextCache.filter { folders.contains($0.key) }
+            return ["resources": rows]
+        }
+    }
+
+    /// `searchText`, plus `thumbnail` or, without one, `previewHtml` and its `theme`.
+    private func homeDetails(folder: String) -> [String: Any] {
+        let stateFile = stateURL(inFolder: folder)
+        var row: [String: Any] = [:]
+        let thumbnailURL = rootDir.appendingPathComponent(folder, isDirectory: true).appendingPathComponent("thumbnail.jpg")
+        if let data = try? Data(contentsOf: thumbnailURL), !data.isEmpty {
+            row["thumbnail"] = "data:image/jpeg;base64,\(data.base64EncodedString())"
+        }
+        let modified = (try? fm.attributesOfItem(atPath: stateFile.path))?[.modificationDate] as? Date
+        if let cached = searchTextCache[folder], cached.modified == modified {
+            row["searchText"] = cached.text
+            if row["thumbnail"] != nil { return row }
+        }
+
+        guard let data = try? Data(contentsOf: stateFile),
+              let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            row["searchText"] = row["searchText"] ?? ""
+            return row
+        }
+        let pages = (state["pages"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
+        if row["thumbnail"] == nil, let html = pages[(state["activePage"] as? String) ?? "page1"], !html.isEmpty {
+            row["previewHtml"] = html
+            row["theme"] = (state["theme"] as? String) ?? "light"
+        }
+        if row["searchText"] == nil {
+            let text = Self.plainText(ofPages: pages.sorted { $0.key < $1.key }.map(\.value), limit: Self.maxSearchTextLength)
+            row["searchText"] = text
+            if let modified { searchTextCache[folder] = (modified, text) }
+        }
+        return row
+    }
+
+    /// The text in some HTML, without tags, comments, scripts or styles, and with whitespace collapsed.
+    /// Scans bytes and stops early because pages can hold megabytes of embedded images. Attribute values may contain ">".
+    private static func plainText(ofPages pages: [String], limit: Int) -> String {
+        let space = UInt8(ascii: " ")
+        let maxBytes = limit * 12 // Enough for `limit` characters even if each one is an entity or multi-byte
+        var out: [UInt8] = []
+        func isLetter(_ byte: UInt8) -> Bool { (65...90).contains(byte) || (97...122).contains(byte) }
+
+        for page in pages where out.count < maxBytes {
+            let html = Array(page.utf8)
+            /// Whether `text`, which must be lowercase, is at `index` in any case.
+            func has(_ text: String, at index: Int) -> Bool {
+                let wanted = text.utf8
+                guard index + wanted.count <= html.count else { return false }
+                return zip(html[index...], wanted).allSatisfy { ((65...90).contains($0) ? $0 + 32 : $0) == $1 }
+            }
+            out.append(space)
+            var i = 0
+            while i < html.count, out.count < maxBytes {
+                let next = i + 1 < html.count ? html[i + 1] : 0
+                guard html[i] == UInt8(ascii: "<"),
+                      isLetter(next) || [UInt8(ascii: "/"), UInt8(ascii: "!"), UInt8(ascii: "?")].contains(next) else {
+                    let isSpace = html[i] <= space
+                    if !isSpace || out.last != space { out.append(isSpace ? space : html[i]) }
+                    i += 1
+                    continue
+                }
+                if out.last != space { out.append(space) }
+                if has("<!--", at: i) {
+                    i += 4
+                    while i < html.count, !has("-->", at: i) { i += 1 }
+                    i += 3
+                    continue
+                }
+                let hidden = ["script", "style"].first { name in
+                    let end = i + 1 + name.utf8.count
+                    return has("<\(name)", at: i) && end < html.count && !isLetter(html[end]) && html[end] != UInt8(ascii: "-")
+                }
+                var quote: UInt8?
+                while i < html.count {
+                    let byte = html[i]
+                    i += 1
+                    if let open = quote {
+                        if byte == open { quote = nil }
+                    } else if byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "'") {
+                        quote = byte
+                    } else if byte == UInt8(ascii: ">") {
+                        break
+                    }
+                }
+                if let hidden {
+                    // The closing tag itself is skipped by the next pass
+                    while i < html.count, !has("</\(hidden)", at: i) { i += 1 }
+                }
+            }
+        }
+
+        var text = String(decoding: out, as: UTF8.self)
+        // "&amp;" goes last, so "&amp;lt;" becomes "&lt;" and not "<"
+        for (entity, character) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&")] {
+            text = text.replacingOccurrences(of: entity, with: character)
+        }
+        return String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(limit))
     }
 }

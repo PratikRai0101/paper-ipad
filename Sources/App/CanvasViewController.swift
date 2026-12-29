@@ -740,6 +740,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                     currentProjectName = newName
                     let js = "window.__paperBridge && window.__paperBridge.renameSucceeded(\(jsString(newName)));"
                     webView.evaluateJavaScript(js, completionHandler: nil)
+                    pushHomeResourcesList()
                 }
             }
         case "captureThumbnailAndGoHome":
@@ -754,11 +755,37 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 let listJSON = self.projectStore.listProjectSummariesJSON()
                 let js = "window.__paperBridge && window.__paperBridge.enterProjectsHome(\(self.jsString(listJSON)));"
                 self.webView.evaluateJavaScript(js, completionHandler: nil)
+                self.pushHomeResourcesList()
             }
         case "listProjects":
-            let listJSON = projectStore.listProjectSummariesJSON()
-            let js = "window.__paperBridge && window.__paperBridge.receiveProjectsList(\(jsString(listJSON)));"
-            webView.evaluateJavaScript(js, completionHandler: nil)
+            refreshProjectsList()
+        case "listHomeResources":
+            pushHomeResourcesList()
+        case "createHomeFolder":
+            if let name = body["name"] as? String {
+                showStoreError(projectStore.createFolderJSON(name: name, parentId: body["parentId"] as? String))
+                pushHomeResourcesList()
+            }
+        case "moveHomeResource":
+            if let resourceId = body["resourceId"] as? String {
+                showStoreError(projectStore.moveResourcesJSON(resourceIds: [resourceId], parentId: body["parentId"] as? String))
+                pushHomeResourcesList()
+            }
+        case "archiveHomeResource":
+            if let resourceId = body["resourceId"] as? String, let archived = body["archived"] as? Bool {
+                showStoreError(projectStore.setArchivedJSON(resourceIds: [resourceId], archived: archived))
+                refreshProjectsList()
+            }
+        case "renameHomeResource":
+            if let resourceId = body["resourceId"] as? String, let name = body["name"] as? String {
+                // `renameResource` refreshes the lists itself
+                Task { @MainActor in showStoreError(await renameResource(resourceId, to: name)) }
+            }
+        case "setResourceTags":
+            if let resourceId = body["resourceId"] as? String, let tags = body["tags"] as? [String] {
+                showStoreError(projectStore.setResourceTagsJSON(resourceId: resourceId, tags: tags))
+                pushHomeResourcesList()
+            }
         case "openProject":
             if let name = body["name"] as? String {
                 switch projectStore.loadProject(named: name) {
@@ -775,9 +802,7 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         case "deleteProject":
             if let name = body["name"] as? String {
                 projectStore.deleteProject(named: name)
-                let listJSON = projectStore.listProjectSummariesJSON()
-                let js = "window.__paperBridge && window.__paperBridge.receiveProjectsList(\(jsString(listJSON)));"
-                webView.evaluateJavaScript(js, completionHandler: nil)
+                refreshProjectsList()
             }
         case "shareHTML":
             if let name = body["name"] as? String,
@@ -1185,7 +1210,9 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                 )
                 return Self.storeResult(markingOpenFile(in: list))
             case "create_folder":
-                return Self.storeResult(projectStore.createFolderJSON(name: args["name"] as? String, parentId: parentId))
+                let result = projectStore.createFolderJSON(name: args["name"] as? String, parentId: parentId)
+                pushHomeResourcesList()
+                return Self.storeResult(result)
             case "create_file":
                 if let given = args["name"], !(given is NSNull), !(given is String) {
                     throw ToolError("name must be a string. Nothing was created.")
@@ -1200,9 +1227,13 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
                     Self.string(args, "resourceId", "fileId", "id") ?? "", to: Self.string(args, "newName", "name") ?? ""
                 ))
             case "move_resources":
-                return Self.storeResult(projectStore.moveResourcesJSON(resourceIds: resourceIds, parentId: try Self.moveTarget(args)))
+                let result = projectStore.moveResourcesJSON(resourceIds: resourceIds, parentId: try Self.moveTarget(args))
+                pushHomeResourcesList()
+                return Self.storeResult(result)
             case "archive_resources", "unarchive_resources":
-                return Self.storeResult(projectStore.setArchivedJSON(resourceIds: resourceIds, archived: name == "archive_resources"))
+                let result = projectStore.setArchivedJSON(resourceIds: resourceIds, archived: name == "archive_resources")
+                refreshProjectsList()
+                return Self.storeResult(result)
             case "open_file":
                 return try await openFile(args, sessionId: sessionId)
             case "get_fill_image":
@@ -1299,6 +1330,18 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
     private func refreshProjectsList() {
         let js = "window.__paperBridge && window.__paperBridge.receiveProjectsList(\(jsString(projectStore.listProjectSummariesJSON())));"
         webView.evaluateJavaScript(js, completionHandler: nil)
+        pushHomeResourcesList()
+    }
+
+    /// Sends every folder and file to the home screen, as a JSON string like `receiveProjectsList`.
+    private func pushHomeResourcesList() {
+        let js = "window.__paperBridge?.homeResourcesList?.(\(jsString(projectStore.listHomeResourcesJSON())));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func showStoreError(_ result: String) {
+        let parsed = Self.object(result)
+        if parsed?["ok"] as? Bool != true { showToast(parsed?["error"] as? String ?? "Something went wrong.") }
     }
 
     private func markingOpenFile(in list: String) -> String {
@@ -1316,7 +1359,10 @@ final class CanvasViewController: UIViewController, WKScriptMessageHandler, WKNa
         let oldFolder = projectStore.folderName(forFileId: resourceId)
         let result = projectStore.renameResourceJSON(resourceId: resourceId, name: name)
         guard Self.object(result)?["ok"] as? Bool == true, let oldFolder,
-              let newFolder = projectStore.folderName(forFileId: resourceId) else { return result }
+              let newFolder = projectStore.folderName(forFileId: resourceId) else {
+            pushHomeResourcesList() // A renamed folder, or a refused rename the home screen has to undo
+            return result
+        }
 
         // Reload the open project so the canvas saves to the new directory. Until it has, redirect saves sent to the old one.
         if wasOpen, case .loaded(let project) = projectStore.loadProject(named: newFolder), project.name != currentProjectName {
