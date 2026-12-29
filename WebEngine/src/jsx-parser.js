@@ -2293,8 +2293,8 @@ function renderElementNode(el, ctx, opts = {}) {
     }
   }
 
-  if (!childrenHtml && (el.selfClosing || (inSvgHere && lower !== 'svg' && lower !== 'g'))) {
-    return `<${inSvgHere ? name : lower}${attrs} />`;
+  if (!childrenHtml && inSvgHere && lower !== 'svg' && lower !== 'g') {
+    return `<${name}${attrs} />`;
   }
   const tagOut = inSvgHere ? name : lower;
   return `<${tagOut}${attrs}>${childrenHtml}</${tagOut}>`;
