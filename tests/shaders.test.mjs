@@ -9,6 +9,7 @@ import {
   SHADER_CATALOG,
   SHADER_TYPES
 } from '../WebEngine/src/shaders/gl-engine.js';
+import { launchBrowser } from './support/browser.mjs';
 
 const SHADERS_DIR = fileURLToPath(new URL('../WebEngine/assets/shaders/', import.meta.url));
 
@@ -49,7 +50,8 @@ const NEW_IDS = [
   'simplex-noise',
   'pulsing-border',
   'color-panels',
-  'smoke-ring'
+  'smoke-ring',
+  'particle-system'
 ];
 
 const ADDED_IDS = [...LEGACY_NEW_IDS, ...NEW_IDS];
@@ -86,7 +88,8 @@ const EXPECTED_COMPONENT_NAMES = {
   'simplex-noise': 'SimplexNoise',
   'pulsing-border': 'PulsingBorder',
   'color-panels': 'ColorPanels',
-  'smoke-ring': 'SmokeRing'
+  'smoke-ring': 'SmokeRing',
+  'particle-system': 'ParticleSystem'
 };
 
 // The 30 Paper Desktop 0.5.20 shaders; halftone-dither is the extra backward-compatible sibling.
@@ -143,23 +146,25 @@ function assertIntegerMultiplier(matchText, numberText, id) {
   );
 }
 
-test('SHADER_CATALOG and FRAG_SHADERS expose all 31 shaders with the original 8 intact', () => {
+test('SHADER_CATALOG and FRAG_SHADERS expose all 32 shaders with the original 8 intact', () => {
   assert.deepEqual(SHADER_TYPES, ALL_IDS);
   assert.deepEqual(Object.keys(FRAG_SHADERS), ALL_IDS);
   assert.deepEqual(SHADER_CATALOG.map((entry) => entry.id), ALL_IDS);
-  assert.equal(SHADER_CATALOG.length, 31);
-  assert.equal(Object.keys(FRAG_SHADERS).length, 31);
-  assert.equal(ALL_IDS.length, 31);
+  assert.equal(SHADER_CATALOG.length, 32);
+  assert.equal(Object.keys(FRAG_SHADERS).length, 32);
+  assert.equal(ALL_IDS.length, 32);
 });
 
 test('all 30 Paper Desktop component names have full parity', () => {
   assert.equal(PAPER_DESKTOP_COMPONENTS.length, 30);
   const catalogComponents = SHADER_CATALOG.map((entry) => entry.componentName);
-  assert.equal(new Set(catalogComponents).size, 31);
+  assert.equal(new Set(catalogComponents).size, 32);
   for (const name of PAPER_DESKTOP_COMPONENTS) {
     assert.ok(catalogComponents.includes(name), `missing Paper Desktop component ${name}`);
   }
-  const parityEntries = SHADER_CATALOG.filter((entry) => entry.componentName !== 'HalftoneDither');
+  const parityEntries = SHADER_CATALOG.filter((entry) =>
+    entry.componentName !== 'HalftoneDither' && entry.componentName !== 'ParticleSystem'
+  );
   assert.equal(parityEntries.length, 30);
   assert.deepEqual(
     PAPER_DESKTOP_COMPONENTS.slice().sort(),
@@ -173,6 +178,28 @@ test('static gradient shaders default to speed 0', () => {
     assert.ok(entry, `${id} exists`);
     assert.equal(entry.defaults.speed, 0, `${id} speed default`);
   }
+});
+
+test('particle-system is cataloged as ParticleSystem with Pencil hover & tilt defaults', () => {
+  const entry = SHADER_CATALOG.find((item) => item.id === 'particle-system');
+  assert.ok(entry, 'particle-system exists');
+  assert.equal(entry.componentName, 'ParticleSystem');
+  assert.equal(entry.label, 'Particle System');
+  assert.equal(entry.desc, 'Pencil-reactive multi-layer GPU particle field with hover vortex & tilt wind');
+  assert.deepEqual(entry.defaults, {
+    angle: 120,
+    tilt: 0.54,
+    speed: 1,
+    intensity: 0.72,
+    scale: 1,
+    tintHex: null
+  });
+  // Tilt is stored normalized 0..1 like every other catalog entry (54% tilt).
+  assert.equal(Math.round(entry.defaults.tilt * 100), 54);
+  const src = FRAG_SHADERS['particle-system'];
+  assert.match(src, /uniform vec3 u_pointer;/);
+  assert.match(src, /uniform float u_speed;/);
+  assert.match(src, /uniform float u_scale;/);
 });
 
 test('SHADER_CATALOG entries carry component names, descriptions and valid defaults', () => {
@@ -437,7 +464,65 @@ test('PaperShaderEngine.updateProps accepts type/componentName plus angle, tilt,
   assert.equal(engine.instances.size, 0);
 });
 
+test('PaperShaderEngine.setPointer safely eases pointer state in Node', () => {
+  const engine = new PaperShaderEngine();
+  assert.equal(engine.setPointer(makeStubCanvas(), 0.2, 0.3, 1), null, 'unregistered canvas is safe');
+
+  const canvas = makeStubCanvas();
+  engine.register(canvas, { type: 'particle-system' });
+  assert.equal(engine.getProps(canvas).componentName, 'ParticleSystem');
+  const inst = engine.instances.get(canvas);
+  assert.deepEqual(inst.pointer, [0.5, 0.5, 0]);
+  assert.deepEqual(inst.targetPointer, [0.5, 0.5, 0]);
+
+  const returned = engine.setPointer(canvas, 0.25, 0.75, 0.8);
+  assert.ok(Array.isArray(returned), 'returns the smoothed pointer');
+  assert.ok(inst.pointer[0] < 0.5 && inst.pointer[0] > 0.25, 'x eases toward target');
+  assert.ok(inst.pointer[1] > 0.5 && inst.pointer[1] < 0.75, 'y eases toward target');
+  assert.ok(inst.pointer[2] > 0 && inst.pointer[2] < 0.8, 'strength eases toward target');
+  assert.deepEqual(inst.targetPointer, [0.25, 0.75, 0.8]);
+
+  for (let i = 0; i < 30; i++) engine.setPointer(canvas, 0.25, 0.75, 0.8);
+  assert.ok(Math.abs(inst.pointer[0] - 0.25) < 0.01);
+  assert.ok(Math.abs(inst.pointer[1] - 0.75) < 0.01);
+  assert.ok(Math.abs(inst.pointer[2] - 0.8) < 0.01);
+
+  // Out-of-range and invalid values clamp or fall back without producing NaN.
+  for (let i = 0; i < 60; i++) engine.setPointer(canvas, 9, -4, 10);
+  assert.ok(Math.abs(inst.pointer[0] - 1) < 0.01);
+  assert.ok(Math.abs(inst.pointer[1] - 0) < 0.01);
+  assert.ok(Math.abs(inst.pointer[2] - 1) < 0.01);
+  engine.setPointer(canvas, Number.NaN, undefined, Number.POSITIVE_INFINITY);
+  assert.ok(inst.pointer.every(Number.isFinite), 'pointer stays finite');
+
+  for (let i = 0; i < 60; i++) engine.setPointer(canvas, 0.4, 0.6, 0);
+  assert.ok(inst.pointer[2] < 0.01, 'hover strength fades out');
+  assert.doesNotThrow(() => engine.renderAll(performance.now()));
+
+  // Component name resolves to the same shader.
+  const second = makeStubCanvas();
+  engine.register(second, { type: 'ParticleSystem' });
+  assert.equal(engine.getProps(second).type, 'particle-system');
+  engine.unregister(second);
+  engine.unregister(canvas);
+  assert.equal(engine.instances.size, 0);
+});
+
 test('every shader has a real JPEG thumbnail on disk', () => {
+  const jpegDimensions = (bytes) => {
+    let i = 2;
+    while (i + 9 < bytes.length) {
+      if (bytes[i] !== 0xff) { i++; continue; }
+      const marker = bytes[i + 1];
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      const len = bytes.readUInt16BE(i + 2);
+      if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
+        return { height: bytes.readUInt16BE(i + 5), width: bytes.readUInt16BE(i + 7) };
+      }
+      i += 2 + len;
+    }
+    return null;
+  };
   for (const entry of SHADER_CATALOG) {
     const file = path.join(SHADERS_DIR, `${entry.id}.jpg`);
     assert.ok(existsSync(file), `${entry.id} thumbnail exists at assets/shaders/${entry.id}.jpg`);
@@ -447,6 +532,7 @@ test('every shader has a real JPEG thumbnail on disk', () => {
     assert.equal(bytes[1], 0xd8, `${entry.id} JPEG SOI byte 1`);
     assert.equal(bytes[bytes.length - 2], 0xff, `${entry.id} JPEG EOI byte 0`);
     assert.equal(bytes[bytes.length - 1], 0xd9, `${entry.id} JPEG EOI byte 1`);
+    assert.deepEqual(jpegDimensions(bytes), { width: 251, height: 115 }, `${entry.id} thumbnail is 251x115`);
   }
 });
 
@@ -458,6 +544,7 @@ test('PaperShaderEngine keeps the single rAF render loop, observers and context-
   assert.equal(typeof engine.update, 'function');
   assert.equal(typeof engine.updateProps, 'function');
   assert.equal(typeof engine.getProps, 'function');
+  assert.equal(typeof engine.setPointer, 'function');
   assert.equal(typeof engine.renderAll, 'function');
 
   // renderAll on an empty engine is safe and reports smoothed draw timing.
@@ -474,4 +561,193 @@ test('PaperShaderEngine keeps the single rAF render loop, observers and context-
   canvas.isConnected = false;
   engine.pruneDisconnected();
   assert.equal(engine.instances.size, 0);
+});
+
+test('all 32 shaders compile/link in real WebGL2 and particle-system reacts to setPointer', async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.open({ native: false });
+    const report = await page.run(async () => {
+      const mod = await import('/src/shaders/gl-engine.js');
+      const engine = new mod.PaperShaderEngine();
+      const ids = mod.SHADER_TYPES;
+      const size = 64;
+      const entries = [];
+      for (const id of ids) {
+        const canvas = document.createElement('canvas');
+        canvas.style.width = `${size}px`;
+        canvas.style.height = `${size}px`;
+        document.body.appendChild(canvas);
+        entries.push({ id, canvas, entry: mod.SHADER_CATALOG.find((item) => item.id === id) });
+      }
+
+      const registerFailures = [];
+      for (const { id, canvas, entry } of entries) {
+        const inst = engine.register(canvas, { ...entry.defaults, type: id });
+        if (!inst) { registerFailures.push(id); continue; }
+        inst.cssW = inst.cssH = size;
+        inst.isVisible = true;
+        inst.lastFrameMs = performance.now();
+        inst.phaseSec = 2;
+        inst.angle = entry.defaults.angle;
+        inst.targetAngle = inst.angle;
+        inst.tilt = entry.defaults.tilt;
+        inst.targetTilt = inst.tilt;
+        inst.speed = 0;
+      }
+      engine.renderAll(performance.now());
+
+      const renderFailures = [];
+      const frames = {};
+      const stds = {};
+      let own = 0;
+      let shared = 0;
+      let missingGl = 0;
+      for (const { id, canvas } of entries) {
+        const inst = engine.instances.get(canvas);
+        if (!inst?.gl) { missingGl += 1; renderFailures.push(`${id}: no WebGL2 context`); continue; }
+        if (inst.shared) shared += 1; else own += 1;
+        const rec = inst.programs[id];
+        if (!rec?.prog || !inst.gl.getProgramParameter(rec.prog, inst.gl.LINK_STATUS)) {
+          renderFailures.push(`${id}: program not linked`);
+        }
+        const w = canvas.width;
+        const h = canvas.height;
+        const rgba = new Uint8Array(w * h * 4);
+        if (inst.shared) rgba.set(canvas.getContext('2d').getImageData(0, 0, w, h).data);
+        else inst.gl.readPixels(0, 0, w, h, inst.gl.RGBA, inst.gl.UNSIGNED_BYTE, rgba);
+        const N = 16;
+        const grid = [];
+        for (let y = 0; y < N; y++) {
+          for (let x = 0; x < N; x++) {
+            let r = 0, g = 0, b = 0, n = 0;
+            const x0 = Math.floor(x * w / N), x1 = Math.floor((x + 1) * w / N);
+            const y0 = Math.floor(y * h / N), y1 = Math.floor((y + 1) * h / N);
+            for (let yy = y0; yy < y1; yy++) {
+              for (let xx = x0; xx < x1; xx++) {
+                const sy = inst.shared ? yy : (h - 1 - yy);
+                const i = (sy * w + xx) * 4;
+                r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; n += 1;
+              }
+            }
+            grid.push([r / n, g / n, b / n]);
+          }
+        }
+        const lum = grid.map((c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
+        const mean = lum.reduce((a, b) => a + b, 0) / lum.length;
+        stds[id] = Math.sqrt(lum.reduce((a, b) => a + (b - mean) ** 2, 0) / lum.length) / 255;
+        frames[id] = grid;
+      }
+      let minStd = Infinity;
+      let minStdId = '';
+      for (const id of ids) {
+        if (stds[id] < minStd) { minStd = stds[id]; minStdId = id; }
+      }
+      let minDiff = Infinity;
+      let closest = '';
+      for (let i = 0; i < ids.length; i++) {
+        for (let j = i + 1; j < ids.length; j++) {
+          const a = frames[ids[i]];
+          const b = frames[ids[j]];
+          if (!a || !b) continue;
+          let d = 0;
+          for (let k = 0; k < a.length; k++) {
+            for (let c = 0; c < 3; c++) d += Math.abs(a[k][c] - b[k][c]);
+          }
+          d /= a.length * 3 * 255;
+          if (d < minDiff) { minDiff = d; closest = `${ids[i]} vs ${ids[j]}`; }
+        }
+      }
+
+      const particleEntry = entries.find((item) => item.id === 'particle-system');
+      const particleInst = engine.instances.get(particleEntry.canvas);
+      const particleRec = particleInst.programs['particle-system'];
+      const otherInst = engine.instances.get(entries[0].canvas);
+      const otherRec = otherInst.programs[entries[0].id];
+      const readParticle = () => {
+        const w = particleEntry.canvas.width;
+        const h = particleEntry.canvas.height;
+        if (particleInst.shared) {
+          return new Uint8Array(particleEntry.canvas.getContext('2d').getImageData(0, 0, w, h).data);
+        }
+        const px = new Uint8Array(w * h * 4);
+        particleInst.gl.readPixels(0, 0, w, h, particleInst.gl.RGBA, particleInst.gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      const meanDiff = (a, b) => {
+        let d = 0;
+        for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]);
+        return d / (a.length * 255);
+      };
+
+      const baseFrame = readParticle();
+      const unregistered = engine.setPointer(document.createElement('canvas'), 0.5, 0.5, 1);
+      const firstReturn = engine.setPointer(particleEntry.canvas, 0.35, 0.45, 1);
+      const afterOneCall = readParticle();
+      for (let i = 0; i < 10; i++) engine.setPointer(particleEntry.canvas, 0.35, 0.45, 1);
+      const hoverFrame = readParticle();
+      const pointer = particleInst.pointer.slice();
+      const pointerTarget = particleInst.targetPointer.slice();
+      for (let i = 0; i < 40; i++) engine.setPointer(particleEntry.canvas, 0.35, 0.45, 0);
+      const clearedFrame = readParticle();
+      const clearedPointer = particleInst.pointer.slice();
+
+      const result = {
+        count: ids.length,
+        missingGl,
+        own,
+        shared,
+        registerFailures,
+        renderFailures,
+        minStd,
+        minStdId,
+        minDiff,
+        closest,
+        particleStd: stds['particle-system'],
+        pointerUniformOnParticle: Boolean(particleRec?.u_pointer),
+        pointerUniformOnOther: Boolean(otherRec?.u_pointer),
+        unregisteredIsNull: unregistered === null,
+        firstReturnIsArray: Array.isArray(firstReturn),
+        diffOneCall: meanDiff(baseFrame, afterOneCall),
+        diffHover: meanDiff(baseFrame, hoverFrame),
+        diffCleared: meanDiff(baseFrame, clearedFrame),
+        pointer,
+        pointerTarget,
+        clearedStrength: clearedPointer[2]
+      };
+      for (const { canvas } of entries) {
+        engine.unregister(canvas);
+        canvas.remove();
+      }
+      return result;
+    });
+
+    assert.deepEqual(report.registerFailures, []);
+    assert.deepEqual(report.renderFailures, []);
+    assert.equal(report.count, 32);
+    assert.equal(report.missingGl, 0);
+    assert.ok(report.own <= 4, `expected bounded own WebGL contexts, got ${report.own}`);
+    assert.ok(report.shared >= 28, `expected shared contexts for the rest, got ${report.shared}`);
+    assert.ok(report.minStd >= 0.015, `${report.minStdId} is too flat (${report.minStd})`);
+    assert.ok(report.minDiff >= 0.08, `${report.closest} look too similar (${report.minDiff})`);
+    assert.ok(report.particleStd >= 0.02, `particle-system is too flat (${report.particleStd})`);
+
+    // u_pointer reaches particle-system and is cleanly ignored by the other 31 shaders.
+    assert.equal(report.pointerUniformOnParticle, true);
+    assert.equal(report.pointerUniformOnOther, false);
+    assert.equal(report.unregisteredIsNull, true);
+    assert.equal(report.firstReturnIsArray, true);
+    assert.deepEqual(report.pointerTarget, [0.35, 0.45, 1]);
+    assert.ok(Math.abs(report.pointer[0] - 0.35) < 0.01);
+    assert.ok(Math.abs(report.pointer[1] - 0.45) < 0.01);
+    assert.ok(report.pointer[2] > 0.99, `hover strength did not converge (${report.pointer[2]})`);
+
+    // setPointer renders a frame immediately (one call already changes pixels), and full hover is unmistakable.
+    assert.ok(report.diffOneCall >= 0.003, `single setPointer call barely changed pixels (${report.diffOneCall})`);
+    assert.ok(report.diffHover >= 0.02, `hover vortex did not visibly change frame (${report.diffHover})`);
+    assert.ok(report.clearedStrength < 0.05, `pointer strength did not fade out (${report.clearedStrength})`);
+    assert.ok(report.diffCleared < 0.01, `cleared pointer did not return near base frame (${report.diffCleared})`);
+  } finally {
+    await browser.close();
+  }
 });

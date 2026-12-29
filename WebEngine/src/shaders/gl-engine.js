@@ -1818,10 +1818,189 @@ void main() {
   col += ember * pow(clamp(1.0 - abs(sr), 0.0, 1.0), 5.0) * 0.3 * power;
   col *= 1.0 - 0.38 * smoothstep(0.55, 1.12, length(p));
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`,
+
+  'particle-system': `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_angle;
+uniform float u_tilt;
+uniform float u_intensity;
+uniform vec3 u_pointer;
+uniform float u_speed;
+uniform float u_scale;
+
+vec2 hash22(vec2 p) {
+  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453);
+}
+
+float hash12(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float segmentDist(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+// One depth layer of glowing bokeh particles plus optional constellation filaments.
+vec3 particleLayer(vec2 base, vec2 drift, float freq, float sizeMul, float presenceMin, float seed,
+                   vec3 coolCol, vec3 warmCol, float twinkleT, vec3 filamentCol, float filamentStrength,
+                   out vec3 filamentOut) {
+  vec2 g = base * freq + drift;
+  vec2 id0 = floor(g);
+  vec2 f0 = fract(g);
+  vec3 orbCol = vec3(0.0);
+  vec3 filCol = vec3(0.0);
+  vec2 rnd0 = hash22(id0 + seed);
+  vec2 star0 = id0 + vec2(0.16 + 0.68 * rnd0.x, 0.16 + 0.68 * rnd0.y);
+  float active0 = step(presenceMin, hash12(id0 + seed * 3.7 + 11.3));
+
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 off = vec2(float(i), float(j));
+      vec2 id = id0 + off;
+      float kind = hash12(id + seed * 2.13 + 4.7);
+      if (kind < presenceMin) continue;
+      vec2 rnd = hash22(id + seed);
+      float sparkle = hash12(id * 1.91 + seed * 5.3);
+      vec2 pos = off + vec2(0.15 + 0.70 * rnd.x, 0.15 + 0.70 * rnd.y);
+      vec2 dv = f0 - pos;
+      float d = length(dv);
+      float radius = (0.036 + 0.105 * rnd.y * rnd.y + 0.052 * sparkle) * sizeMul;
+      float core = exp(-(d * d) / max(radius * radius * 0.16, 1e-5));
+      float halo = exp(-(d * d) / max(radius * radius * 2.4, 1e-5));
+      float rimQ = (d - radius * 1.18) / max(radius * 0.26, 1e-4);
+      float rim = exp(-rimQ * rimQ);
+      float twinkle = 0.68 + 0.32 * sin(twinkleT * (0.9 + rnd.x * 1.6) + rnd.y * 6.2831853 + seed);
+      vec3 orbTint = mix(coolCol, warmCol, rnd.y);
+      orbTint = mix(orbTint, vec3(1.0, 0.96, 0.88), pow(sparkle, 6.0) * 0.45);
+      orbCol += orbTint * (core * 0.92 + halo * 0.30 + rim * 0.16) * twinkle;
+    }
+  }
+
+  if (active0 > 0.5 && filamentStrength > 0.0) {
+    for (int k = 0; k < 3; k++) {
+      vec2 off = vec2(0.0);
+      if (k == 0) off = vec2(1.0, 0.0);
+      else if (k == 1) off = vec2(0.0, 1.0);
+      else off = vec2(1.0, 1.0);
+      vec2 id1 = id0 + off;
+      float active1 = step(presenceMin + 0.04, hash12(id1 + seed * 3.7 + 11.3));
+      float link = step(0.34, hash12(id0 * 1.37 + id1 * 2.71 + seed));
+      if (active1 < 0.5 || link < 0.5) continue;
+      vec2 rnd1 = hash22(id1 + seed);
+      vec2 star1 = id1 + vec2(0.16 + 0.68 * rnd1.x, 0.16 + 0.68 * rnd1.y);
+      float sd = segmentDist(g, star0, star1);
+      float width = 0.017 + 0.013 * (1.0 - filamentStrength);
+      float line = 1.0 - smoothstep(0.0, width, sd);
+      float pulse = 0.55 + 0.45 * sin(twinkleT * 0.7 + (id0.x + id0.y) * 1.3 + seed);
+      filCol += mix(filamentCol, coolCol, 0.35) * line * pulse * filamentStrength;
+    }
+  }
+  filamentOut = filCol;
+  return orbCol;
+}
+
+void main() {
+  vec2 uv = v_uv;
+  float aspect = u_res.x / max(u_res.y, 1.0);
+  vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
+  float rad = radians(u_angle);
+  vec2 windDir = vec2(cos(rad), sin(rad));
+  vec2 windSide = vec2(-sin(rad), cos(rad));
+  float tilt = clamp(u_tilt, 0.0, 1.0);
+  float power = clamp(u_intensity, 0.0, 1.0);
+  float speed = clamp(u_speed, 0.0, 3.0);
+  float zoom = clamp(u_scale, 0.25, 4.0);
+  float t = u_time * (0.88 + 0.12 * speed);
+  float zoomNorm = clamp((zoom - 0.25) / 3.75, 0.0, 1.0);
+  float densityScale = mix(0.72, 1.32, zoomNorm);
+  float sizeScale = mix(1.18, 0.86, zoomNorm);
+
+  // Pointer xy is normalized DOM cursor/Pencil hover (top-left origin); z is proximity strength 0..1.
+  float strength = clamp(u_pointer.z, 0.0, 1.0);
+  vec2 ptrUv = vec2(u_pointer.x, 1.0 - u_pointer.y);
+  vec2 ptr = (ptrUv - 0.5) * vec2(aspect, 1.0);
+  vec2 toPtr = p - ptr;
+  float ptrDist = length(toPtr) + 1e-4;
+
+  // Gravitational vortex: swirl particles around the Pencil tip and pull them inward.
+  float vortexFall = exp(-ptrDist * ptrDist * mix(4.2, 7.5, tilt));
+  float vAngle = strength * vortexFall * (1.4 + 1.4 * tilt) / (0.22 + ptrDist * 2.4);
+  float vc = cos(vAngle);
+  float vs = sin(vAngle);
+  vec2 vd = vec2(vc * toPtr.x - vs * toPtr.y, vs * toPtr.x + vc * toPtr.y);
+  vec2 pw = ptr + vd * (1.0 + strength * vortexFall * (0.42 + 0.25 * tilt));
+
+  // Angle steers wind direction; tilt deepens gravity drift and parallax separation.
+  vec2 windVel = windDir * mix(0.42, 1.12, tilt) + vec2(0.0, -mix(0.10, 0.55, tilt));
+  float parallax = mix(1.0, 1.42, tilt);
+
+  // Deep obsidian-indigo nebula backdrop
+  vec2 q = vec2(dot(p, windDir), dot(p, windSide));
+  vec3 deep = vec3(0.012, 0.014, 0.040);
+  vec3 indigo = vec3(0.055, 0.050, 0.145);
+  vec3 col = mix(deep, indigo, smoothstep(-0.65, 0.75, q.x * 1.1 + q.y * 0.35));
+  vec2 n1 = p - windDir * 0.20 + windSide * (0.08 * sin(t * 0.35 + tilt * 2.0));
+  vec2 n2 = p + windDir * (0.10 + 0.06 * cos(t * 0.28)) + windSide * 0.26;
+  float neb1 = exp(-dot(n1, n1) * mix(3.2, 4.4, tilt));
+  float neb2 = exp(-dot(n2, n2) * 4.6);
+  col += vec3(0.075, 0.09, 0.27) * neb1 * (0.55 + 0.25 * power);
+  col += vec3(0.16, 0.055, 0.22) * neb2 * (0.35 + 0.25 * tilt);
+  float laneQ = (q.y + 0.12 * sin(q.x * 2.3 + t * 0.32 + tilt * 1.7)) / 0.34;
+  col += vec3(0.042, 0.052, 0.135) * exp(-laneQ * laneQ) * 0.55;
+
+  // Three parallax depth layers: distant sparks, luminous mid bokeh, warm foreground orbs.
+  vec3 filFar = vec3(0.0);
+  vec3 farCols = particleLayer(pw, windVel * t * 0.55 * parallax, 5.2 * densityScale, sizeScale * 0.72,
+    0.36, 3.1, vec3(0.46, 0.66, 1.0), vec3(0.80, 0.86, 1.0), t, vec3(0.34, 0.50, 0.85), 0.10, filFar);
+  vec3 filMid = vec3(0.0);
+  vec3 midCols = particleLayer(pw, windVel * t * 0.92 * parallax, 3.35 * densityScale, sizeScale,
+    0.42, 11.7, vec3(0.28, 0.72, 1.0), vec3(0.86, 0.45, 0.98), t, vec3(0.50, 0.58, 1.0), 0.22, filMid);
+  vec3 filNear = vec3(0.0);
+  vec3 nearCols = particleLayer(pw, windVel * t * 1.42 * parallax, 2.05 * densityScale, sizeScale * 1.24,
+    0.58, 27.3, vec3(1.0, 0.66, 0.34), vec3(1.0, 0.92, 0.74), t, vec3(0.0), 0.0, filNear);
+
+  float nearPtr = 1.0 + strength * 1.35 * exp(-ptrDist * ptrDist * 5.5);
+  col += farCols * 0.72 * (0.55 + 0.45 * power) * nearPtr;
+  col += filFar * 0.46 * (0.50 + 0.50 * power) * nearPtr;
+  col += midCols * 0.86 * (0.62 + 0.55 * power) * nearPtr;
+  col += filMid * 0.78 * (0.55 + 0.55 * power) * nearPtr;
+  col += nearCols * 1.04 * (0.70 + 0.62 * power);
+
+  // Luminous hover vortex bloom right under the Pencil tip
+  vec3 cyan = vec3(0.38, 0.78, 1.0);
+  vec3 violet = vec3(0.68, 0.45, 1.0);
+  vec3 cream = vec3(1.0, 0.93, 0.78);
+  float ptrAngle = atan(toPtr.y, toPtr.x);
+  float bloom = exp(-ptrDist * ptrDist * mix(13.0, 20.0, tilt));
+  float ptrCore = exp(-ptrDist * ptrDist * 95.0);
+  float ringR = mix(0.13, 0.22, 0.5 + 0.5 * sin(t * 0.9));
+  float ringQ = (ptrDist - ringR) / 0.028;
+  float ring = exp(-ringQ * ringQ);
+  float arcQ = (ptrDist - ringR * 0.62) / 0.020;
+  float arc = exp(-arcQ * arcQ);
+  float swirlArc = pow(0.5 + 0.5 * sin(ptrAngle * 3.0 + t * 1.8 + ptrDist * 26.0), 3.0);
+  vec3 ptrGlow = mix(cyan, violet, 0.5 + 0.5 * sin(ptrAngle * 2.0 - t * 1.1));
+  col += ptrGlow * bloom * strength * (0.34 + 0.28 * power);
+  col += mix(cyan, cream, 0.55) * ptrCore * strength * (0.72 + 0.38 * power);
+  col += mix(cyan, cream, swirlArc) * ring * swirlArc * strength * (0.55 + 0.55 * power);
+  col += violet * arc * strength * 0.30 * (0.50 + 0.50 * power);
+
+  col *= 0.72 + 0.42 * power;
+  col *= 1.0 - 0.38 * smoothstep(0.60, 1.16, length(p));
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`
 };
 
-/** Unified catalog of all 31 Paper-style WebGL2 shaders with component names and safe defaults. */
+/** Unified catalog of all 32 Paper-style WebGL2 shaders with component names and safe defaults. */
 export const SHADER_CATALOG = [
   {
     id: 'fluted-glass',
@@ -2039,6 +2218,13 @@ export const SHADER_CATALOG = [
     label: 'Smoke Ring',
     desc: 'Glowing torus smoke ring wisps',
     defaults: { angle: 150, tilt: 0.52, speed: 1, intensity: 0.64, scale: 1, tintHex: null }
+  },
+  {
+    id: 'particle-system',
+    componentName: 'ParticleSystem',
+    label: 'Particle System',
+    desc: 'Pencil-reactive multi-layer GPU particle field with hover vortex & tilt wind',
+    defaults: { angle: 120, tilt: 0.54, speed: 1.0, intensity: 0.72, scale: 1.0, tintHex: null }
   }
 ];
 
@@ -2126,6 +2312,8 @@ export class PaperShaderEngine {
       tintHex: null,
       tintRgb: [1, 1, 1],
       tintMix: 0.0,
+      pointer: [0.5, 0.5, 0.0],
+      targetPointer: [0.5, 0.5, 0.0],
       phaseSec: 0,
       lastFrameMs: performance.now(),
       isVisible: true,
@@ -2220,7 +2408,10 @@ export class PaperShaderEngine {
     const inst = {
       canvas, shared, gl: shared.gl, programs: shared.programs, useWebGL: true, ctx2d: canvas.getContext('2d'),
       type: this.#resolveType(props.type) || 'fluted-glass',
-      angle: props.angle ?? 132, tilt: props.tilt ?? 0.58, intensity: props.intensity ?? 0.62, scale: props.scale ?? 1
+      angle: props.angle ?? 132, tilt: props.tilt ?? 0.58, intensity: props.intensity ?? 0.62,
+      speed: props.speed ?? 1, scale: props.scale ?? 1,
+      pointer: Array.isArray(props.pointer) ? props.pointer.slice(0, 3) : [0.5, 0.5, 0.0],
+      tintHex: null, tintRgb: [1, 1, 1], tintMix: 0.0
     };
     this.#applyTintHex(inst, props.tintHex);
     this.#drawInstance(inst, canvas.width, canvas.height, tSec);
@@ -2323,6 +2514,36 @@ export class PaperShaderEngine {
     };
   }
 
+  /**
+   * Feed live Apple Pencil hover / mouse pointer into a shader canvas.
+   * nx, ny are normalized 0..1 DOM coordinates (top-left origin) and strength is hover proximity 0..1.
+   * Smoothly eases inst.pointer toward the target and renders a frame when a particle canvas is hovered.
+   */
+  setPointer(canvas, nx, ny, strength = 1) {
+    const inst = this.instances.get(canvas);
+    if (!inst) return null;
+    const clamp01 = (value, fallback) => {
+      const n = Number(value);
+      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;
+    };
+    const current = inst.targetPointer || (inst.targetPointer = [0.5, 0.5, 0.0]);
+    const tx = clamp01(nx, current[0] ?? 0.5);
+    const ty = clamp01(ny, current[1] ?? 0.5);
+    const ts = clamp01(strength, current[2] ?? 0.0);
+    current[0] = tx;
+    current[1] = ty;
+    current[2] = ts;
+    if (!inst.pointer) inst.pointer = [0.5, 0.5, 0.0];
+    const ease = ts > inst.pointer[2] ? 0.45 : 0.32;
+    inst.pointer[0] += (tx - inst.pointer[0]) * ease;
+    inst.pointer[1] += (ty - inst.pointer[1]) * ease;
+    inst.pointer[2] += (ts - inst.pointer[2]) * ease;
+    if (inst.type === 'particle-system' && inst.useWebGL && inst.gl && !inst.gl.isContextLost()) {
+      this.#renderInstance(inst, inst.phaseSec);
+    }
+    return inst.pointer.slice();
+  }
+
   /** Update shader props in one call, accepting id/componentName type, color alias, and scale. */
   updateProps(canvas, props = {}) {
     const inst = this.instances.get(canvas);
@@ -2403,6 +2624,12 @@ export class PaperShaderEngine {
       if (inst.targetTilt != null) {
         inst.tilt += (inst.targetTilt - inst.tilt) * alpha;
       }
+      if (inst.targetPointer && inst.pointer) {
+        const pAlpha = Math.min(1, dt * 16);
+        inst.pointer[0] += (inst.targetPointer[0] - inst.pointer[0]) * pAlpha;
+        inst.pointer[1] += (inst.targetPointer[1] - inst.pointer[1]) * pAlpha;
+        inst.pointer[2] += (inst.targetPointer[2] - inst.pointer[2]) * pAlpha;
+      }
       this.#renderInstance(inst, inst.phaseSec);
     }
     const elapsed = performance.now() - t0;
@@ -2416,7 +2643,7 @@ export class PaperShaderEngine {
     const gl = inst.gl;
     if (!gl || gl.isContextLost()) return null;
     const rawFrag = FRAG_SHADERS[type] || FRAG_SHADERS['fluted-glass'];
-    // Inject live custom color tint uniform cleanly across all 17 WebGL2 shaders
+    // Inject live custom color tint uniform cleanly across every WebGL2 shader
     const fragSrc = rawFrag
       .replace(
         'uniform float u_intensity;',
@@ -2455,6 +2682,9 @@ export class PaperShaderEngine {
       u_angle: gl.getUniformLocation(prog, 'u_angle'),
       u_tilt: gl.getUniformLocation(prog, 'u_tilt'),
       u_intensity: gl.getUniformLocation(prog, 'u_intensity'),
+      u_pointer: gl.getUniformLocation(prog, 'u_pointer'),
+      u_speed: gl.getUniformLocation(prog, 'u_speed'),
+      u_scale: gl.getUniformLocation(prog, 'u_scale'),
       u_tint: gl.getUniformLocation(prog, 'u_tint'),
       u_tintMix: gl.getUniformLocation(prog, 'u_tintMix')
     };
@@ -2513,6 +2743,12 @@ export class PaperShaderEngine {
       gl.uniform1f(rec.u_angle, inst.angle);
       gl.uniform1f(rec.u_tilt, inst.tilt);
       gl.uniform1f(rec.u_intensity, inst.intensity);
+      if (rec.u_pointer) {
+        const ptr = inst.pointer || [0.5, 0.5, 0.0];
+        gl.uniform3f(rec.u_pointer, ptr[0] ?? 0.5, ptr[1] ?? 0.5, ptr[2] ?? 0.0);
+      }
+      if (rec.u_speed) gl.uniform1f(rec.u_speed, inst.speed ?? 1);
+      if (rec.u_scale) gl.uniform1f(rec.u_scale, inst.scale ?? 1);
       if (rec.u_tint) gl.uniform3f(rec.u_tint, inst.tintRgb[0], inst.tintRgb[1], inst.tintRgb[2]);
       if (rec.u_tintMix) gl.uniform1f(rec.u_tintMix, inst.tintMix);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
