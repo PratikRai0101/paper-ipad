@@ -178,6 +178,17 @@ Apple Pencil 2 / Touch / Wi-Fi LAN
 | Offline canvas engine | `WKWebView` + `WKURLSchemeHandler` (`paper-app://`), vanilla ES modules, zero npm packages |
 | Storage | Local files in `Documents/PaperProjects/<Project>/` (`index.html`, `project.paper.json`, `thumbnail.jpg`) |
 
+## Documentation
+
+This is an independent, zero-dependency implementation. It matches Paper Desktop's public MCP contract and domain concepts, not Paper's private source tree or runtime stack.
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — layer diagram, source-file map, data flows, module boundaries, and recipes for extending the app (for example, [adding an MCP tool](docs/ARCHITECTURE.md#add-or-change-an-mcp-tool))
+- [docs/PARITY.md](docs/PARITY.md) — all 49 canonical MCP tools + 5 legacy aliases mapped to their implementation, with deliberate platform differences
+- [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) — zero-dependency rules, formatting, security/undo invariants, test matrix and PR checklist
+- [TESTING.md](TESTING.md) — physical iPad and Apple Pencil 2 walkthrough
+
+`tests/docs.test.mjs` runs in CI and fails if a source file is missing from the architecture map or a canonical/legacy tool is missing from the parity matrix.
+
 ## Build and run
 
 ### Requirements
@@ -207,8 +218,8 @@ python3 -m http.server 8080 --directory WebEngine
 CI runs all of these suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-26`):
 
 ```bash
-# Codegen, sanitizer, shader catalog, MCP registry, vector, filter, and token unit tests
-node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs tests/roadmap-core.test.mjs tests/roadmap-effects.test.mjs
+# Codegen, sanitizer, shader catalog, MCP registry, vector, filter, token and docs guard tests
+node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs tests/roadmap-core.test.mjs tests/roadmap-effects.test.mjs tests/docs.test.mjs
 
 # End-to-end save, rename, agent-edit, shader, and SVG flows in headless Chrome
 node --test tests/project-flow.test.mjs

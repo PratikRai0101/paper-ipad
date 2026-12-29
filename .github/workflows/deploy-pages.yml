@@ -32,7 +32,7 @@ jobs:
             node --check "$f"
           done
           bash -n scripts/test-mcp-push.sh
-          node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs tests/roadmap-core.test.mjs tests/roadmap-effects.test.mjs
+          node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs tests/roadmap-core.test.mjs tests/roadmap-effects.test.mjs tests/docs.test.mjs
       - name: Run save, rename, agent-edit, shader & SVG tests in Chrome
         run: node --test tests/project-flow.test.mjs
       - name: Run inspector, token, paste, gesture & export tests in Chrome
