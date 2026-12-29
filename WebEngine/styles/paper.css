@@ -138,6 +138,8 @@ button, input, select { font-family: inherit; }
 .p-mini-btn.dark-close:hover { background: rgba(255, 255, 255, 0.09); color: #FFF; }
 
 .p-btn-primary {
+  white-space: nowrap;
+  flex-shrink: 0;
   height: 30px;
   padding: 0 13px;
   border: none;
@@ -151,6 +153,8 @@ button, input, select { font-family: inherit; }
 .p-btn-primary:hover { background: var(--paper-blue-text); }
 
 .p-btn-secondary {
+  white-space: nowrap;
+  flex-shrink: 0;
   height: 30px;
   padding: 0 12px;
   border-radius: 7px;
@@ -165,6 +169,8 @@ button, input, select { font-family: inherit; }
 .p-btn-secondary:hover { border-color: var(--paper-blue-fill); }
 
 .p-btn-ghost {
+  white-space: nowrap;
+  flex-shrink: 0;
   height: 30px;
   padding: 0 10px;
   border: none;
@@ -374,9 +380,25 @@ button, input, select { font-family: inherit; }
   justify-content: space-between;
   gap: 16px;
 }
+.home-header > div:first-child { flex: 1 1 auto; min-width: 0; }
 .home-header h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.025em; color: var(--c-ink); }
 .home-sub { font-size: 12.5px; color: var(--c-ink-2); margin-top: 3px; }
-.home-actions { display: flex; align-items: center; gap: 8px; }
+.home-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.home-actions button {
+  flex-shrink: 0;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
 
 .projects-grid {
   display: grid;

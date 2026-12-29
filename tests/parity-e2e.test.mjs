@@ -996,3 +996,31 @@ flow('web startup applies ?project, ?page and ?node links', async (p) => {
     ['Alpha', 'page3', 'ab3']
   );
 }, { native: false });
+
+flow('home header actions stay on one line on every tab', async (p) => {
+  await p.click('#btnGoHome');
+  await p.waitFor(() => !document.getElementById('projectsHome').classList.contains('hidden'));
+  await p.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 2, mobile: true });
+  const measure = () => p.run(() => ['btnHomeGuide', 'btnHomeMcp', 'btnNewFile'].map((id) => {
+    const el = document.getElementById(id);
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    return {
+      id, lines: Math.round(r.height / parseFloat(cs.lineHeight || '16')),
+      top: Math.round(r.top), height: Math.round(r.height), width: Math.round(r.width),
+      nowrap: cs.whiteSpace === 'nowrap',
+      scrolls: el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1
+    };
+  }));
+  const recents = await measure();
+  await p.click('[data-hnav="shaders"]');
+  await p.waitFor(() => document.querySelectorAll('#homeShadersGrid .project-card').length === 31);
+  const shaders = await measure();
+  assert.deepEqual(shaders.map((b) => [b.top, b.height, b.nowrap, b.scrolls]), recents.map((b) => [b.top, b.height, b.nowrap, b.scrolls]));
+  for (const button of [...recents, ...shaders]) {
+    assert.equal(button.nowrap, true, `${button.id} should not wrap`);
+    assert.equal(button.scrolls, false, `${button.id} should fit on one line`);
+    assert.equal(button.height, 30, `${button.id} height`);
+  }
+  await p.send('Emulation.clearDeviceMetricsOverride');
+});
