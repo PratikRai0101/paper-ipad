@@ -245,7 +245,7 @@ test('ParticleSystem renders as a shader tag and its guide documents intensity, 
   assert.ok(guide);
   assert.equal(guide.topic, 'components/shaders/ParticleSystem');
   assert.equal(guide.shader.id, 'particle-system');
-  assert.deepEqual(guide.shader.defaults, { angle: 120, tilt: 54 });
+  assert.deepEqual(guide.shader.defaults, { angle: 120, tilt: 54, speed: 1, intensity: 0.72, scale: 1 });
   for (const prop of ['angle', 'tilt', 'speed', 'intensity', 'scale', 'tintHex']) {
     assert.ok(guide.props[prop], `ParticleSystem guide missing prop ${prop}`);
     assert.ok(guide.content.includes(prop), `ParticleSystem guide content missing ${prop}`);
@@ -1606,13 +1606,15 @@ test('srcset keeps safe candidates, data images included, and refuses scripts', 
 test('shader tags and guides use the defaults of their own shader', () => {
   const names = Object.fromEntries(Object.entries(SHADER_TAGS).map(([tag, id]) => [id, tag]));
   for (const { id, defaults } of SHADER_CATALOG) {
-    const expected = { angle: defaults.angle, tilt: Math.round(defaults.tilt * 100) };
+    const { angle, tilt, speed, intensity, scale } = defaults;
+    const expected = { angle, tilt: Math.round(tilt * 100), speed, intensity, scale };
     const html = htmlOf(`<${names[id]} />`);
     assert.match(html, new RegExp(`data-shader-angle="${expected.angle}"`), id);
     assert.match(html, new RegExp(`data-shader-tilt="${expected.tilt}"`), id);
     const guide = getGuide(`components/shaders/${names[id]}`);
     assert.deepEqual(guide.shader.defaults, expected, id);
     assert.equal(guide.props.angle.default, expected.angle);
+    assert.equal(guide.props.speed.default, expected.speed);
   }
   assert.match(htmlOf('<Voronoi />'), /data-shader-angle="45"[^>]*data-shader-tilt="55"/);
 });

@@ -204,7 +204,7 @@ python3 -m http.server 8080 --directory WebEngine
 
 ## Tests
 
-CI runs all of these suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-15`):
+CI runs all of these suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-26`):
 
 ```bash
 # Codegen, sanitizer, shader catalog, MCP registry, vector, filter, and token unit tests

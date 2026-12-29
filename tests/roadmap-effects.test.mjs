@@ -7,7 +7,9 @@ import {
   parseFilterCss,
   buildFilterCss,
   filterToTailwind,
-  applyFiltersToElement
+  applyFiltersToElement,
+  isTailwindFilter,
+  withBackdropBlur
 } from '../WebEngine/src/filters.js';
 
 import {
@@ -15,11 +17,15 @@ import {
   oklchToHex,
   isDerivedTokenExpr,
   validateTokenExpr,
+  tokenSafetyProblem,
   generateOklchScale,
   buildDerivedScaleTokens
 } from '../WebEngine/src/tokens-expr.js';
 
-import { rgbToOklch } from '../WebEngine/src/codegen.js';
+import { rgbToOklch, serializeCode } from '../WebEngine/src/codegen.js';
+import { PaperDocument } from '../WebEngine/src/document.js';
+import { tokenProblem } from '../WebEngine/src/mcp-adapter.js';
+import { shaderDefaults } from '../WebEngine/src/shaders/gl-engine.js';
 
 import { REMIX_THEMES, applyRemixThemeToClone, pickRemixThemes } from '../WebEngine/src/remix.js';
 
@@ -718,4 +724,95 @@ test('remix: works on minimal mock nodes, handles theme ids, and preserves displ
   assert.doesNotThrow(() => applyRemixThemeToClone(null, REMIX_THEMES[0]));
   assert.doesNotThrow(() => applyRemixThemeToClone(makeEl('div'), { id: 'missing' }));
   assert.doesNotThrow(() => applyRemixThemeToClone(makeEl('div'), null));
+});
+
+/* ------------------------------------------------------------------ */
+/* Audit regressions                                                   */
+/* ------------------------------------------------------------------ */
+
+/** Runs `fn` with a browser global replaced, then puts it back */
+function withGlobal(name, value, fn) {
+  const previous = globalThis[name];
+  globalThis[name] = value;
+  try { return fn(); } finally {
+    if (previous === undefined) delete globalThis[name]; else globalThis[name] = previous;
+  }
+}
+
+test('tokens: unsafe values are rejected by every way in, even where the browser would accept them', () => {
+  const unsafe = [
+    'var(--missing, url(http://127.0.0.1:9/x.png))',
+    'var(--x, \\75rl(http://127.0.0.1:9/x.png))',
+    'red; background-image: url(http://127.0.0.1:9/x.png)',
+    'var(--x, image-set("http://127.0.0.1:9/x.png" 1x))',
+    'red/**/',
+    'red}',
+    '<b>',
+    'expression(alert(1))',
+    'red\u0000'
+  ];
+  withGlobal('CSS', { supports: () => true }, () => {
+    for (const value of unsafe) {
+      const label = JSON.stringify(value);
+      assert.ok(tokenSafetyProblem(value), label);
+      assert.ok(tokenProblem({ name: 'x', cssVar: '--color-x', type: 'color', value }), `MCP ${label}`);
+      const doc = new PaperDocument();
+      const before = doc.tokens.length;
+      assert.throws(() => doc.createTokens([{ name: 'color-x', type: 'color', value }]), /Invalid token value/, `create ${label}`);
+      assert.equal(doc.tokens.length, before);
+      doc.createTokens([{ name: 'color-x', type: 'color', value: '#123456' }]);
+      assert.throws(() => doc.setTokens([{ name: 'color-x', value }]), /Invalid token value/, `set ${label}`);
+      const token = doc.tokens.find((t) => t.name === 'color-x');
+      assert.equal(token.value, '#123456');
+
+      token.value = value; // As if it had come from an older build
+      for (const css of [doc.toTokensCss(), doc.toCssVars(), JSON.stringify(doc.getCssVarsMap())]) assert.ok(!css.includes('--color-x'), `CSS ${label}`);
+      const saved = { ...doc.toJSON(), tokens: [{ name: 'color-x', cssVar: '--color-x', group: 'Colors', type: 'color', value }] };
+      assert.ok(!PaperDocument.fromJSON(saved).tokens.some((t) => t.name === 'color-x'), `load ${label}`);
+    }
+    for (const value of ['#fff', 'var(--color-x, red)', 'rgb(1 2 3 / 50%)', '"Inter", sans-serif']) assert.equal(tokenSafetyProblem(value), null, value);
+  });
+});
+
+test('tokens: a ramp of a token with a readable name still gets valid CSS variables', () => {
+  for (const base of ['--color-brand', 'Brand Blue / 2', 'Größe!', '']) {
+    for (const { cssVar } of buildDerivedScaleTokens(base, '#007FFF')) assert.match(cssVar, /^--[\w-]+$/, base);
+  }
+  assert.equal(buildDerivedScaleTokens('Brand Blue', '#007FFF')[0].cssVar, '--Brand-Blue-50');
+});
+
+test('filters: Tailwind export writes a list it has no utilities for as an arbitrary property', () => {
+  const classes = (filter, backdropFilter = 'none') => {
+    const cs = { display: 'block', filter, backdropFilter, backgroundColor: 'rgba(0, 0, 0, 0)', color: 'rgb(0, 0, 0)' };
+    const el = {
+      tagName: 'IMG', dataset: { label: 'Photo' }, className: '', classList: { contains: () => false }, childNodes: [], children: [], attributes: [],
+      offsetWidth: 10, offsetHeight: 10, style: Object.assign([], { getPropertyValue: () => '' }),
+      getAttribute: () => null, hasAttribute: () => false, querySelectorAll: () => [], querySelector: () => null, matches: () => false, closest: () => null
+    };
+    return withGlobal('getComputedStyle', () => cs, () => serializeCode(el, 'tailwind'));
+  };
+  const mixed = classes('brightness(1.1) invert(1)', 'blur(12px) saturate(1.8)');
+  assert.ok(mixed.includes('[filter:brightness(1.1)_invert(1)]'), mixed);
+  assert.ok(mixed.includes('[backdrop-filter:blur(12px)_saturate(1.8)]'), mixed);
+  assert.doesNotMatch(mixed, /\bbrightness-110\b|backdrop-blur/, 'not half of it as utilities');
+  const plain = classes('brightness(1.1)', 'blur(12px)');
+  assert.ok(plain.includes('brightness-110') && plain.includes('backdrop-blur-md'), plain);
+  for (const value of ['grayscale(1)', 'opacity(0.5)', 'drop-shadow(0 1px 2px red)', 'url(#f)']) assert.equal(isTailwindFilter(value), false, value);
+});
+
+test('filters: adjustments keep the functions a stylesheet or the layer defines and they cannot edit', () => {
+  assert.equal(withBackdropBlur('saturate(1.8) blur(4px) brightness(0.9)', 12), 'saturate(1.8) blur(12px) brightness(0.9)');
+  assert.equal(withBackdropBlur('saturate(1.8) blur(4px)', 0), 'saturate(1.8)');
+  assert.equal(withBackdropBlur('', 6), 'blur(6px)');
+
+  withGlobal('getComputedStyle', () => ({ filter: 'drop-shadow(0 1px 2px red) invert(1) brightness(1.5)', backdropFilter: 'saturate(1.8)' }), () => {
+    const el = { style: {}, dataset: {} };
+    applyFiltersToElement(el, { ...FILTER_DEFAULTS, contrast: 120, backdropBlur: 8 });
+    assert.equal(el.style.filter, 'drop-shadow(0 1px 2px red) invert(1) contrast(120%)');
+    assert.equal(el.style.backdropFilter, 'saturate(1.8) blur(8px)');
+  });
+});
+
+test('shaders: defaults cover every setting, and particles glow at 0.72', () => {
+  assert.deepEqual(shaderDefaults('particle-system'), { angle: 120, tilt: 54, speed: 1, intensity: 0.72, scale: 1 });
 });

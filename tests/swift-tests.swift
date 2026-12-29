@@ -392,7 +392,7 @@ func runHomeResourceTests() {
         save([
             "page1": """
             <STYLE type="text/css">.hidden{color:red}</STYLE><script>if (a < b) { track("<p>secret</p>") }</script><!-- a > note -->
-            <div data-rule="x > y" title='leak'><h1>Checkout\n  now</h1><span>Tom &amp; Jerry&nbsp;&lt;3 &amp;lt; 5 < 6 café</span></div>
+            <div class="ab-label">Cart</div><div data-rule="x > y" title='leak'><h1>Checkout\n  now</h1><span>Tom &amp; Jerry&nbsp;&lt;3 &amp;lt; 5 < 6 café</span></div>
             """,
             "page2": second
         ])
@@ -406,7 +406,7 @@ func runHomeResourceTests() {
         expect(rows[file]?["parentId"] as? String == inner && rows[file]?["folderName"] as? String == "Shop", "File fields are missing")
         expect(rows[file]?["previewHtml"] as? String == second && rows[file]?["thumbnail"] == nil, "The active page must be the preview")
         let text = rows[file]?["searchText"] as? String
-        expect(text == "Checkout now Tom & Jerry <3 &lt; 5 < 6 café Total", "Unexpected searchText: \(text ?? "nil")")
+        expect(text == "Cart Checkout now Tom & Jerry <3 &lt; 5 < 6 café Total", "Unexpected searchText: \(text ?? "nil")")
         expect(rows[old]?["searchText"] as? String == "", "A blank file has empty searchText")
 
         store.saveThumbnail(projectName: "Shop", jpegData: Data([1, 2, 3]))
@@ -417,6 +417,17 @@ func runHomeResourceTests() {
         save(["page1": String(repeating: "<b>é&amp;</b>", count: 3000)])
         let long = home(store)[file]?["searchText"] as? String ?? ""
         expect(long.count == 2000 && long.hasPrefix("é& é&"), "An edit must update searchText, capped at 2000, got \(long.count)")
+    }
+
+    // 3. Folder names are cut at 120 characters, as Home does
+    withTemporaryStore { store, _, _ in
+        let long = String(repeating: "n", count: 300)
+        let folder = ok(store.createFolderJSON(name: long, parentId: nil), "long folder name")
+        expect((folder["name"] as? String)?.count == 120, "A new folder name must be cut at 120")
+        let id = folder["id"] as! String
+        _ = ok(store.renameResourceJSON(resourceId: id, name: "Short"), "rename folder")
+        let renamed = ok(store.renameResourceJSON(resourceId: id, name: long), "rename folder")
+        expect((renamed["name"] as? String)?.count == 120, "A renamed folder must be cut at 120")
     }
 
     print("✓ ProjectStore home tests passed (tags, folders, archive, previews, search text)")

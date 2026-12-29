@@ -607,3 +607,207 @@ flow('on the iPad, Home shows what native sends and asks it for every change', a
   await sleep(50);
   assert.equal(await p.run(() => window.__host.log.some((m) => m.type === 'openProject')), false, 'none of this opens the project');
 });
+
+// ─── 9. Audit regressions ────────────────────────────────────────────────────
+
+const UNSAFE_TOKENS = ['var(--missing, url(http://127.0.0.1:9/x.png))', 'var(--x, \\75rl(http://127.0.0.1:9/x.png))', 'red; background-image: url(http://127.0.0.1:9/x.png)'];
+
+flow('unsafe token values are neither restored nor accepted, and swatches only name their variable', async (p) => {
+  const state = await p.run((values) => {
+    const { scene } = window.__paperApp;
+    const restored = scene.tokens.map((t) => t.cssVar);
+    const accepted = values.map((v) => scene.setTokenValue('--color-ok', v));
+    return { restored, accepted, value: scene.tokens.find((t) => t.cssVar === '--color-ok').value, supported: CSS.supports('color', values[0]) };
+  }, UNSAFE_TOKENS);
+  assert.deepEqual(state, { restored: ['--color-ok'], accepted: [false, false, false], value: '#123456', supported: true });
+  const swatches = await p.run(() => [...document.querySelectorAll('#colorTokenDropdown .td-sw')].map((el) => el.getAttribute('style')));
+  assert.deepEqual(swatches, ['background:var(--color-ok)']);
+}, {
+  extra: {
+    tokens: [{ cssVar: '--color-ok', group: 'Colors', name: 'color-ok', value: '#123456', type: 'color' },
+      ...UNSAFE_TOKENS.map((value, i) => ({ cssVar: `--color-bad-${i}`, group: 'Colors', name: `color-bad-${i}`, value, type: 'color' }))]
+  }
+});
+
+test('renaming in the web preview moves the project with its folder and tags, and never over another one', { timeout: 60000 }, async () => {
+  const p = await browser.open({ native: false });
+  try {
+    await p.run((alpha, beta) => {
+      localStorage.setItem('paperpad.project:alpha', alpha);
+      localStorage.setItem('paperpad.project:beta', beta);
+    }, projectJSON(), projectJSON().replace('"name":"Alpha"', '"name":"Beta"'));
+    await p.run(() => document.getElementById('btnGoHome').click());
+    await p.waitFor(() => document.querySelectorAll('#savedProjectsGrid .card-tools').length >= 2);
+    const id = await p.run(() => [...document.querySelectorAll('#savedProjectsGrid .project-card')].find((c) => c.querySelector('strong').textContent === 'Alpha').querySelector('[data-resource-id]').dataset.resourceId);
+    await p.click(`#savedProjectsGrid [data-resource-id="${id}"] [data-add-tag]`);
+    await p.type('Garden');
+    await p.press('Enter');
+    await p.click(`#savedProjectsGrid .project-card:has([data-resource-id="${id}"]) strong`);
+    await p.waitFor(() => window.__paperApp._lastSavedDocName === 'Alpha');
+    const rename = async (name) => {
+      await p.run((n) => {
+        const el = document.getElementById('docName');
+        el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        el.click();
+        el.focus();
+        el.textContent = n;
+        el.blur();
+      }, name);
+      return p.run(() => ({
+        keys: Object.keys(localStorage).filter((k) => /^paperpad\.project:(alpha|beta|gamma)$/.test(k)).sort(),
+        items: JSON.parse(localStorage.getItem('paperpad.homeMeta')).items, current: window.__paperApp._lastSavedDocName
+      }));
+    };
+    const taken = await rename('Beta');
+    assert.deepEqual([taken.keys, taken.current], [['paperpad.project:alpha', 'paperpad.project:beta'], 'Alpha']);
+    const moved = await rename('Gamma');
+    assert.deepEqual([moved.keys, moved.current], [['paperpad.project:beta', 'paperpad.project:gamma'], 'Gamma']);
+    assert.deepEqual(moved.items.gamma.tags, ['garden']);
+    assert.equal(moved.items.alpha, undefined);
+    assert.deepEqual(p.errors, []);
+  } finally {
+    await browser.closePage(p);
+  }
+});
+
+flow('the pen stays under the pointer in a rotated and scaled artboard, while drawing and editing', async (p) => {
+  await p.run(() => {
+    const board = document.querySelector('[data-node-id="ab"]');
+    board.style.rotate = '25deg';
+    board.style.transform = 'scale(0.8)';
+  });
+  await press(p, { key: 'p' });
+  const r = await rect(p, '[data-node-id="ab"]');
+  const [cx, cy] = [r.left + r.width / 2, r.top + r.height / 2];
+  const points = [[cx - 60, cy + 10], [cx + 50, cy - 20], [cx + 20, cy + 70]];
+  for (const point of points) await tap(p, ...point);
+  await p.press('Enter');
+  // Chrome's own mapping, not the one under test
+  const onScreen = () => p.run(() => {
+    const path = document.querySelector('[data-node-id="ab"] svg[data-vector] path');
+    const matrix = path.getScreenCTM();
+    return path.getAttribute('d').match(/-?[\d.]+[ ,]+-?[\d.]+/g).map((pair) => {
+      const [x, y] = pair.split(/[ ,]+/).map(Number);
+      const at = new DOMPoint(x, y).matrixTransform(matrix);
+      return [at.x, at.y];
+    });
+  });
+  const near = ([x, y], [u, v], what) => assert.ok(Math.hypot(x - u, y - v) < 2, `${what}: ${x}, ${y} instead of ${u}, ${v}`);
+  const drawn = await onScreen();
+  assert.equal(drawn.length, 3);
+  drawn.forEach((at, i) => near(at, points[i], `anchor ${i}`));
+
+  await tap(p, cx - 5, cy - 5); // On the first segment
+  const handle = await p.waitFor(() => {
+    const b = document.querySelector('[data-pen-anchor="2"]')?.getBoundingClientRect();
+    return b && [b.left + b.width / 2, b.top + b.height / 2];
+  });
+  near(handle, points[2], 'edit anchor');
+  await drag(p, ...points[2], cx - 20, cy + 60);
+  near((await onScreen())[2], [cx - 20, cy + 60], 'dragged anchor');
+}, { inner: '' });
+
+flow('the pen only picks up a path on its line, and an empty tap leaves it', async (p) => {
+  const r = await rect(p, '[data-node-id="ab"]');
+  const at = (x, y) => [r.left + x, r.top + y];
+  const mode = () => p.run(() => window.__paperApp.tools.pen?.mode ?? null);
+  await press(p, { key: 'p' });
+  for (const point of [at(60, 100), at(260, 100), at(260, 300)]) await tap(p, ...point);
+  await p.press('Enter');
+  assert.equal(await mode(), null);
+  await tap(p, ...at(160, 104));
+  assert.equal(await mode(), 'edit', 'close to the line');
+  await tap(p, ...at(120, 240));
+  assert.equal(await mode(), null, 'inside the box but far from the line');
+  await tap(p, ...at(120, 240));
+  assert.equal(await mode(), 'draw', 'the next tap starts a new path');
+}, { inner: '' });
+
+flow('adjustments and blur keep the filter functions a stylesheet gives a layer', async (p) => {
+  await select(p, 'sheet');
+  await enter(p, 'inpFilterContrast', '140');
+  await enter(p, 'inpBackdropBlur', '12');
+  const css = await p.run(() => {
+    const { filter, backdropFilter } = getComputedStyle(document.querySelector('[data-node-id="sheet"]'));
+    return { filter, backdropFilter };
+  });
+  assert.match(css.filter, /drop-shadow\(.*invert\(1\).*contrast\(1\.4\)/);
+  assert.equal(css.backdropFilter, 'saturate(1.8) blur(12px)');
+  await enter(p, 'inpBackdropBlur', '0');
+  assert.equal(await p.run(() => getComputedStyle(document.querySelector('[data-node-id="sheet"]')).backdropFilter), 'saturate(1.8)');
+}, { inner: '<style>.fx{filter:drop-shadow(0 1px 2px red) invert(1);backdrop-filter:saturate(1.8) blur(4px)}</style><div class="fx" data-node-id="sheet" data-label="Sheet" style="width:80px;height:80px"></div>' });
+
+flow('a grid item from the first line to the last shows how many tracks it covers', async (p) => {
+  const spans = [];
+  for (const id of ['all', 'most', 'one']) {
+    await select(p, id);
+    spans.push([await value(p, 'inpGridColSpan'), await value(p, 'inpGridRowSpan')]);
+  }
+  assert.deepEqual(spans, [['4', '1'], ['2', '1'], ['1', '1']]);
+}, { inner: '<div data-node-id="g" style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr));width:300px"><i data-node-id="all" style="grid-column:1 / -1">a</i><i data-node-id="most" style="grid-column:2 / -2">b</i><i data-node-id="one">c</i></div>' });
+
+flow('a ParticleSystem without its own intensity glows at the shader default', async (p) => {
+  assert.equal(await p.run(() => window.__paperApp.shaderEngine.instances.get(document.querySelector('[data-node-id="fx"] canvas')).intensity), 0.72);
+}, { inner: '<div data-node-id="fx" data-shader="particle-system" style="width:200px;height:200px"><canvas class="paper-gl-canvas"></canvas></div>' });
+
+flow('reopening the Shader Kit gives four canvases their own context again', async (p) => {
+  const counts = () => p.run(() => {
+    const all = [...window.__paperApp.shaderEngine.instances.values()].filter((i) => i.gl);
+    return { own: all.filter((i) => !i.shared).length, shared: all.filter((i) => i.shared).length };
+  });
+  for (let i = 0; i < 2; i += 1) {
+    await p.run(() => window.__paperApp.scene.seedShaderKitPage());
+    assert.deepEqual(await counts(), { own: 4, shared: 28 });
+  }
+});
+
+flow('a duplicated or remixed form keeps its labels on its own fields', async (p) => {
+  await select(p, 'ab');
+  await p.click('#btnSelRemix');
+  await p.run(() => {
+    const { scene } = window.__paperApp;
+    scene.select(document.querySelector('[data-node-id="ab"]'));
+    scene.duplicateSelected();
+  });
+  const boards = await p.run(() => [...document.querySelectorAll('#canvasWorld .paper-artboard')].map((board) => {
+    const input = board.querySelector('input');
+    return { id: input.id, own: board.querySelector('label').control === input, described: board.contains(document.getElementById(input.getAttribute('aria-describedby'))) };
+  }));
+  assert.equal(boards.length, 5);
+  assert.equal(new Set(boards.map((b) => b.id)).size, 5, 'ids are unique');
+  for (const { own, described } of boards) assert.ok(own && described);
+}, { inner: '<div data-node-id="form"><label data-node-id="l" for="mail">Mail</label><input data-node-id="i" id="mail" aria-describedby="hint"><p data-node-id="h" id="hint">Work address</p></div>' });
+
+flow('particles let go of the pointer when a menu opens over them', async (p) => {
+  const strength = await p.run(() => {
+    const app = window.__paperApp;
+    const { left, top, width, height } = document.querySelector('[data-node-id="fx"]').getBoundingClientRect();
+    const seen = [];
+    const original = app.shaderEngine.setPointer;
+    app.shaderEngine.setPointer = function setPointer(canvas, ...args) { seen.push(args[2]); return original.call(this, canvas, ...args); };
+    app.tools.handleHover(left + width / 2, top + height / 2, 0, 90, 0, 'moved');
+    document.getElementById('drillPopover').classList.remove('hidden');
+    app.tools.handleHover(left + width / 2, top + height / 2, 0, 90, 0, 'moved');
+    return seen;
+  });
+  assert.deepEqual([strength[0], strength.at(-1)], [1, 0]);
+}, { inner: '<div data-node-id="fx" data-shader="particle-system" style="width:200px;height:200px"><canvas class="paper-gl-canvas"></canvas></div>' });
+
+test('Home search finds artboard names, and a long heading is cut with an ellipsis', { timeout: 60000 }, async () => {
+  const p = await browser.open({ native: false });
+  try {
+    await p.run((alpha) => localStorage.setItem('paperpad.project:alpha', alpha), projectJSON().replace('>Card</div>', '>Quokka table</div>'));
+    await p.run(() => document.getElementById('btnGoHome').click());
+    await p.waitFor(() => document.querySelectorAll('#savedProjectsGrid .card-tools').length >= 1);
+    await enter(p, 'inpHomeSearch', 'quokka');
+    assert.deepEqual(await cards(p, 'savedProjectsGrid'), ['Alpha']);
+    const heading = await p.run(() => {
+      const h1 = document.querySelector('.home-header h1');
+      h1.textContent = 'W'.repeat(400);
+      return { cut: h1.scrollWidth > h1.clientWidth, overflow: getComputedStyle(h1).textOverflow, page: document.documentElement.scrollWidth <= innerWidth };
+    });
+    assert.deepEqual(heading, { cut: true, overflow: 'ellipsis', page: true });
+  } finally {
+    await browser.closePage(p);
+  }
+});
