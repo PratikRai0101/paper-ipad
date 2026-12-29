@@ -6,6 +6,7 @@
  * - Live MCP HTML artboard ingestion (Napkin-style plain .html files)
  */
 
+import { buildDerivedScaleTokens, isDerivedTokenExpr, validateTokenExpr } from './tokens-expr.js';
 import { SHADER_CATALOG } from './shaders/gl-engine.js';
 import { escapeHtml, isSafeSrcset, isSafeUrl } from './codegen.js';
 
@@ -272,6 +273,8 @@ export class PaperScene {
     const value = String(rawValue ?? '').trim();
     const property = { color: 'color', radius: 'border-radius', spacing: 'padding', fontSize: 'font-size', letterSpacing: 'letter-spacing' }[token?.type];
     if (!property || !value || !CSS.supports(property, value)) return false;
+    // calc() and color-mix() may use other tokens. The browser accepts any var() here, so look inside for mistakes it would only show as a blank.
+    if (isDerivedTokenExpr(value) && (validateTokenExpr(token.type, value) || this.#dependsOn(value, cssVar))) return false;
     if (token.value === value) return true;
     this.snapshot();
     token.value = value;
@@ -284,6 +287,33 @@ export class PaperScene {
     this.applyTokenVars();
     this.onChange('tokens');
     return true;
+  }
+
+  /** Whether a value uses a CSS variable, directly or through other tokens. A token that depends on itself has no value at all. */
+  #dependsOn(value, cssVar, seen = new Set()) {
+    return [...String(value).matchAll(/var\(\s*(--[\w-]+)/g)].some(([, name]) => {
+      if (name === cssVar) return true;
+      if (seen.has(name)) return false;
+      seen.add(name);
+      const next = this.tokens.find((t) => t.cssVar === name);
+      return Boolean(next) && this.#dependsOn(next.value, cssVar, seen);
+    });
+  }
+
+  /** Adds the shades of a color token right after it, skipping names already in use. Returns how many were added. */
+  addTokenRamp(cssVar, baseHex) {
+    const at = this.tokens.findIndex((t) => t.cssVar === cssVar);
+    if (at < 0) return 0;
+    const taken = new Set(this.tokens.flatMap((t) => [t.name.toLowerCase(), t.cssVar.toLowerCase()]));
+    const shades = buildDerivedScaleTokens(this.tokens[at].name, baseHex)
+      .filter((t) => !taken.has(t.name.toLowerCase()))
+      .map((t) => ({ ...t, group: this.tokens[at].group }));
+    if (!shades.length) return 0;
+    this.snapshot();
+    this.tokens.splice(at + 1, 0, ...shades);
+    this.applyTokenVars();
+    this.onChange('tokens');
+    return shades.length;
   }
 
   /** Renames a token. Its CSS variable stays, so layers already using it stay linked. False when the name is empty or taken. */

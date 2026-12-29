@@ -31,7 +31,21 @@
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L13 5V11L8 13.8L3 11V5L8 2.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /><path d="M8 8V13.8M8 8L13 5M8 8L3 5" stroke="currentColor" stroke-width="1.15" /></svg>
           <span>Shader Kit</span>
         </button>
+        <button class="home-nav-item" data-hnav="archive">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.4 3H13.6V6H2.4V3ZM3.4 6V13H12.6V6M6.4 8.6H9.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          <span>Archive</span>
+        </button>
       </nav>
+      <div class="home-folders">
+        <div class="home-folders-head">
+          <button class="home-folders-toggle" id="btnToggleFolders" aria-expanded="true" aria-controls="homeFoldersList">
+            <svg width="9" height="9" viewBox="0 0 10 10" fill="none"><path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            <span>Folders</span>
+          </button>
+          <button class="p-text-btn" id="btnNewHomeFolder">+ Folder</button>
+        </div>
+        <div class="home-folders-list" id="homeFoldersList"></div>
+      </div>
       <div class="home-foot">
         <button class="home-profile-btn" id="btnHomeProfile" aria-label="Account &amp; Links">
           <img class="avatar-img" src="./assets/avatar.jpg" alt="Pratik Rai" />
@@ -76,6 +90,12 @@
           <button class="p-btn-primary" id="btnNewFile">+ New file</button>
         </div>
       </div>
+
+      <div class="home-search" id="homeSearchRow">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.3" stroke="currentColor" stroke-width="1.4" /><path d="M10.3 10.3L13.4 13.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+        <input type="search" id="inpHomeSearch" placeholder="Search names, tags and text in your designs" aria-label="Search projects" autocapitalize="off" spellcheck="false" />
+      </div>
+      <p class="home-empty hidden" id="homeEmpty"></p>
 
       <div id="homeProjectsSection">
         <div class="home-section-label hidden" id="savedProjectsHead">Saved on this iPad</div>
@@ -127,6 +147,10 @@
       <div class="hidden" id="homeAllProjectsSection">
         <div class="home-section-label" id="allProjectsCountHead">Your Files</div>
         <div class="projects-grid" id="allProjectsGrid"></div>
+      </div>
+
+      <div class="hidden" id="homeArchiveSection">
+        <div class="projects-grid" id="archivedProjectsGrid"></div>
       </div>
 
       <!-- Dedicated Live 17-Shader Gallery View (shown when clicking "Shader Kit" in Home sidebar) -->
@@ -211,6 +235,19 @@
             <button class="p-mini-btn" id="btnCreateComponent" title="Create component from the selected layer" aria-label="Create component from the selected layer">+</button>
           </div>
         </div>
+        <div class="library-tabs">
+          <div class="p-seg-3" id="compLibraryTabs">
+            <button class="active" data-lib="local">Local</button>
+            <button data-lib="kit">UI Kit</button>
+            <button data-lib="icons">Icons</button>
+          </div>
+        </div>
+        <div class="kit-grid hidden" id="uiKitGrid"></div>
+        <div class="icon-panel hidden" id="iconPackPanel">
+          <input class="p-text-in" type="search" id="inpIconSearch" placeholder="Search icons" aria-label="Search icons" autocapitalize="off" spellcheck="false" />
+          <div class="pill-row" id="iconCategories"></div>
+          <div class="icon-grid" id="iconGrid"></div>
+        </div>
         <div class="comp-list" id="compList">
           <div class="user-comp-list" id="userCompList"></div>
           <button class="comp-item" data-insert-comp="plant-card">
@@ -269,6 +306,9 @@
       </button>
       <button class="rail-tool" data-tool="sketch" data-tip="Sketch — Draw Boxes &amp; Splits">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.4L12.2 8.4L9.7 13.2H6.3L3.8 8.4L8 2.4Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /><circle cx="8" cy="8.4" r="1.2" fill="currentColor" /></svg>
+      </button>
+      <button class="rail-tool" data-tool="pen" data-tip="Pen — Bézier Vector Path">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 13L4.3 7.6L9.4 3.6L12.4 6.6L8.4 11.7L3 13ZM3 13L6.9 9.1" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><circle cx="7.7" cy="8.3" r="1.1" stroke="currentColor" stroke-width="1.1" /><path d="M9.8 2.6L13.4 6.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
       </button>
       <button class="rail-tool" data-tool="text" data-tip="Text Layer">
         <span class="rail-aa">Aa</span>
@@ -424,6 +464,13 @@
         <button class="ms-btn" id="btnAlignTop">Align</button>
         <button class="ms-btn danger" id="btnMultiDelete">Delete</button>
         <button class="ms-close-btn" id="btnClearMulti" aria-label="Clear Selection">×</button>
+      </div>
+
+      <!-- Shown while the pen has a path in hand, so it can be finished without a keyboard -->
+      <div class="multi-select-bar pen-bar hidden" id="penBar">
+        <span class="ms-count" id="penBarLbl"></span>
+        <button class="ms-btn" id="btnPenCancel">Cancel</button>
+        <button class="ms-btn primary" id="btnPenDone">Done</button>
       </div>
 
       <!-- Export & Native iPadOS Share Sheet Popover -->
@@ -594,8 +641,20 @@
             </div>
 
             <!-- Flex Subsection with Exact 3x3 Alignment Matrix -->
-            <div class="sub-head"><span>Flex</span><span class="sec-sym">−</span></div>
-            <div class="flex-matrix-row">
+            <div class="sub-head">
+              <span>Children</span>
+              <div class="p-seg-2 mode-seg" id="layoutModeSeg">
+                <button data-lmode="flex">Flex</button>
+                <button data-lmode="grid">Grid</button>
+              </div>
+            </div>
+            <div class="grid-2 hidden" id="gridControls">
+              <label class="p-field"><span class="lbl">Cols</span><input type="number" id="inpGridCols" min="1" max="12" aria-label="Grid columns" /></label>
+              <label class="p-field"><span class="lbl">Rows</span><input type="text" id="inpGridRows" inputmode="numeric" placeholder="auto" aria-label="Grid rows, a number or auto" /></label>
+              <label class="p-field"><span class="lbl">Col gap</span><input type="number" id="inpGridColGap" min="0" max="96" aria-label="Column gap" /></label>
+              <label class="p-field"><span class="lbl">Row gap</span><input type="number" id="inpGridRowGap" min="0" max="96" aria-label="Row gap" /></label>
+            </div>
+            <div class="flex-matrix-row" id="flexControls">
               <div class="flex-dir-stack">
                 <div class="p-seg-2" id="flexDirSeg">
                   <button data-dir="row" title="Flex Row">→</button>
@@ -619,11 +678,30 @@
               <label class="p-field"><span class="lbl">PX</span><input type="number" id="inpPadX" min="0" max="96" /></label>
               <label class="p-field"><span class="lbl">PY</span><input type="number" id="inpPadY" min="0" max="96" /></label>
             </div>
+            <div class="hidden" id="gridItemControls">
+              <div class="sub-head"><span>Grid item</span></div>
+              <div class="grid-2">
+                <label class="p-field"><span class="lbl">Col span</span><input type="number" id="inpGridColSpan" min="1" max="12" aria-label="Column span" /></label>
+                <label class="p-field"><span class="lbl">Row span</span><input type="number" id="inpGridRowSpan" min="1" max="12" aria-label="Row span" /></label>
+              </div>
+            </div>
             <label class="clip-row">
               <input type="checkbox" id="inpClip" />
               <span>Clip content</span>
               <span class="kbd">⌥C</span>
             </label>
+          </section>
+
+          <!-- Vector Section (a drawing made with the pen) -->
+          <section class="insp-sec hidden" id="vectorSection">
+            <div class="insp-sec-head"><span>Vector</span><button class="p-text-btn" id="btnEditPath">Edit path</button></div>
+            <div class="grid-2">
+              <label class="p-field"><input type="color" class="swatch-in" id="inpVecStroke" aria-label="Stroke color" /><span class="fill-kind">Stroke</span></label>
+              <label class="p-field"><span class="lbl">Width</span><input type="number" id="inpVecWidth" min="0" max="64" step="0.5" aria-label="Stroke width" /></label>
+              <label class="p-field"><input type="color" class="swatch-in" id="inpVecFill" aria-label="Fill color" /><span class="fill-kind" id="lblVecFill">Fill</span></label>
+              <button class="p-text-btn vec-none" id="btnVecNoFill">None</button>
+            </div>
+            <label class="clip-row"><input type="checkbox" id="inpVecClosed" /><span>Close path</span></label>
           </section>
 
           <!-- Component Props Section (1:1 paper-ui-props.png) -->
@@ -784,6 +862,11 @@
               <span class="prop-lbl">Blur</span>
               <input type="range" class="p-slider" id="inpBlurSlider" min="0" max="32" value="0" />
               <label class="p-field narrow"><input type="number" id="inpBlur" min="0" max="48" value="0" /></label>
+            </div>
+            <div class="adjustments" id="adjustmentsPanel">
+              <div class="sub-head"><span>Adjustments</span></div>
+              <div class="pill-row" id="filterPresets"></div>
+              <div class="adj-grid" id="filterSliders"></div>
             </div>
           </section>
 

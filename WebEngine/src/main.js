@@ -5,10 +5,15 @@
  */
 
 import { PaperShaderEngine, SHADER_CATALOG, SHADER_TYPES } from './shaders/gl-engine.js';
-import { PaperScene, applyStyles, invalidStyles, renderCommentPin } from './scene.js';
-import { PencilTools } from './tools.js';
-import { cssColor, escapeHtml, extractSelectionColors, rgbToHex, roundedOr, serializeCode } from './codegen.js';
-import { INSTANCE, instanceProps, nodeSelector } from './components.js';
+import { PaperScene, applyStyles, invalidStyles, nextId, renderCommentPin } from './scene.js';
+import { PencilTools, canRemix } from './tools.js';
+import { cssColor, escapeHtml, extractSelectionColors, rgbToHex, roundedOr, serializeCode, splitTopLevel } from './codegen.js';
+import { INSTANCE, asArtboard, copyLayer, drawInstance, instanceProps, nodeSelector } from './components.js';
+import { FILTER_PRESETS, applyFiltersToElement, parseFilterCss } from './filters.js';
+import { ICON_PACK, UI_KIT_COMPONENTS, renderIconSvg, searchIcons } from './kits.js';
+import { applyRemixThemeToClone, pickRemixThemes } from './remix.js';
+import { isDerivedTokenExpr } from './tokens-expr.js';
+import { parseSvgPathToPoints, pointsToSvgPath } from './vector-pen.js';
 import { PaperDocument } from './document.js';
 import { rasterize } from './exporter.js';
 import { describeFill, fillLayers, formatShadow, gradientLayer, hexOf, keepAlpha, parseShadow, recolorFill, solidLayer } from './fills.js';
@@ -46,6 +51,59 @@ function alphaLabel(color) {
   return `${Math.round((alpha ? Number(alpha[1]) : 1) * 100)}%`;
 }
 
+/** A kit component as the document stores it. HTML has no self-closing <span />, it would swallow whatever follows. */
+const kitComponent = (kit) => ({
+  id: kit.id, name: kit.name, description: kit.desc,
+  jsx: kit.jsx.replace(/<(span|div)\b((?:=>|[^<>])*?)\s*\/>/g, '<$1$2></$1>')
+});
+
+/** The words on a page, for search */
+function layerText(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script, style, .ab-label').forEach((el) => el.remove());
+  const words = document.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const out = [];
+  while (words.nextNode()) if (words.currentNode.data.trim()) out.push(words.currentNode.data.trim());
+  return out.join(' ').replace(/\s+/g, ' ');
+}
+
+/** Adjustment sliders: field id, filter key, label, range and unit */
+const FILTER_SLIDERS = [
+  ['inpFilterBrightness', 'brightness', 'Brightness', 50, 150, '%'],
+  ['inpFilterContrast', 'contrast', 'Contrast', 50, 175, '%'],
+  ['inpFilterSaturate', 'saturate', 'Saturation', 0, 200, '%'],
+  ['inpFilterHue', 'hue', 'Hue', -180, 180, '°'],
+  ['inpFilterWarmth', 'warmth', 'Warmth', -100, 100, ''],
+  ['inpBackdropBlur', 'backdropBlur', 'Backdrop blur', 0, 32, 'px']
+];
+const WARMTH_HUE = 0.12; // Degrees of hue-rotate() per unit of warmth, as filters.js writes it
+
+/** A layer's adjustments. Cool tones alone are saved as a plain hue-rotate(), so the warmth it came from is kept on the layer. */
+function readFilters(el) {
+  const state = parseFilterCss(el.style.filter, el.style.backdropFilter || el.style.webkitBackdropFilter, el.dataset.filterSharpen);
+  const cool = Number(el.dataset.filterWarmth);
+  if (cool < 0 && !state.warmth && Math.abs(state.hue + cool * WARMTH_HUE) < 0.011) Object.assign(state, { hue: 0, warmth: cool });
+  return state;
+}
+
+function writeFilters(el, state) {
+  // The adjustments replace the whole filter list, so put back functions they have no control for
+  const other = splitTopLevel(el.style.filter, ' ').filter((fn) => /^(invert|grayscale|opacity)\(/.test(fn));
+  applyFiltersToElement(el, state);
+  if (other.length) el.style.filter = [...other, el.style.filter].filter(Boolean).join(' ');
+  if (state.warmth < 0) el.dataset.filterWarmth = state.warmth; else delete el.dataset.filterWarmth;
+  if (!Number(el.dataset.filterSharpen)) delete el.dataset.filterSharpen;
+}
+
+/** Number of tracks in a grid template, or null when the browser makes them as needed */
+function gridTracks(template) {
+  const repeat = template?.match(/^repeat\((\d+)/);
+  if (repeat) return Number(repeat[1]);
+  return !template || template === 'none' || template === 'auto' ? null : splitTopLevel(template, ' ').filter((t) => t.trim()).length;
+}
+const equalTracks = (n) => `repeat(${n}, minmax(0, 1fr))`;
+const clampInt = (v, min, max) => Math.min(max, Math.max(min, Math.round(v)));
+
 class PaperApp {
   constructor() {
     document.body.dataset.theme = 'light';
@@ -70,6 +128,8 @@ class PaperApp {
     this._renameWaiters = [];
     this._opening = null;
     this._pendingDeepLink = null;
+    this._remixSeed = 0;
+    this._home = { tab: 'recents', folder: null, query: '', resources: null };
     this.isNativeHost = Boolean(window.webkit?.messageHandlers?.paperNative);
     // Pages, components and comment threads live here. Layers live in the DOM and tokens in the scene; syncDocument() copies them over.
     this.document = new PaperDocument({ pages: DEFAULT_PAGES });
@@ -366,6 +426,7 @@ class PaperApp {
     try {
       localStorage.setItem('paperpad.lastProject', snap.stateJSON);
       localStorage.setItem(`paperpad.project:${projectKey(snap.name)}`, snap.stateJSON);
+      if (!this.isNativeHost) this.#editHomeMeta((meta) => { (meta.items[projectKey(snap.name)] ||= {}).updatedAt = Date.now(); });
     } catch {}
     const sr = withThumbnail && this.#isEditorVisible() ? this.stageEl.getBoundingClientRect() : null;
     const rect = sr && sr.width > 80 && sr.height > 80 ? { x: sr.left, y: sr.top, w: sr.width, h: sr.height } : null;
@@ -440,6 +501,7 @@ class PaperApp {
     this.stageEl.classList.remove('capturing-thumb');
     document.getElementById('paperEditor').classList.add('hidden');
     document.getElementById('projectsHome').classList.remove('hidden');
+    if (!this.isNativeHost) this.renderSavedProjectsList(JSON.stringify(this.#webProjects()));
   }
 
   #goHome() {
@@ -447,6 +509,7 @@ class PaperApp {
     if (performance.now() - (this._goHomeTs ?? -Infinity) < 1500) return;
     this._goHomeTs = performance.now();
     this.tools.finishSteering();
+    this.tools.finishPen();
     this.#saveCurrentProjectNow();
     if (!this.isNativeHost) {
       this.#showHome();
@@ -474,6 +537,7 @@ class PaperApp {
     this._pendingRename = null; // A late reply belongs to the previous project
     this._renameWaiters = [];
     this.tools.cancelSteering();
+    this.tools.cancelPen();
     this.scene.clearHistory();
     this.tools.multiSelected = [];
     document.getElementById('multiSelectBar')?.classList.add('hidden');
@@ -495,7 +559,11 @@ class PaperApp {
     this.#flushPendingSave(); // Must reach disk before native reads the project back
     this.#showEditor();
     if (!this.isNativeHost) {
-      if (projectKey(this._lastSavedDocName) !== projectKey(name)) this.#seedProject(name, templateKey, shaderId);
+      if (projectKey(this._lastSavedDocName) !== projectKey(name)) {
+        let saved = null;
+        try { saved = localStorage.getItem(`paperpad.project:${projectKey(name)}`); } catch {}
+        if (!saved || !this.restoreProjectState(saved)) this.#seedProject(name, templateKey, shaderId);
+      }
       this.#focusShader(shaderId);
       return;
     }
@@ -618,6 +686,7 @@ class PaperApp {
   switchPage(pageId) {
     if (pageId === this.activePage) return;
     this.tools.finishSteering();
+    this.tools.finishPen();
     this.#recordOverrides(); // Only the page on screen can be compared with its components
     this.pageSnapshots[this.activePage] = this.scene.serialize();
     this.scene.clearHistory(); // Keep per-page undo isolated (prevents cross-page undo leaks)
@@ -797,9 +866,8 @@ class PaperApp {
   }
 
   /** Fits all artboards cleanly into the visible canvas viewport on launch or ⌘0 */
-  fitWorkspace() {
+  fitWorkspace(abs = [...this.worldEl.querySelectorAll('.paper-artboard')]) {
     const sr = this.stageEl.getBoundingClientRect();
-    const abs = [...this.worldEl.querySelectorAll('.paper-artboard')];
     if (!abs.length || sr.width < 120) {
       this.applyCamera();
       return;
@@ -1229,9 +1297,21 @@ class PaperApp {
     const allGrid = document.getElementById('allProjectsGrid');
     const allHead = document.getElementById('allProjectsCountHead');
     if (!head || !grid) return;
-    let items = [];
-    try { items = JSON.parse(listJSON) || []; } catch {}
-    this._savedProjectsCache = items;
+    let saved = [];
+    try { saved = JSON.parse(listJSON) || []; } catch {}
+    this._savedProjectsCache = saved;
+    const all = saved.map((p) => this.#withHomeMeta(p));
+    const { query, folder } = this._home;
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = (p) => {
+      const text = [p.name, ...p.tags, p.searchText].join(' ').toLowerCase();
+      return terms.every((term) => text.includes(term));
+    };
+    const found = all.filter(matches);
+    const items = found.filter((p) => !p.archived);
+    const archived = found.filter((p) => p.archived);
+    const inFolder = folder ? items.filter((p) => p.parentId === folder) : items;
+    const folders = this.#homeFolders();
 
     const buildCardsHTML = (list) => list.map((p, idx) => {
       const dt = new Date(p.updatedAt || Date.now());
@@ -1246,8 +1326,19 @@ class PaperApp {
           ${previewMarkup}
           <div class="project-meta">
             <strong>${safeName}</strong>
-            <span>On My iPad · ${stamp}</span>
+            <span>${this.isNativeHost ? 'On My iPad' : 'In this browser'} · ${stamp}</span>
           </div>
+          ${p.id ? `<div class="card-tools" data-resource-id="${escapeHtml(p.id)}">
+            ${p.tags.map((tag) => `<button class="card-chip tag" data-del-tag="${escapeHtml(tag)}" title="Remove tag" aria-label="Remove tag ${escapeHtml(tag)}">${escapeHtml(tag)}<i>×</i></button>`).join('')}
+            <button class="card-chip" data-add-tag>+ tag</button>
+            <span class="card-tools-end">
+              ${folders.length && !p.archived ? `<select class="card-chip" data-move-folder aria-label="Folder for ${safeName}">
+                <option value="">No folder</option>
+                ${folders.map((f) => `<option value="${escapeHtml(f.id)}"${f.id === p.parentId ? ' selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
+              </select>` : ''}
+              <button class="card-chip" data-archive="${p.archived ? 'false' : 'true'}">${p.archived ? 'Restore' : 'Archive'}</button>
+            </span>
+          </div>` : ''}
         </div>
       `;
     }).join('');
@@ -1291,6 +1382,7 @@ class PaperApp {
 
       container.querySelectorAll('[data-saved-project]').forEach((card) => {
         card.addEventListener('click', (e) => {
+          if (e.target.closest('.card-tools')) return;
           const del = e.target.closest('[data-del-project]');
           if (del) {
             e.stopPropagation();
@@ -1318,7 +1410,8 @@ class PaperApp {
               this.#cancelPendingSave();
               this._lastSavedDocName = null;
             }
-            window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'deleteProject', name });
+            if (this.isNativeHost) window.webkit.messageHandlers.paperNative.postMessage({ type: 'deleteProject', name });
+            else this.#deleteWebProject(name);
             this.showToast(`Deleted "${name}"`);
             return;
           }
@@ -1342,20 +1435,199 @@ class PaperApp {
     // 2. All Projects view -> User's own saved files ONLY + "+ New Blank File" card (distinct from Recents!)
     if (allGrid) {
       if (allHead) {
-        allHead.textContent = items.length ? `Saved on this iPad · ${items.length} ${items.length === 1 ? 'file' : 'files'}` : 'Your Workspace';
+        const files = `${inFolder.length} ${inFolder.length === 1 ? 'file' : 'files'}`;
+        const where = folders.find((f) => f.id === folder)?.name || (this.isNativeHost ? 'Saved on this iPad' : 'Saved in this browser');
+        allHead.textContent = inFolder.length || folder ? `${where} · ${files}` : 'Your Workspace';
       }
-      allGrid.innerHTML = buildCardsHTML(items) + `
+      allGrid.innerHTML = buildCardsHTML(inFolder) + (terms.length ? '' : `
         <button class="new-file-card" id="btnAllProjNew">
           <span class="new-file-plus">+</span>
           <strong>New Blank File</strong>
           <span>Plain HTML &amp; CSS Flexbox</span>
         </button>
-      `;
-      hydrateSavedGrid(allGrid, items);
+      `);
+      hydrateSavedGrid(allGrid, inFolder);
       document.getElementById('btnAllProjNew')?.addEventListener('click', () => {
         document.getElementById('btnNewFile')?.click();
       });
     }
+
+    // 3. Archive view
+    const archiveGrid = document.getElementById('archivedProjectsGrid');
+    archiveGrid.innerHTML = buildCardsHTML(archived);
+    hydrateSavedGrid(archiveGrid, archived);
+
+    head.textContent = this.isNativeHost ? 'Saved on this iPad' : 'Saved in this browser';
+    for (const id of ['templatesHead', 'projectsGrid']) document.getElementById(id).classList.toggle('hidden', Boolean(terms.length));
+    const shown = { recents: items, projects: inFolder, archive: archived }[this._home.tab];
+    const empty = document.getElementById('homeEmpty');
+    empty.textContent = terms.length ? `Nothing matches "${query}"` : 'Archived projects are kept here until you restore or delete them.';
+    empty.classList.toggle('hidden', !shown || Boolean(shown.length) || !(terms.length || this._home.tab === 'archive'));
+    this.#renderHomeFolders(folders, all);
+  }
+
+  /* ─────────────────────────── Projects Home: folders, tags, archive, search ─────────────────────────── */
+
+  // On the iPad, Swift keeps folders, tags and the archive and sends them as `homeResourcesList`. In a browser
+  // they live in localStorage under `paperpad.homeMeta`: { folders: [{ id, name }], items: { <projectKey>: { parentId, archived, tags, updatedAt } } }.
+
+  #homeMeta() {
+    let meta = null;
+    try { meta = JSON.parse(localStorage.getItem('paperpad.homeMeta')); } catch {}
+    return { folders: Array.isArray(meta?.folders) ? meta.folders : [], items: meta?.items && typeof meta.items === 'object' ? meta.items : {} };
+  }
+
+  #editHomeMeta(edit) {
+    const meta = this.#homeMeta();
+    edit(meta);
+    try { localStorage.setItem('paperpad.homeMeta', JSON.stringify(meta)); } catch { this.showToast('This browser is out of storage space'); }
+  }
+
+  /** Projects saved in this browser, in the shape native sends */
+  #webProjects() {
+    const { items } = this.#homeMeta();
+    const list = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const storageKey = localStorage.key(i);
+      if (!storageKey.startsWith('paperpad.project:')) continue;
+      try {
+        const data = JSON.parse(localStorage.getItem(storageKey));
+        const pages = Object.values(data.pages).filter((html) => typeof html === 'string');
+        list.push({
+          name: data.name, updatedAt: items[projectKey(data.name)]?.updatedAt || 0,
+          previewHtml: data.pages[data.activePage] || pages[0] || '', searchText: pages.map(layerText).join(' ').slice(0, 20000)
+        });
+      } catch {} // Not a project this version can read
+    }
+    return list.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  #deleteWebProject(name) {
+    try {
+      localStorage.removeItem(`paperpad.project:${projectKey(name)}`);
+      if (projectKey(JSON.parse(localStorage.getItem('paperpad.lastProject'))?.name ?? '') === projectKey(name)) localStorage.removeItem('paperpad.lastProject');
+    } catch {}
+    this.#editHomeMeta((meta) => { delete meta.items[projectKey(name)]; });
+    this.renderSavedProjectsList(JSON.stringify(this.#webProjects()));
+  }
+
+  #withHomeMeta(p) {
+    const known = this.isNativeHost
+      ? this._home.resources?.find((r) => r.type !== 'folder' && (r.folderName ?? r.name) === p.name)
+      : { id: projectKey(p.name), ...this.#homeMeta().items[projectKey(p.name)] };
+    return { ...p, id: known?.id || null, parentId: known?.parentId || null, archived: Boolean(known?.archived), tags: known?.tags || [], searchText: p.searchText || known?.searchText || '' };
+  }
+
+  #homeFolders() {
+    return this.isNativeHost ? (this._home.resources || []).filter((r) => r.type === 'folder' && !r.archived) : this.#homeMeta().folders;
+  }
+
+  #receiveHomeResources(json) {
+    let resources;
+    try { ({ resources } = typeof json === 'string' ? JSON.parse(json) : json); } catch {}
+    if (!Array.isArray(resources)) return;
+    this._home.resources = resources;
+    // Native sends the project list on its own as well. Until it has, this one is enough to show something.
+    this.renderSavedProjectsList(JSON.stringify(this._savedProjectsCache?.length ? this._savedProjectsCache : resources.filter((r) => r.type !== 'folder')));
+  }
+
+  /** Changes a folder, tag or archive state: native saves it and sends the new list back, the browser does both here */
+  #homeAction(type, payload) {
+    if (this.isNativeHost) {
+      window.webkit.messageHandlers.paperNative.postMessage({ type, ...payload });
+      return;
+    }
+    this.#editHomeMeta((meta) => {
+      if (type === 'createHomeFolder') {
+        meta.folders.push({ id: `folder-${Date.now().toString(36)}-${meta.folders.length}`, name: payload.name });
+        return;
+      }
+      const item = meta.items[payload.resourceId] ||= {};
+      if (type === 'moveHomeResource') item.parentId = payload.parentId;
+      else if (type === 'archiveHomeResource') item.archived = payload.archived;
+      else if (type === 'setResourceTags') item.tags = payload.tags;
+    });
+    this.renderSavedProjectsList(JSON.stringify(this.#webProjects()));
+  }
+
+  #renderHomeFolders(folders, projects) {
+    const list = document.getElementById('homeFoldersList');
+    if (list.querySelector('input')) return; // A folder is being named
+    const rows = (parentId, depth) => folders
+      .filter((f) => (folders.some((other) => other.id === f.parentId) ? f.parentId : null) === parentId)
+      .map((f) => `
+        <button class="home-nav-item home-folder${this._home.tab === 'projects' && this._home.folder === f.id ? ' active' : ''}" data-home-folder="${escapeHtml(f.id)}" style="padding-left:${9 + depth * 14}px">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.2 4.2C2.2 3.5 2.7 3 3.4 3H6.2L7.6 4.6H12.6C13.3 4.6 13.8 5.1 13.8 5.8V11.8C13.8 12.5 13.3 13 12.6 13H3.4C2.7 13 2.2 12.5 2.2 11.8V4.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /></svg>
+          <span>${escapeHtml(f.name)}</span>
+          <small>${projects.filter((p) => p.parentId === f.id && !p.archived).length || ''}</small>
+        </button>${depth < 6 ? rows(f.id, depth + 1) : ''}`).join('');
+    list.innerHTML = rows(null, 0);
+  }
+
+  #bindHome() {
+    const byId = (id) => document.getElementById(id);
+    const rerender = () => this.renderSavedProjectsList(JSON.stringify(this._savedProjectsCache || []));
+    byId('inpHomeSearch').addEventListener('input', (e) => {
+      this._home.query = e.target.value.trim();
+      rerender();
+    });
+    byId('btnToggleFolders').addEventListener('click', (e) => {
+      const open = byId('homeFoldersList').classList.toggle('hidden');
+      e.currentTarget.setAttribute('aria-expanded', String(!open));
+    });
+    /** Swaps in a text field, and passes on what was typed unless it was left empty or cancelled */
+    const askInline = (host, attrs, done) => {
+      const input = Object.assign(document.createElement('input'), { type: 'text', autocapitalize: 'off', spellcheck: false, ...attrs });
+      host.append(input);
+      input.focus();
+      let finished = false;
+      const finish = (keep) => {
+        if (finished) return; // Removing the field blurs it, which ends up here again
+        finished = true;
+        const text = input.value.trim();
+        input.remove();
+        if (keep && text) done(text); else rerender();
+      };
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') finish(true);
+        else if (e.key === 'Escape') finish(false);
+      });
+      input.addEventListener('blur', () => finish(true));
+    };
+    byId('btnNewHomeFolder').addEventListener('click', () => {
+      const list = byId('homeFoldersList');
+      list.classList.remove('hidden');
+      byId('btnToggleFolders').setAttribute('aria-expanded', 'true');
+      list.querySelector('input')?.remove();
+      askInline(list, { id: 'inpNewHomeFolder', className: 'p-text-in', placeholder: 'Folder name', maxLength: 60 }, (name) => this.#homeAction('createHomeFolder', { name }));
+    });
+    byId('homeFoldersList').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-home-folder]');
+      if (row) this._setHomeTab('projects', row.dataset.homeFolder);
+    });
+    const tools = (e) => {
+      const box = e.target.closest('.card-tools');
+      return box && { box, resourceId: box.dataset.resourceId, tags: [...box.querySelectorAll('[data-del-tag]')].map((b) => b.dataset.delTag) };
+    };
+    const main = document.querySelector('.home-main');
+    main.addEventListener('click', (e) => {
+      const card = tools(e);
+      const button = card && e.target.closest('button');
+      if (!button) return;
+      const { box, resourceId, tags } = card;
+      if (button.dataset.delTag) this.#homeAction('setResourceTags', { resourceId, tags: tags.filter((t) => t !== button.dataset.delTag) });
+      else if (button.dataset.archive) this.#homeAction('archiveHomeResource', { resourceId, archived: button.dataset.archive === 'true' });
+      else {
+        button.remove();
+        askInline(box, { className: 'card-tag-input', placeholder: 'tag', maxLength: 32 }, (text) => {
+          this.#homeAction('setResourceTags', { resourceId, tags: [...new Set([...tags, ...text.toLowerCase().split(',').map((t) => t.trim()).filter(Boolean)])].slice(0, 12) });
+        });
+      }
+    });
+    main.addEventListener('change', (e) => {
+      if (!e.target.matches('[data-move-folder]')) return;
+      this.#homeAction('moveHomeResource', { resourceId: tools(e).resourceId, parentId: e.target.value || null });
+    });
   }
 
   syncNativeExclusions() {
@@ -1367,7 +1639,7 @@ class PaperApp {
     const selectors = [
       '#thumbRail', '.canvas-top-pills', '#feedbackPopover:not(.hidden)',
       '#exportPopover:not(.hidden)', '#onboardingOverlay:not(.hidden)',
-      '#multiSelectBar:not(.hidden)', '#drillPopover:not(.hidden)', '#drillBackdrop:not(.hidden)',
+      '#multiSelectBar:not(.hidden)', '#penBar:not(.hidden)', '#drillPopover:not(.hidden)', '#drillBackdrop:not(.hidden)',
       '#radialPalette:not(.hidden)', '#radialBackdrop:not(.hidden)', '#radialEditor:not(.hidden)',
       '#codeDrawer:not(.hidden)', '#agentPromptBar:not(.hidden)', '#mcpCalloutCard:not(.hidden)',
       '#mcpTraceCard:not(.hidden)', '#addTokenPopover:not(.hidden)',
@@ -1477,9 +1749,11 @@ class PaperApp {
         <div class="tok-group-title">${escapeHtml(gName)}</div>
         ${list.map((t) => `
           <div class="tok-row" data-tok-val="${escapeHtml(t.value)}" data-tok-type="${escapeHtml(t.type)}">
-            ${t.type === 'color' ? `<input type="color" class="tok-swatch" data-tok-edit="${escapeHtml(t.cssVar)}" value="${/^#[0-9a-f]{6}$/i.test(t.value) ? t.value : '#000000'}" aria-label="${escapeHtml(t.name)} color" />` : ''}
+            ${t.type === 'color' && isDerivedTokenExpr(t.value) ? `<span class="tok-swatch" data-tok-computed="${escapeHtml(t.cssVar)}" style="background:var(${escapeHtml(t.cssVar)})" title="${this.#tokenHex(t.cssVar) || ''}"></span>`
+              : t.type === 'color' ? `<input type="color" class="tok-swatch" data-tok-edit="${escapeHtml(t.cssVar)}" value="${/^#[0-9a-f]{6}$/i.test(t.value) ? t.value : this.#tokenHex(t.cssVar) || '#000000'}" aria-label="${escapeHtml(t.name)} color" />` : ''}
             <input class="tok-name" data-tok-rename="${escapeHtml(t.cssVar)}" value="${escapeHtml(t.name)}" title="${escapeHtml(t.name)}" spellcheck="false" autocapitalize="off" aria-label="Token name" />
-            <input class="tok-val" data-tok-edit="${escapeHtml(t.cssVar)}" value="${escapeHtml(t.value)}" spellcheck="false" autocapitalize="off" aria-label="${escapeHtml(t.name)} value" />
+            <input class="tok-val" data-tok-edit="${escapeHtml(t.cssVar)}" value="${escapeHtml(t.value)}" title="${escapeHtml(t.value)}" spellcheck="false" autocapitalize="off" aria-label="${escapeHtml(t.name)} value" />
+            ${t.type === 'color' && !/-(50|[1-9]00|950)$/.test(t.name) ? `<button class="tok-ramp" data-tok-ramp="${escapeHtml(t.cssVar)}" title="Add shades 50 to 950" aria-label="Add shades of ${escapeHtml(t.name)}">Ramp</button>` : ''}
             <button class="tok-del" data-tok-del="${escapeHtml(t.cssVar)}" title="Delete token" aria-label="Delete ${escapeHtml(t.name)}">×</button>
           </div>
         `).join('')}
@@ -1507,6 +1781,22 @@ class PaperApp {
         this.onSceneMutated();
       });
     });
+  }
+
+  /** What a color token looks like on screen, as #RRGGBB. Null when its value isn't a color, for example when it uses a missing token. */
+  #tokenHex(cssVar) {
+    const probe = document.createElement('i');
+    probe.style.cssText = `display:none;color:rgba(1, 2, 3, 0);color:var(${cssVar}, rgba(1, 2, 3, 0))`;
+    document.body.append(probe);
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    // Painting it converts any format the browser knows, such as oklch(), to plain RGB
+    const ctx = (this._colorCanvas ||= Object.assign(document.createElement('canvas'), { width: 1, height: 1 })).getContext('2d', { willReadFrequently: true });
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return a ? `#${[r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase()}` : null;
   }
 
   /** Components made in this project, listed above the ones that come with the app */
@@ -1543,9 +1833,10 @@ class PaperApp {
     return undefined;
   }
 
-  #insertInstance(componentId) {
+  #insertInstance(componentId, kit = null) {
     const step = this.scene.makeStep();
     try {
+      if (kit && !this.document.getComponent(kit.name)) this.document.upsertComponent(kitComponent(kit));
       const { x, y } = this.scene.viewCenter() || { x: 300, y: 240 };
       const el = this.agent.insertInstance(componentId, { x: x - 100, y: y - 80 });
       while ([...this.worldEl.children].some((n) => n.style.left === el.style.left && n.style.top === el.style.top)) {
@@ -1553,12 +1844,171 @@ class PaperApp {
         el.style.top = `${parseFloat(el.style.top) + 24}px`;
       }
       this.worldEl.appendChild(el);
+      if (kit) this.#sizeKitInstance(el);
       this.scene.pushStep(step);
       this.scene.rehydrateCanvases();
       this.scene.select(el);
     } catch (err) {
       this.scene.revertTo(step);
       this.showToast(err.message);
+    }
+  }
+
+  /** Artboards stack their layers and ignore them when working out a width. Kit components are made to sit in a row and hug or fill. */
+  #sizeKitInstance(el) {
+    const { style } = el;
+    if (/flex/.test(style.display)) style.flexDirection ||= 'row';
+    if (style.width.endsWith('px')) return;
+    const fills = style.width === '100%';
+    style.containerType = 'normal';
+    style.width = '';
+    const hugged = el.offsetWidth;
+    style.width = 'max-content';
+    const natural = Math.ceil(el.getBoundingClientRect().width / this.camera.scale);
+    style.width = !fills && Math.abs(hugged - natural) <= 1 ? '' : `${fills ? Math.min(320, Math.max(240, natural)) : natural}px`;
+  }
+
+  #bindLibrary() {
+    const byId = (id) => document.getElementById(id);
+    const chip = (attr, value, label, active) => `<button class="pill${active ? ' active' : ''}" ${attr}="${escapeHtml(value)}">${escapeHtml(label)}</button>`;
+    byId('compLibraryTabs').addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-lib]')?.dataset.lib;
+      if (!tab) return;
+      byId('compLibraryTabs').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.lib === tab));
+      byId('compList').classList.toggle('hidden', tab !== 'local');
+      byId('uiKitGrid').classList.toggle('hidden', tab !== 'kit');
+      byId('iconPackPanel').classList.toggle('hidden', tab !== 'icons');
+      if (tab === 'kit') this.#renderUiKit();
+      if (tab === 'icons' && !byId('iconGrid').children.length) renderIcons();
+    });
+    byId('uiKitGrid').addEventListener('click', (e) => {
+      const kit = UI_KIT_COMPONENTS.find((c) => c.id === e.target.closest('[data-kit]')?.dataset.kit);
+      if (kit) this.#insertInstance(kit.name, kit);
+    });
+
+    const categories = [...new Set(ICON_PACK.map((icon) => icon.category))];
+    let category = '';
+    const renderIcons = () => {
+      const icons = searchIcons(byId('inpIconSearch').value, category);
+      byId('iconCategories').innerHTML = ['', ...categories].map((c) => chip('data-icon-cat', c, c || 'All', c === category)).join('');
+      byId('iconGrid').innerHTML = icons.map((icon) => `<button data-icon-id="${icon.id}" title="${escapeHtml(icon.name)}" aria-label="${escapeHtml(icon.name)}">${renderIconSvg(icon.id, { size: 18, strokeWidth: 1.6 })}</button>`).join('')
+        || '<p class="home-empty">No icons found</p>';
+    };
+    byId('inpIconSearch').addEventListener('input', renderIcons);
+    byId('iconCategories').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-icon-cat]');
+      if (!b) return;
+      category = b.dataset.iconCat;
+      renderIcons();
+    });
+    byId('iconGrid').addEventListener('click', (e) => {
+      const id = e.target.closest('[data-icon-id]')?.dataset.iconId;
+      if (id) this.#insertIcon(id);
+    });
+
+    byId('filterPresets').innerHTML = FILTER_PRESETS.map((p) => chip('data-filter-preset', p.id, p.label.split(' ')[0])).join('');
+    byId('filterSliders').innerHTML = FILTER_SLIDERS.map(([id, , label, min, max]) => `
+      <label class="adj-row"><span class="prop-lbl">${label}</span><input type="range" class="p-slider" id="${id}" min="${min}" max="${max}" step="1" /><span class="unit" id="${id}Lbl"></span></label>`).join('');
+  }
+
+  /** The kit list shows each component as it really draws, scaled down. Built the first time it is opened. */
+  #renderUiKit() {
+    const grid = document.getElementById('uiKitGrid');
+    if (grid.children.length) return;
+    const doc = new PaperDocument();
+    grid.innerHTML = UI_KIT_COMPONENTS.map((c) => `
+      <button class="kit-item" data-kit="${c.id}" title="${escapeHtml(c.desc)}">
+        <span class="kit-preview" inert></span>
+        <span class="kit-name">${escapeHtml(c.name.replace(/^Kit/, ''))}</span>
+      </button>`).join('');
+    UI_KIT_COMPONENTS.forEach((kit, i) => {
+      const box = grid.children[i].firstElementChild;
+      const el = drawInstance(this.scene, doc, doc.upsertComponent(kitComponent(kit)), {});
+      // Only a picture: without ids, nothing can mistake it for a layer
+      for (const node of [el, ...el.querySelectorAll('*')]) for (const { name } of [...node.attributes]) if (name.startsWith('data-')) node.removeAttribute(name);
+      box.append(el);
+      // At its own size first, not squeezed into the thumbnail
+      Object.assign(el.style, { position: 'relative', left: '0', top: '0', flexShrink: '0', maxWidth: '280px' });
+      if (!el.style.width.endsWith('px')) el.style.width = 'max-content';
+      el.style.transform = `scale(${Math.min(1, (box.clientWidth - 16) / el.offsetWidth, (box.clientHeight - 12) / el.offsetHeight) || 1})`;
+    });
+  }
+
+  #insertIcon(iconId) {
+    const icon = ICON_PACK.find((i) => i.id === iconId);
+    let host = this.scene.selectedEl;
+    // A component instance is drawn from its component, so new layers go next to it instead of inside
+    while (host && host !== this.worldEl && (host.closest(INSTANCE) || host.closest('svg') || !/^(ARTICLE|DIV|SECTION|MAIN|HEADER|FOOTER|NAV|ASIDE|FORM|LI|UL|OL)$/.test(host.tagName) || host.dataset.shader)) host = host.parentElement;
+    const step = this.scene.makeStep();
+    if (!host || host === this.worldEl) {
+      const { x, y } = this.scene.viewCenter() || { x: 300, y: 240 };
+      host = this.scene.buildArtboard({ name: icon.name, x: Math.round(x - 44), y: Math.round(y - 44), w: 88, bg: '#FFFFFF', radius: 14, padX: 32, padY: 32 });
+      host.style.color = '#181818';
+      this.worldEl.append(host);
+    }
+    const holder = document.createElement('div');
+    holder.innerHTML = renderIconSvg(icon.id, { size: 24 });
+    const svg = holder.firstElementChild;
+    Object.assign(svg.dataset, { icon: icon.id, nodeId: nextId('icon'), label: icon.name });
+    svg.style.flexShrink = '0';
+    host.append(svg);
+    this.scene.pushStep(step);
+    this.scene.select(svg);
+    this.onSceneMutated();
+    this.tools.emitAudio('commit');
+  }
+
+  /** Puts three restyled copies of the selected artboard or frame beside it */
+  remixSelection() {
+    const source = this.scene.selectedEl;
+    if (!canRemix(source)) {
+      this.showToast('Select an artboard or frame to remix');
+      return;
+    }
+    const GAP = 60;
+    const board = source.closest('.paper-artboard') || source;
+    const box = (el) => ({ x: parseFloat(el.style.left) || 0, y: parseFloat(el.style.top) || 0, w: el.offsetWidth, h: el.offsetHeight });
+    const from = box(board);
+    const [w, h] = [source.offsetWidth, source.offsetHeight];
+    const row = w * 3 + GAP * 2;
+    // The first gap to the right that holds all three
+    let left = from.x + from.w + GAP;
+    const others = [...this.worldEl.querySelectorAll('.paper-artboard')].map(box).filter((b) => b.y < from.y + h + GAP && b.y + b.h > from.y - GAP).sort((a, b) => a.x - b.x);
+    for (const b of others) if (b.x < left + row + GAP && b.x + b.w > left - GAP) left = b.x + b.w + GAP;
+
+    // See-through frames take the color behind them along, or a dark theme's light text would land on nothing
+    let behind = source;
+    while (behind !== board && !cssColor(getComputedStyle(behind).backgroundColor)) behind = behind.parentElement;
+    const themes = pickRemixThemes(3, this._remixSeed);
+    this._remixSeed += 1;
+    const step = this.scene.makeStep();
+    try {
+      const clones = themes.map((theme, i) => {
+        const { clone } = copyLayer(source);
+        const name = `${source.dataset.label || 'Frame'} · ${theme.label}`;
+        const label = clone.querySelector(':scope > .ab-label');
+        label?.remove(); // Not part of the design, so it isn't restyled
+        if (!fillLayers(clone.style.backgroundImage).length && !clone.dataset.shader && !cssColor(getComputedStyle(source).backgroundColor)) {
+          clone.style.backgroundColor = cssColor(getComputedStyle(behind).backgroundColor) || '#FFFFFF';
+        }
+        for (const prop of ['position', 'right', 'bottom', 'margin', 'grid-column', 'grid-row', 'flex']) clone.style.removeProperty(prop);
+        if (source !== board) clone.style.height = clone.style.height && `${h}px`;
+        clone.style.width = `${w}px`;
+        applyRemixThemeToClone(clone, theme);
+        asArtboard(clone, { name, x: Math.round(left + i * (w + GAP)), y: from.y });
+        this.worldEl.append(clone);
+        return clone;
+      });
+      this.scene.pushStep(step);
+      this.scene.rehydrateCanvases();
+      this.scene.select(clones[0]);
+      this.onSceneMutated();
+      this.fitWorkspace([board, ...clones]);
+      this.tools.emitAudio('commit');
+      this.showToast(`Remixed as ${themes.map((t) => t.label).join(', ')}`);
+    } catch (err) {
+      this.scene.revertTo(step);
+      this.showToast(`Can't remix this: ${err.message}`);
     }
   }
 
@@ -1695,6 +2145,42 @@ class PaperApp {
     const blur = Math.round(parseFloat((cs.backdropFilter || '').match(/blur\(([\d.]+)px\)/)?.[1]) || 0);
     show('inpBlur', blur);
     show('inpBlurSlider', Math.min(32, blur));
+    const filters = { ...readFilters(sel), backdropBlur: blur };
+    for (const [id, key, , min, max, unit] of FILTER_SLIDERS) {
+      show(id, Math.min(max, Math.max(min, filters[key])));
+      document.getElementById(`${id}Lbl`).textContent = `${Math.round(filters[key])}${unit}`;
+    }
+    mark('filterPresets', (d) => Object.entries(FILTER_PRESETS.find((p) => p.id === d.filterPreset).values).every(([key, v]) => Math.abs(filters[key] - v) < 0.6));
+
+    const isGrid = cs.display.endsWith('grid');
+    mark('layoutModeSeg', (d) => (d.lmode === 'grid' ? isGrid : cs.display.endsWith('flex')));
+    document.getElementById('gridControls').classList.toggle('hidden', !isGrid);
+    document.getElementById('flexControls').classList.toggle('hidden', isGrid);
+    if (isGrid) {
+      show('inpGridCols', gridTracks(sel.style.gridTemplateColumns) || 1);
+      show('inpGridRows', gridTracks(sel.style.gridTemplateRows) || 'auto');
+      show('inpGridColGap', Math.round(parseFloat(cs.columnGap) || 0));
+      show('inpGridRowGap', Math.round(parseFloat(cs.rowGap) || 0));
+    }
+    const inGrid = Boolean(sel.parentElement) && !sel.classList.contains('paper-artboard') && getComputedStyle(sel.parentElement).display.endsWith('grid');
+    document.getElementById('gridItemControls').classList.toggle('hidden', !inGrid);
+    if (inGrid) {
+      const span = (start, end) => Number(`${start} ${end}`.match(/span (\d+)/)?.[1]) || (Number(end) - Number(start)) || 1;
+      show('inpGridColSpan', span(cs.gridColumnStart, cs.gridColumnEnd));
+      show('inpGridRowSpan', span(cs.gridRowStart, cs.gridRowEnd));
+    }
+
+    const vector = sel.matches('svg[data-vector="true"]') ? sel.querySelector('path') : null;
+    document.getElementById('vectorSection').classList.toggle('hidden', !vector);
+    if (vector) {
+      const vs = getComputedStyle(vector);
+      const noFill = vs.fill === 'none';
+      show('inpVecStroke', (rgbToHex(vs.stroke) || '#000000').toLowerCase());
+      show('inpVecWidth', Math.round(parseFloat(vs.strokeWidth) * 10) / 10 || 0);
+      show('inpVecFill', ((!noFill && rgbToHex(vs.fill)) || '#ffffff').toLowerCase());
+      document.getElementById('btnVecNoFill').classList.toggle('active', noFill);
+      document.getElementById('inpVecClosed').checked = /z\s*$/i.test(vector.getAttribute('d') || '');
+    }
 
     mark('flexDirSeg', (d) => d.dir === cs.flexDirection);
     const cell = this.#alignmentCell(cs);
@@ -1861,9 +2347,11 @@ class PaperApp {
       });
     };
 
-    const setHomeTab = (tab) => {
+    const setHomeTab = (tab, folder = null) => {
+      Object.assign(this._home, { tab, folder });
+      if (this.isNativeHost && !this._home.resources) window.webkit.messageHandlers.paperNative.postMessage({ type: 'listHomeResources' });
       document.querySelectorAll('.home-nav-item[data-hnav]').forEach((b) => {
-        b.classList.toggle('active', b.dataset.hnav === tab);
+        b.classList.toggle('active', b.dataset.hnav === tab && !folder);
       });
       const titleEl = document.getElementById('homeTitle');
       const subEl = document.getElementById('homeSubtitle');
@@ -1874,22 +2362,28 @@ class PaperApp {
       recentsSec?.classList.toggle('hidden', tab !== 'recents');
       allSec?.classList.toggle('hidden', tab !== 'projects');
       shSec?.classList.toggle('hidden', tab !== 'shaders');
+      document.getElementById('homeArchiveSection').classList.toggle('hidden', tab !== 'archive');
+      document.getElementById('homeSearchRow').classList.toggle('hidden', tab === 'shaders');
+      this.renderSavedProjectsList(JSON.stringify(this._savedProjectsCache || []));
 
       if (tab === 'shaders') {
         if (titleEl) titleEl.textContent = 'Shader Kit';
         if (subEl) subEl.textContent = `${SHADER_CATALOG.length} zero-dependency GLSL 300 es shaders — tap any card to open and steer with Apple Pencil tilt.`;
         ensureHomeShaderKit();
       } else if (tab === 'projects') {
-        if (titleEl) titleEl.textContent = 'All Projects';
+        if (titleEl) titleEl.textContent = this.#homeFolders().find((f) => f.id === folder)?.name || 'All Projects';
         if (subEl) subEl.textContent = 'Documents saved on this device as plain HTML, CSS & WebGL2.';
-        if (!document.getElementById('allProjectsGrid')?.children.length) {
-          this.renderSavedProjectsList(JSON.stringify(this._savedProjectsCache || []));
-        }
+      } else if (tab === 'archive') {
+        if (titleEl) titleEl.textContent = 'Archive';
+        if (subEl) subEl.textContent = 'Projects you have put away. Restore one to see it in Recents again.';
       } else {
         if (titleEl) titleEl.textContent = 'Recents';
         if (subEl) subEl.textContent = 'Plain HTML, CSS & WebGL2 canvases — synced live over local Paper MCP.';
       }
     };
+    this._setHomeTab = setHomeTab;
+    this.#bindHome();
+    this.#bindLibrary();
     document.querySelectorAll('.home-nav-item[data-hnav]').forEach((btn) => {
       btn.addEventListener('click', () => setHomeTab(btn.dataset.hnav));
     });
@@ -2145,6 +2639,15 @@ class PaperApp {
       if (e.target.type === 'color') document.documentElement.style.setProperty(e.target.dataset.tokEdit, e.target.value);
     });
     tokenGroups.addEventListener('click', (e) => {
+      const ramp = e.target.closest('[data-tok-ramp]')?.dataset.tokRamp;
+      if (ramp) {
+        const { name } = this.scene.tokens.find((t) => t.cssVar === ramp);
+        const hex = this.#tokenHex(ramp);
+        const added = hex ? this.scene.addTokenRamp(ramp, hex) : 0;
+        this.renderThemeTokens();
+        this.showToast(added ? `Added ${added} shades of ${name}` : hex ? `${name} already has all its shades` : `${name} has no color to build on`);
+        return;
+      }
       const cssVar = e.target.closest('[data-tok-del]')?.dataset.tokDel;
       const token = this.scene.tokens.find((t) => t.cssVar === cssVar);
       if (!token) return;
@@ -2563,6 +3066,49 @@ class PaperApp {
       document.getElementById('inpBlur').value = n;
       document.getElementById('inpBlurSlider').value = Math.min(32, n);
     };
+    for (const [id, key] of FILTER_SLIDERS) {
+      if (key === 'backdropBlur') bindStyle(id, setBlur);
+      else {
+        bindStyle(id, (el, v) => {
+          const { backdropFilter } = el.style; // May hold more than a blur, and isn't what this slider changes
+          writeFilters(el, { ...readFilters(el), [key]: Number(v) });
+          el.style.backdropFilter = backdropFilter;
+          el.style.webkitBackdropFilter = backdropFilter;
+        });
+      }
+    }
+    document.getElementById('filterPresets').addEventListener('click', (e) => {
+      const preset = FILTER_PRESETS.find((p) => p.id === e.target.closest('[data-filter-preset]')?.dataset.filterPreset);
+      const sel = this.scene.selectedEl;
+      if (!preset || !sel) return;
+      this.scene.snapshot();
+      writeFilters(sel, preset.values);
+      this.onSceneMutated();
+    });
+
+    // Vector (drawings made with the pen)
+    const bindVector = (id, fn) => bindStyle(id, (el, ...args) => el.querySelectorAll('path').forEach((path) => fn(path, ...args)));
+    bindVector('inpVecStroke', (path, v) => path.setAttribute('stroke', v));
+    bindVector('inpVecWidth', (path, v) => { if (v !== '') path.setAttribute('stroke-width', Math.min(64, Math.max(0, Number(v) || 0))); });
+    bindVector('inpVecFill', (path, v) => path.setAttribute('fill', v));
+    bindVector('inpVecClosed', (path, v, closed) => {
+      path.setAttribute('d', pointsToSvgPath(parseSvgPathToPoints(path.getAttribute('d')).points, { closed, precision: 2 }));
+      path.ownerSVGElement.dataset.vectorClosed = String(closed);
+    });
+    document.getElementById('btnVecNoFill').addEventListener('click', () => {
+      const paths = this.scene.selectedEl?.querySelectorAll('path') || [];
+      if (!paths.length) return;
+      this.scene.snapshot();
+      paths.forEach((path) => path.setAttribute('fill', 'none'));
+      this.onSceneMutated();
+    });
+    document.getElementById('btnEditPath').addEventListener('click', () => {
+      const svg = this.scene.selectedEl;
+      this.tools.setTool('pen');
+      this.tools.editSelectedPath(svg);
+    });
+    document.getElementById('btnPenDone').addEventListener('click', () => this.tools.finishPen());
+    document.getElementById('btnPenCancel').addEventListener('click', () => this.tools.cancelPen());
     bindStyle('inpBlurSlider', setBlur);
     bindStyle('inpBlur', setBlur);
 
@@ -2624,6 +3170,34 @@ class PaperApp {
       this.tools.emitAudio('snap');
       this.showToast(`Deleted ${items.length} items`);
     });
+
+    // Flex or Grid
+    document.getElementById('layoutModeSeg').addEventListener('click', (e) => {
+      const mode = e.target.closest('[data-lmode]')?.dataset.lmode;
+      const sel = this.scene.selectedEl;
+      if (!mode || !sel || getComputedStyle(sel).display.endsWith(mode)) return;
+      this.scene.snapshot();
+      sel.style.display = mode;
+      if (mode === 'grid') {
+        sel.style.gridTemplateColumns ||= equalTracks(2);
+        if (!(parseFloat(getComputedStyle(sel).columnGap) > 0)) sel.style.gap = '12px';
+      } else {
+        sel.style.gridTemplateColumns = '';
+        sel.style.gridTemplateRows = '';
+      }
+      if (sel.dataset.splitDir) sel.dataset.splitDir = mode === 'grid' ? 'grid' : getComputedStyle(sel).flexDirection;
+      this.onSceneMutated();
+    });
+    bindStyle('inpGridCols', (el, v) => { if (Number(v) >= 1) el.style.gridTemplateColumns = equalTracks(clampInt(v, 1, 12)); });
+    bindStyle('inpGridRows', (el, v) => {
+      if (Number(v) >= 1) el.style.gridTemplateRows = equalTracks(clampInt(v, 1, 12));
+      else if (/^\s*(auto)?\s*$/i.test(v)) el.style.gridTemplateRows = '';
+    });
+    bindStyle('inpGridColGap', (el, v) => { el.style.columnGap = `${Math.max(0, Number(v) || 0)}px`; });
+    bindStyle('inpGridRowGap', (el, v) => { el.style.rowGap = `${Math.max(0, Number(v) || 0)}px`; });
+    for (const [id, prop] of [['inpGridColSpan', 'gridColumn'], ['inpGridRowSpan', 'gridRow']]) {
+      bindStyle(id, (el, v) => { if (Number(v) >= 1) el.style[prop] = Number(v) > 1 ? `span ${clampInt(v, 1, 12)}` : ''; });
+    }
 
     // Flex Direction & 3x3 Matrix
     document.getElementById('flexDirSeg').addEventListener('click', (e) => {
@@ -2921,7 +3495,7 @@ class PaperApp {
     // Desktop dblclick fallback (iPad touch/Pencil double-tap is handled directly in pointerdown/pointerup)
     this.stageEl.addEventListener('dblclick', (e) => {
       const txt = e.target.closest('h1, h2, h3, p, span, strong, button');
-      if (txt && this.worldEl.contains(txt) && !txt.closest('.ab-label, .comment-pin')) {
+      if (txt && this.tools.activeTool !== 'pen' && this.worldEl.contains(txt) && !txt.closest('.ab-label, .comment-pin')) {
         e.stopPropagation();
         this.scene.select(txt);
         startInlineTextEdit(txt);
@@ -2982,6 +3556,7 @@ class PaperApp {
       // Multi-touch (2-finger pan/pinch) immediately cancels any single-pointer drag or marquee!
       if (!e.isPrimary) {
         if (this.tools.isDrawing) this.tools.endStroke();
+        this.tools.penAbort();
         resetPointerModes();
         return;
       }
@@ -3015,6 +3590,8 @@ class PaperApp {
           if (this.scene.reorderSelected(act)) this.tools.emitAudio('snap');
         } else if (act === 'dup') {
           if (this.scene.duplicateSelected()) this.tools.emitAudio('commit');
+        } else if (act === 'remix') {
+          this.remixSelection();
         } else if (act === 'del') {
           if (this.scene.deleteSelected()) this.tools.emitAudio('snap');
         }
@@ -3075,6 +3652,11 @@ class PaperApp {
         this.tools.emitAudio('snap');
         this.tools.setTool('select');
         this.#syncFloatingExcludedRects();
+        return;
+      }
+
+      if (this.tools.activeTool === 'pen' && e.button === 0) {
+        this.tools.penDown(e.clientX, e.clientY, e.altKey);
         return;
       }
 
@@ -3222,7 +3804,11 @@ class PaperApp {
       }
     });
 
+    this.stageEl.addEventListener('pointerleave', () => this.tools.updateParticlePointer());
     this.stageEl.addEventListener('pointermove', (e) => {
+      if (this.tools.activeTool === 'pen' && e.isPrimary) this.tools.penMove(e.clientX, e.clientY);
+      // Hover goes through handleHover. This is a finger or Pencil on the glass, or a trackpad on the iPad.
+      if (this.isNativeHost || e.pointerType !== 'mouse') this.tools.updateParticlePointer(e.clientX, e.clientY, e.target);
       if (resizing) {
         if (!resizing.moved) {
           if (e.clientX === resizing.startX && e.clientY === resizing.startY) return;
@@ -3444,9 +4030,11 @@ class PaperApp {
       }
     });
 
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerup', (e) => {
       clearTimeout(holdDrillTimer);
       holdDrillTimer = null;
+      this.tools.penUp();
+      if (e.pointerType !== 'mouse') this.tools.updateParticlePointer();
       if (pendingEditText) {
         const el = pendingEditText;
         pendingEditText = null;
@@ -3519,10 +4107,13 @@ class PaperApp {
 
     // CRITICAL for iPadOS: clear all active drag/marquee/stroke modes on pointercancel or window blur so nothing ever locks!
     window.addEventListener('pointercancel', () => {
+      this.tools.penAbort();
+      this.tools.updateParticlePointer();
       if (this.tools.isDrawing) this.tools.endStroke();
       resetPointerModes();
     });
     window.addEventListener('blur', () => {
+      this.tools.penAbort();
       if (this.tools.isDrawing) this.tools.endStroke();
       resetPointerModes();
     });
@@ -3549,6 +4140,10 @@ class PaperApp {
   #bindKeyboard() {
     window.addEventListener('keydown', (e) => {
       if (e.target.matches('input, textarea, select, button, a, [role="button"], [contenteditable="true"]')) return;
+      if (this.tools.penKey(e)) {
+        e.preventDefault();
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === '.') {
         e.preventDefault();
         document.getElementById('btnCollapsePanels').click();
@@ -3574,7 +4169,8 @@ class PaperApp {
         else if (this.scene.deleteSelected()) { e.preventDefault(); this.tools.emitAudio('snap'); }
       } else if (e.key === 'v') this.tools.setTool('select');
       else if (e.key === 'h') this.tools.setTool('hand');
-      else if (e.key === 'p') this.tools.setTool('sketch');
+      else if (e.key === 'p') this.tools.setTool('pen');
+      else if (e.key === 'k') this.tools.setTool('sketch');
       else if (e.key === 's') this.tools.setTool('shader');
       else if (e.key === 'm') this.tools.setTool('agent');
     });
@@ -3594,6 +4190,7 @@ class PaperApp {
         }
       },
       receiveProjectsList: (listJSON) => this.renderSavedProjectsList(listJSON),
+      homeResourcesList: (json) => this.#receiveHomeResources(json),
       enterProjectsHome: (listJSON) => {
         this.#showHome();
         if (listJSON) this.renderSavedProjectsList(listJSON);

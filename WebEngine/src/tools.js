@@ -10,10 +10,16 @@
 
 import { nextId } from './scene.js';
 import { escapeHtml, rgbToOklchLabel, roundedOr } from './codegen.js';
+import {
+  buildVectorSvgMarkup, computeVectorBounds, createAnchor, hitTestVector, insertAnchorOnSegment,
+  moveAnchor, moveHandle, parseSvgPathToPoints, pointsToSvgPath
+} from './vector-pen.js';
 
 export const RADIAL_ACTIONS = [
   { id: 'select', label: 'Select' },
   { id: 'sketch', label: 'Sketch' },
+  { id: 'pen', label: 'Pen' },
+  { id: 'remix', label: 'Remix' },
   { id: 'shader', label: 'Shader' },
   { id: 'undo', label: 'Undo' },
   { id: 'redo', label: 'Redo' },
@@ -25,11 +31,17 @@ export const RADIAL_ACTIONS = [
   { id: 'hand', label: 'Hand' }
 ];
 const QUICK_ACTION_HINTS = 'glass, metal, mesh, grain, dither, CMYK, god rays, texture, grid, compact, dark, rounded';
+const PEN_HIT = 12; // Screen px around an anchor, handle or segment that still counts as touching it
 const DEFAULT_RADIAL_SLOTS = ['select', 'sketch', 'shader', 'undo', 'redo', 'agent'];
+
+/** Artboards and boxes that hold other layers can be remixed. Text, drawings and shader surfaces on their own can't. */
+export const canRemix = (el) => Boolean(el) && (el.classList.contains('paper-artboard')
+  || (/^(DIV|SECTION|ARTICLE|MAIN|HEADER|FOOTER|NAV|ASIDE|FORM|UL|OL)$/.test(el.tagName) && Boolean(el.children.length)));
 
 export class PencilTools {
   constructor(app) {
     this.app = app;
+    this.pen = null; // The path being drawn or edited
     this.activeTool = 'select';
     this.radialSlots = this.#loadRadialSlots();
     this.hoveredRadialIdx = -1;
@@ -58,6 +70,7 @@ export class PencilTools {
 
   setTool(tool) {
     if (tool !== 'shader') this.finishSteering();
+    if (tool !== 'pen') this.finishPen();
     this.activeTool = tool;
     if (tool !== 'select' && this.multiSelected.length) {
       this.multiSelected = [];
@@ -67,7 +80,7 @@ export class PencilTools {
       b.classList.toggle('active', b.dataset.tool === tool);
     });
     const stage = this.app.stageEl;
-    stage.style.cursor = tool === 'hand' ? 'grab' : (tool === 'sketch' || tool === 'agent' ? 'crosshair' : 'default');
+    stage.style.cursor = tool === 'hand' ? 'grab' : (['sketch', 'agent', 'pen'].includes(tool) ? 'crosshair' : 'default');
     this.hideRadial();
     if (tool === 'components') this.app.setLeftTab('components');
     if (tool === 'shader') {
@@ -82,6 +95,7 @@ export class PencilTools {
   handleHover(clientX, clientY, zOffset, altitudeDeg, azimuthDeg, phase = 'moved') {
     const tipEl = document.getElementById('pencilTooltip');
     if (phase === 'ended') {
+      this.updateParticlePointer();
       const wasActive = this.hoverState.active;
       this.hoverState.active = false;
       this.hoverState.target = null;
@@ -181,6 +195,7 @@ export class PencilTools {
           };
           this.applyTiltAzimuthScrub(this._steering.el, azimuthDeg, altitudeDeg, true);
         }
+        this.updateParticlePointer(clientX, clientY, this._steering?.el);
         return;
       }
       this.finishSteering({ passingBy: true });
@@ -190,6 +205,7 @@ export class PencilTools {
     // Check for any UI icon button with [data-tip] under the hovered Apple Pencil 2 nib
     // Uses compositor-only opacity (.visible) — never display:none — so iPadOS WebKit never swallows taps!
     const topEl = document.elementFromPoint(clientX, clientY);
+    this.updateParticlePointer(clientX, clientY, topEl);
     const tipTarget = topEl?.closest?.('[data-tip]');
     if (tipTarget && tipEl) {
       const r = tipTarget.getBoundingClientRect();
@@ -599,6 +615,10 @@ export class PencilTools {
       }
       return;
     }
+    if (actionId === 'remix') {
+      this.app.remixSelection();
+      return;
+    }
     this.setTool(actionId);
     this.emitAudio('snap');
   }
@@ -742,7 +762,7 @@ export class PencilTools {
     const hitEl = this.#hitNode(midClientX, midClientY);
     const existing = hitEl?.closest('.paper-artboard');
     // If drawing inside a Flex Column / Row cell, nest directly into that cell!
-    const dropTarget = hitEl?.closest('[data-label^="Col "], [data-label^="Row "]') || existing;
+    const dropTarget = hitEl?.closest('[data-label^="Col "], [data-label^="Row "], [data-grid-cell]') || existing;
 
     // Resample & compute clean geometric invariants (invariant to Pencil 240Hz point density!)
     const first = pts[0], last = pts[pts.length - 1];
@@ -798,6 +818,11 @@ export class PencilTools {
     const isVerticalSlash = isStraightLine && h >= 52 && w < h * 0.42;
     const isHorizontalSlash = isStraightLine && w >= 52 && h < w * 0.42;
     if (existing && (isVerticalSlash || isHorizontalSlash)) {
+      const crossed = this.#crossedSplit(existing, isVerticalSlash, { minX, minY, maxX, maxY });
+      if (crossed) {
+        this.#growGrid(crossed, isVerticalSlash);
+        return;
+      }
       this.app.scene.snapshot();
       existing.style.display = 'flex';
       existing.style.flexDirection = 'column';
@@ -943,6 +968,65 @@ export class PencilTools {
     this.emitAudio('commit');
   }
 
+  /** The split a slash cuts across: one that runs the other way, or a grid, which can grow either way */
+  #crossedSplit(artboard, isVertical, { minX, minY, maxX, maxY }) {
+    const sr = this.app.stageEl.getBoundingClientRect();
+    const dirs = [isVertical ? 'column' : 'row', 'grid'];
+    return [...artboard.querySelectorAll(':scope > [data-split-dir]')].find((wrap) => {
+      if (!dirs.includes(wrap.dataset.splitDir) || !wrap.children.length) return false;
+      const r = wrap.getBoundingClientRect();
+      return maxX >= r.left - sr.left && minX <= r.right - sr.left && maxY >= r.top - sr.top && minY <= r.bottom - sr.top;
+    });
+  }
+
+  /** Adds a column (vertical slash) or a row to a split, turning a one-way split into a grid. Existing cells keep their content. */
+  #growGrid(wrap, isVertical) {
+    const cells = [...wrap.children];
+    const was = wrap.dataset.splitDir;
+    const count = (prop) => Number(wrap.style[prop].match(/^repeat\((\d+)/)?.[1]) || 1;
+    let cols = was === 'grid' ? count('gridTemplateColumns') : was === 'row' ? cells.length : 1;
+    let rows = was === 'grid' ? Math.max(count('gridTemplateRows'), Math.ceil(cells.length / cols)) : was === 'row' ? 1 : cells.length;
+    if ((isVertical ? cols : rows) >= 4) {
+      this.app.showToast(`A sketched grid stops at 4 ${isVertical ? 'columns' : 'rows'}`);
+      return;
+    }
+    this.app.scene.snapshot();
+    const makeCell = () => {
+      const cell = document.createElement('div');
+      cell.dataset.nodeId = nextId('cell');
+      cell.style.cssText = cells[0].style.cssText;
+      return cell;
+    };
+    if (isVertical) {
+      for (let r = 0; r < rows; r += 1) {
+        const next = cells[(r + 1) * cols];
+        if (next) next.before(makeCell()); else wrap.append(makeCell());
+      }
+      cols += 1;
+    } else {
+      for (let c = 0; c < cols; c += 1) wrap.append(makeCell());
+      rows += 1;
+    }
+    Object.assign(wrap.style, {
+      display: 'grid', flexDirection: '', alignItems: 'stretch',
+      gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+      gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`
+    });
+    wrap.dataset.splitDir = 'grid';
+    wrap.dataset.label = 'Grid';
+    [...wrap.children].forEach((cell, i) => {
+      const name = `Cell ${Math.floor(i / cols) + 1}.${(i % cols) + 1}`;
+      // Only names and text the sketch tool wrote itself: anything the user typed stays
+      if (!cell.dataset.label || /^(Col|Row) \d+$|^Cell \d+\.\d+$/.test(cell.dataset.label)) cell.dataset.label = name;
+      if (!cell.children.length && (!cell.textContent || /^Flex (Column|Row) \d+$|^Cell \d+\.\d+$/.test(cell.textContent))) cell.textContent = name;
+      cell.dataset.gridCell = 'true';
+    });
+    this.app.scene.select(wrap);
+    this.app.onSceneMutated();
+    this.app.showToast(`Sketch → ${cols} × ${rows} Grid`);
+    this.emitAudio('commit');
+  }
+
   #finishAgentLasso(pts) {
     // Use lasso centroid (interior of the drawn circle) instead of a boundary point
     const cx = pts.reduce((s, p) => s + p.cx, 0) / Math.max(1, pts.length);
@@ -1052,7 +1136,7 @@ export class PencilTools {
 
     // 1. Selected Element Bounds (Paper Blue or Component Magenta)
     const sel = this.app.scene.selectedEl;
-    if (sel && sel.isConnected) {
+    if (sel && sel.isConnected && this.activeTool !== 'pen') { // Its handles would sit on top of the anchors
       const r = sel.getBoundingClientRect();
       const x = r.left - sr.left, y = r.top - sr.top, w = r.width, h = r.height;
       const isComp = sel.dataset.component === 'true';
@@ -1063,12 +1147,13 @@ export class PencilTools {
       const dimTxt = `${Math.round(w / this.app.camera.scale)} × ${sel.style.height ? Math.round(h / this.app.camera.scale) : `Fit ${Math.round(h / this.app.camera.scale)}`}`;
       hudMarkup += `
         <div class="sel-outline ${isComp ? 'component' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;">
-          <div class="sel-action-bar">
+          <div class="sel-action-bar" id="selectionBar">
             ${moveGrip}
             ${editBtn}
             <button class="sel-act-btn" data-sel-act="up" title="Move Up / Earlier">↑</button>
             <button class="sel-act-btn" data-sel-act="down" title="Move Down / Later">↓</button>
             <button class="sel-act-btn" data-sel-act="dup" title="Duplicate">Dup</button>
+            ${canRemix(sel) ? '<button class="sel-act-btn" id="btnSelRemix" data-sel-act="remix" title="Make 3 variations">Remix</button>' : ''}
             <button class="sel-act-btn danger" data-sel-act="del" title="Delete">Delete</button>
           </div>
           <span class="sel-handle" data-handle="nw" style="top:-4.5px;left:-4.5px;"></span>
@@ -1157,8 +1242,369 @@ export class PencilTools {
       svgMarkup += `<path d="${d}" fill="${isAgent ? 'rgba(103,158,238,0.10)' : 'none'}" stroke="#4C8EEF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${isAgent ? 'stroke-dasharray="5 4"' : ''} />`;
     }
 
+    svgMarkup += this.#penOverlay(sr);
+
     svg.innerHTML = svgMarkup;
     hud.innerHTML = hudMarkup;
+    this.#syncPenBar();
+  }
+
+  /* ─────────────────────────── Particle shader pointer ─────────────────────────── */
+
+  /** Lets the particle shader under the pointer follow it, and lets go of the last one. Without arguments, only lets go. */
+  updateParticlePointer(clientX, clientY, overEl = null) {
+    const canvas = overEl?.closest?.('[data-shader="particle-system"]')?.querySelector(':scope > canvas.paper-gl-canvas') || null;
+    if (this._particleCanvas && this._particleCanvas !== canvas) this.app.shaderEngine.setPointer(this._particleCanvas, 0.5, 0.5, 0);
+    this._particleCanvas = canvas;
+    if (!canvas) return;
+    const r = canvas.getBoundingClientRect();
+    // From the top left: the engine flips y for WebGL itself
+    this.app.shaderEngine.setPointer(canvas, (clientX - r.left) / Math.max(1, r.width), (clientY - r.top) / Math.max(1, r.height), 1);
+  }
+
+  /* ─────────────────────────── Pen: drawing and editing Bézier paths ─────────────────────────── */
+
+  // `this.pen` is null, or { mode: 'draw', points (world px) } or { mode: 'edit', nodeId, index, d, points (path units), closed }.
+  // Both keep the pointer gesture in progress in `drag`.
+
+  penDown(clientX, clientY, breakSymmetry = false) {
+    const at = this.#toWorld(clientX, clientY);
+    if (this.pen?.mode === 'edit') {
+      if (this.#grabPathPart(clientX, clientY, breakSymmetry)) return;
+      this.finishPen();
+      const other = this.#vectorAt(clientX, clientY);
+      if (other) this.#editPath(other, clientX, clientY);
+      return;
+    }
+    if (!this.pen) {
+      const existing = this.#vectorAt(clientX, clientY);
+      if (existing) {
+        this.#editPath(existing, clientX, clientY);
+        return;
+      }
+      this.pen = { mode: 'draw', points: [], parentId: this.#hitNode(clientX, clientY)?.closest('.paper-artboard')?.dataset.nodeId };
+      this.app.scene.select(null);
+    }
+    const { points } = this.pen;
+    const near = (p, px) => p && Math.hypot(p.x - at.x, p.y - at.y) * this.app.camera.scale <= px;
+    const now = performance.now();
+    if (points.length > 1 && near(points[0], PEN_HIT)) this.pen.drag = { kind: 'close' };
+    else if (near(points.at(-1), 8) && now - this.pen.downAt < 400) this.pen.drag = { kind: 'finish' };
+    else {
+      points.push(createAnchor(at.x, at.y));
+      this.pen.drag = { kind: 'new', x: clientX, y: clientY };
+      this.emitAudio('snap');
+    }
+    this.pen.downAt = now;
+    this.renderOverlay();
+  }
+
+  penMove(clientX, clientY) {
+    const { pen } = this;
+    if (!pen) return;
+    const { drag } = pen;
+    if (pen.mode === 'draw') {
+      const at = this.#toWorld(clientX, clientY);
+      pen.cursor = at;
+      if (drag?.kind === 'new' && (drag.moved ||= Math.hypot(clientX - drag.x, clientY - drag.y) > 3)) {
+        const p = pen.points.at(-1);
+        pen.points[pen.points.length - 1] = createAnchor(p.x, p.y, at.x - p.x, at.y - p.y);
+      }
+      this.renderOverlay();
+      return;
+    }
+    if (!drag) return;
+    const target = this.#penTarget();
+    if (!target) return;
+    if (!drag.moved && Math.hypot(clientX - drag.x, clientY - drag.y) < 2) return;
+    if (drag.step) this.app.scene.pushStep(drag.step); // One undo step per drag, and none for a plain tap
+    drag.step = null;
+    drag.moved = true;
+    const at = new DOMPoint(clientX, clientY).matrixTransform(target.matrix.inverse());
+    const p = pen.points[drag.index];
+    pen.points[drag.index] = drag.kind === 'anchor' ? moveAnchor(p, at.x, at.y) : moveHandle(p, drag.kind, at.x, at.y, { breakSymmetry: drag.breakSymmetry });
+    this.#writePath(target.path);
+    this.renderOverlay();
+  }
+
+  penUp() {
+    const { pen } = this;
+    const drag = pen?.drag;
+    if (!drag) return;
+    pen.drag = null;
+    if (drag.kind === 'close') this.#commitPath(true);
+    else if (drag.kind === 'finish') this.#commitPath(false);
+    else if (pen.mode === 'edit' && drag.moved) {
+      this.#refitVector();
+      this.app.onSceneMutated();
+    }
+    this.renderOverlay();
+  }
+
+  /** A second finger landed: the first one was the start of a pan or pinch, not an anchor */
+  penAbort() {
+    if (this.pen?.mode === 'draw' && this.pen.drag?.kind === 'new') this.pen.points.pop();
+    if (this.pen?.mode === 'draw') {
+      this.pen.drag = null;
+      if (!this.pen.points.length) this.pen = null;
+      this.renderOverlay();
+    } else this.penUp();
+  }
+
+  /** Keeps what has been drawn as an open path and stops editing */
+  finishPen() {
+    if (!this.pen) return;
+    if (this.pen.mode === 'draw') this.#commitPath(false);
+    else this.penUp();
+    this.pen = null;
+    this.renderOverlay();
+  }
+
+  cancelPen() {
+    this.pen = null;
+    this.renderOverlay();
+  }
+
+  /** Takes back the last anchor of the path being drawn. False when there is none. */
+  undoPenPoint() {
+    if (this.pen?.mode !== 'draw') return false;
+    this.pen.points.pop();
+    if (!this.pen.points.length) this.pen = null;
+    this.renderOverlay();
+    return true;
+  }
+
+  /** True when the key belonged to the path being drawn or edited */
+  penKey(e) {
+    if (!this.pen) return false;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') return !e.shiftKey && this.undoPenPoint();
+    if (e.metaKey || e.ctrlKey || e.altKey) return false;
+    if (e.key === 'Enter') this.finishPen();
+    else if (e.key === 'Escape') {
+      if (this.pen.mode === 'draw') this.cancelPen(); else this.finishPen();
+    } else if (e.key === 'Backspace' || e.key === 'Delete') {
+      if (!this.undoPenPoint()) this.#deleteAnchor();
+    } else return false;
+    return true;
+  }
+
+  #toWorld(clientX, clientY) {
+    const sr = this.app.stageEl.getBoundingClientRect();
+    const { tx, ty, scale } = this.app.camera;
+    return { x: (clientX - sr.left - tx) / scale, y: (clientY - sr.top - ty) / scale };
+  }
+
+  #commitPath(closed) {
+    const { points, parentId } = this.pen;
+    this.pen = null;
+    if (points.length < 2) return;
+    const { scene, worldEl, camera, stageEl } = this.app;
+    scene.snapshot();
+    let parent = parentId && worldEl.querySelector(`[data-node-id="${CSS.escape(parentId)}"]`);
+    let origin;
+    const bounds = computeVectorBounds(points, 16);
+    if (parent) {
+      const r = parent.getBoundingClientRect();
+      const sr = stageEl.getBoundingClientRect();
+      origin = { x: (r.left - sr.left - camera.tx) / camera.scale + parent.clientLeft, y: (r.top - sr.top - camera.ty) / camera.scale + parent.clientTop };
+    } else {
+      origin = { x: Math.round(bounds.minX), y: Math.round(bounds.minY) };
+      parent = document.createElement('article');
+      parent.className = 'paper-artboard';
+      parent.dataset.nodeId = nextId('vector-ab');
+      parent.dataset.label = 'Vector';
+      parent.style.cssText = `left:${origin.x}px;top:${origin.y}px;width:${Math.ceil(bounds.width)}px;height:${Math.ceil(bounds.height)}px;background:transparent;box-shadow:none;`;
+      parent.innerHTML = '<div class="ab-label">Vector</div>';
+      worldEl.appendChild(parent);
+    }
+    const holder = document.createElement('div');
+    holder.innerHTML = buildVectorSvgMarkup({
+      points: points.map((p) => moveAnchor(p, p.x - origin.x, p.y - origin.y)),
+      closed,
+      nodeId: nextId('vector')
+    });
+    const svg = holder.firstElementChild;
+    svg.style.cssText = `position:absolute;left:${(bounds.minX - origin.x).toFixed(2)}px;top:${(bounds.minY - origin.y).toFixed(2)}px;overflow:visible;`;
+    parent.appendChild(svg);
+    scene.select(svg);
+    this.app.onSceneMutated();
+    this.app.showToast(closed ? 'Closed path' : 'Open path');
+    this.emitAudio('commit');
+  }
+
+  /** The drawing under a point, and which of its paths is closest */
+  #vectorAt(clientX, clientY) {
+    let svg = this.#hitNode(clientX, clientY)?.closest('svg');
+    while (svg?.ownerSVGElement) svg = svg.ownerSVGElement;
+    const paths = svg ? [...svg.querySelectorAll('path')].filter((path) => !path.closest('defs, clipPath, mask, symbol, pattern, marker')) : [];
+    if (!paths.length) return null;
+    const under = document.elementsFromPoint(clientX, clientY).find((el) => paths.includes(el));
+    if (under) return { svg, path: under };
+    const distance = (path) => {
+      const r = path.getBoundingClientRect();
+      return Math.hypot(Math.max(r.left - clientX, 0, clientX - r.right), Math.max(r.top - clientY, 0, clientY - r.bottom));
+    };
+    return { svg, path: paths.reduce((best, path) => (distance(path) < distance(best) ? path : best)) };
+  }
+
+  editSelectedPath(svg) {
+    const path = svg?.querySelector('path');
+    if (path) this.#editPath({ svg, path }, -1e6, -1e6); // Nothing is grabbed yet
+  }
+
+  #editPath({ svg, path }, clientX, clientY) {
+    const d = path.getAttribute('d') || '';
+    let parsed;
+    try {
+      // Points from separate outlines would be joined into one
+      if ((d.match(/m/gi) || []).length > 1) throw new Error('This path has several outlines, so its points can\'t be edited');
+      parsed = parseSvgPathToPoints(d);
+      if (!parsed.points.length) throw new Error('This path is empty');
+    } catch (err) {
+      this.app.scene.select(svg);
+      this.app.showToast(/^Unsupported/.test(err.message) ? 'This path uses arcs, so its points can\'t be edited' : err.message);
+      return;
+    }
+    svg.dataset.nodeId ||= nextId('vector');
+    this.pen = { mode: 'edit', nodeId: svg.dataset.nodeId, index: [...svg.querySelectorAll('path')].indexOf(path), d, ...parsed };
+    this.app.scene.select(svg);
+    this.#grabPathPart(clientX, clientY, false, false);
+    this.renderOverlay();
+  }
+
+  /** The path being edited as it is in the DOM now: undo replaces the elements, and may change the path */
+  #penTarget() {
+    const { pen } = this;
+    if (pen?.mode !== 'edit') return null;
+    const svg = this.app.worldEl.querySelector(`svg[data-node-id="${CSS.escape(pen.nodeId)}"]`);
+    const path = svg?.querySelectorAll('path')[pen.index];
+    if (!path) {
+      this.pen = null;
+      return null;
+    }
+    const d = path.getAttribute('d');
+    if (d !== pen.d) {
+      try { Object.assign(pen, parseSvgPathToPoints(d), { d, selected: null }); } catch { this.pen = null; return null; }
+    }
+    const cs = getComputedStyle(svg);
+    if (cs.rotate !== 'none' || cs.transform !== 'none') return { svg, path, matrix: DOMMatrix.fromMatrix(path.getScreenCTM()) };
+    // Not getScreenCTM here: WebKit leaves the canvas zoom out of it
+    const r = svg.getBoundingClientRect();
+    const zoom = this.app.camera.scale;
+    return { svg, path, matrix: new DOMMatrix([zoom, 0, 0, zoom, r.left, r.top]).multiply(DOMMatrix.fromMatrix(path.getCTM())) };
+  }
+
+  /** The anchors of `pen.points` moved through a matrix, for hit tests and drawing in screen pixels */
+  #mapPoints(points, matrix) {
+    const at = (x, y) => new DOMPoint(x, y).matrixTransform(matrix);
+    return points.map((p) => {
+      const [a, i, o] = [at(p.x, p.y), at(p.inX, p.inY), at(p.outX, p.outY)];
+      return { x: a.x, y: a.y, inX: i.x, inY: i.y, outX: o.x, outY: o.y, smooth: p.smooth };
+    });
+  }
+
+  #grabPathPart(clientX, clientY, breakSymmetry, canInsert = true) {
+    const target = this.#penTarget();
+    if (!target) return false;
+    const { pen } = this;
+    const { scene } = this.app;
+    const hit = hitTestVector(this.#mapPoints(pen.points, target.matrix), clientX, clientY, { closed: pen.closed, radius: PEN_HIT });
+    if (!hit) return false;
+    let { kind, index } = hit;
+    let step = scene.makeStep();
+    if (kind === 'segment') {
+      if (!canInsert) return true;
+      scene.pushStep(step);
+      step = null;
+      pen.points = insertAnchorOnSegment(pen.points, index, hit.t, pen.closed);
+      this.#writePath(target.path);
+      this.app.onSceneMutated();
+      this.emitAudio('snap');
+      kind = 'anchor';
+      index += 1;
+    }
+    pen.selected = index;
+    pen.drag = { kind, index, x: clientX, y: clientY, step, breakSymmetry };
+    this.renderOverlay();
+    return true;
+  }
+
+  #deleteAnchor() {
+    const target = this.#penTarget();
+    const { pen } = this;
+    if (!target || pen.selected == null || pen.points.length <= 2) return;
+    this.app.scene.snapshot();
+    pen.points.splice(pen.selected, 1);
+    pen.selected = null;
+    this.#writePath(target.path);
+    this.#refitVector();
+    this.app.onSceneMutated();
+    this.renderOverlay();
+  }
+
+  #writePath(path) {
+    this.pen.d = pointsToSvgPath(this.pen.points, { closed: this.pen.closed, precision: 2 });
+    path.setAttribute('d', this.pen.d);
+    path.ownerSVGElement.style.overflow = 'visible';
+  }
+
+  /** Makes a pen drawing's box fit its path again without moving the path on screen */
+  #refitVector() {
+    const target = this.#penTarget();
+    if (!target) return;
+    const { svg } = target;
+    const vb = svg.viewBox.baseVal;
+    const cs = getComputedStyle(svg);
+    const k = parseFloat(cs.width) / vb?.width;
+    const sameScale = Math.abs(k - parseFloat(cs.height) / vb?.height) < 0.01;
+    if (svg.dataset.vector !== 'true' || svg.style.position !== 'absolute' || !sameScale || cs.rotate !== 'none' || svg.querySelectorAll('path').length > 1) return;
+    const b = computeVectorBounds(this.pen.points, 16);
+    const round = (n) => Math.round(n * 100) / 100;
+    svg.style.left = `${round((parseFloat(svg.style.left) || 0) + (b.minX - vb.x) * k)}px`;
+    svg.style.top = `${round((parseFloat(svg.style.top) || 0) + (b.minY - vb.y) * k)}px`;
+    svg.setAttribute('viewBox', [b.minX, b.minY, b.width, b.height].map(round).join(' '));
+    for (const side of ['width', 'height']) {
+      if (svg.style[side]) svg.style[side] = `${round(b[side] * k)}px`;
+      else svg.setAttribute(side, round(b[side] * k));
+    }
+  }
+
+  #penOverlay(sr) {
+    if (!this.pen) return '';
+    let points;
+    if (this.pen.mode === 'draw') {
+      const { tx, ty, scale } = this.app.camera;
+      points = this.#mapPoints(this.pen.points, new DOMMatrix([scale, 0, 0, scale, tx, ty]));
+    } else {
+      const target = this.#penTarget();
+      if (!target) return '';
+      points = this.#mapPoints(this.pen.points, new DOMMatrix().translate(-sr.left, -sr.top).multiply(target.matrix));
+    }
+    const { pen } = this;
+    const n = (v) => v.toFixed(1);
+    let out = `<path class="pen-line" d="${pointsToSvgPath(points, { closed: Boolean(pen.closed) })}" />`;
+    const last = points.at(-1);
+    if (pen.mode === 'draw' && pen.cursor && !pen.drag && last) {
+      const { tx, ty, scale } = this.app.camera;
+      const next = createAnchor(pen.cursor.x * scale + tx, pen.cursor.y * scale + ty);
+      out += `<path class="pen-line pen-next" d="${pointsToSvgPath([last, next])}" />`;
+    }
+    const handles = points.map((p, i) => [['in', p.inX, p.inY], ['out', p.outX, p.outY]]
+      .filter(([, x, y]) => Math.hypot(x - p.x, y - p.y) > 0.5)
+      .map(([which, x, y]) => `<line class="pen-arm" x1="${n(p.x)}" y1="${n(p.y)}" x2="${n(x)}" y2="${n(y)}" /><circle class="pen-handle" data-pen-handle="${i}-${which}" cx="${n(x)}" cy="${n(y)}" r="4" />`).join('')).join('');
+    const active = pen.mode === 'draw' ? points.length - 1 : pen.selected;
+    return out + handles + points.map((p, i) => `<rect class="pen-anchor${i === active ? ' active' : ''}" data-pen-anchor="${i}" x="${n(p.x - 4)}" y="${n(p.y - 4)}" width="8" height="8" rx="1" />`).join('');
+  }
+
+  #syncPenBar() {
+    const bar = document.getElementById('penBar');
+    const mode = this.pen?.mode || '';
+    if (!bar || bar.dataset.mode === mode) return;
+    bar.dataset.mode = mode;
+    bar.classList.toggle('hidden', !mode);
+    document.getElementById('penBarLbl').textContent = mode === 'edit' ? 'Drag points or handles, tap the line to add one' : 'Tap to add points, drag to curve';
+    document.getElementById('btnPenCancel').classList.toggle('hidden', mode === 'edit');
+    this.app.syncNativeExclusions();
   }
 
   #hitNode(clientX, clientY) {
