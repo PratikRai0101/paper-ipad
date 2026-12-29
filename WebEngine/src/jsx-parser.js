@@ -48,7 +48,8 @@ export const SHADER_TAGS = Object.freeze({
   SimplexNoise: 'simplex-noise',
   PulsingBorder: 'pulsing-border',
   ColorPanels: 'color-panels',
-  SmokeRing: 'smoke-ring'
+  SmokeRing: 'smoke-ring',
+  ParticleSystem: 'particle-system'
 });
 
 const FALLBACK_SHADER_DEFAULTS = Object.freeze({ angle: 132, tilt: 58, speed: 1, intensity: 1, scale: 1 });

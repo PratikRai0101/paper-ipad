@@ -7,6 +7,7 @@
  */
 
 import { parseJsxComponentModule, parseJsxToAst } from './jsx-parser.js';
+import { isDerivedTokenExpr, validateTokenExpr } from './tokens-expr.js';
 
 const TOKEN_TYPE_GROUPS = Object.freeze({
   color: 'Color',
@@ -75,11 +76,27 @@ function authorUserIdFor(author, explicit) {
 function inferAliasFromValue(value) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
+  if (isDerivedTokenExpr(trimmed)) return null;
   const varMatch = trimmed.match(/^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/);
   if (varMatch) return { aliasOf: varMatch[1] };
   const braceMatch = trimmed.match(/^\{([A-Za-z0-9_-]+)\}$/);
   if (braceMatch) return { aliasOf: braceMatch[1] };
   return null;
+}
+
+/** Derived expressions (color-mix/calc/min/max/clamp) are validated separately from simple values. */
+function checkDerivedTokenValue(type, value, name) {
+  if (typeof value !== 'string') return;
+  const trimmed = value.trim();
+  if (!trimmed) return;
+  const derivedStart = /^(?:color-mix|calc|min|max|clamp)\s*\(/i.test(trimmed);
+  if (!derivedStart && !isDerivedTokenExpr(trimmed)) return;
+  const rawType = String(type ?? '').toLowerCase();
+  const checkType = trimmed.toLowerCase().startsWith('color-mix')
+    ? 'color'
+    : (rawType === 'color' ? '' : type);
+  const problem = validateTokenExpr(checkType, trimmed);
+  if (problem) throw new Error(`Invalid token expression for "${name}": ${problem}`);
 }
 
 function cloneJson(value) {
@@ -560,6 +577,7 @@ export class PaperDocument {
       if (!aliasOf && (valueRaw === undefined || valueRaw === null || String(valueRaw).trim() === '')) {
         throw new Error(`Token value is required for "${name}".`);
       }
+      if (!aliasOf) checkDerivedTokenValue(type, valueRaw, name);
       let cssVar = null;
       if (raw.cssVar != null && String(raw.cssVar).trim()) {
         cssVar = String(raw.cssVar).trim();
@@ -650,6 +668,8 @@ export class PaperDocument {
             existing.aliasOf = inferred.aliasOf;
             existing.value = '';
           } else {
+            const nextType = typeof raw.type === 'string' && raw.type.trim() ? raw.type.trim() : existing.type;
+            checkDerivedTokenValue(nextType, valueStr, existing.name);
             existing.aliasOf = null;
             existing.value = valueStr;
           }
@@ -718,6 +738,7 @@ export class PaperDocument {
       if (!aliasOf && (valueRaw === undefined || valueRaw === null || String(valueRaw).trim() === '')) {
         throw new Error(`Token value is required for "${rawName}".`);
       }
+      if (!aliasOf) checkDerivedTokenValue(type, valueRaw, rawName);
       let cssVar = null;
       if (rawCssVar) {
         if (!/^--[A-Za-z0-9_-]+$/.test(rawCssVar)) throw new Error(`Invalid token cssVar: ${rawCssVar}`);

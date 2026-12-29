@@ -206,6 +206,22 @@ const SHADER_GUIDES = [
     id: 'smoke-ring',
     summary: 'Volumetric smoke ring with soft drifting turbulence.',
     behavior: 'A toroidal ring of illuminated smoke curls around a hollow center with wispy edges. Angle turns the ring and lighting; tilt thickens the smoke and increases turbulence.'
+  },
+  {
+    name: 'ParticleSystem',
+    id: 'particle-system',
+    summary: 'Pencil-reactive multi-layer GPU particle field with hover vortex and tilt wind.',
+    behavior: 'Three depth layers of glowing bokeh particles drift through a wind field driven by Pencil tilt. Hovering Apple Pencil 2 over the canvas creates a gravitational vortex attraction that swirls particles around the tip and pulls them inward.',
+    props: {
+      intensity: { type: 'number', default: 0.72, description: 'Particle glow and brightness strength (0–1).' },
+      scale: { type: 'number', default: 1, description: 'Particle field scale multiplier; larger values enlarge and spread the field.' },
+      tintHex: { type: 'string', default: null, description: 'Optional hex color tint (for example "#81ACEC") blended into the particle field (also settable as the JSX `tint` prop).' }
+    },
+    notes: [
+      'Apple Pencil 2 hover vortex attraction: moving the Pencil tip over the canvas swirls nearby particles around the tip and draws them inward; tilt steers the wind direction and speed multiplier scales drift.',
+      'Use one wrapper per shader; the live canvas is decorative and should not receive pointer events.',
+      'Prefer concrete CSS sizes (for example `style={{ height: 152 }}`) rather than relying on intrinsic canvas dimensions.'
+    ]
   }
 ].map((guide) => ({ ...guide, defaults: safeShaderDefaults(guide.id) }));
 
@@ -228,8 +244,21 @@ function shaderGuide(shader) {
   for (const [key, meta] of Object.entries(COMMON_SHADER_PROPS)) {
     props[key] = { ...meta };
   }
+  for (const [key, meta] of Object.entries(shader.props || {})) {
+    props[key] = { ...meta };
+  }
   props.angle.default = shader.defaults.angle;
   props.tilt.default = shader.defaults.tilt;
+  const extraPropLines = Object.entries(shader.props || {}).map(([key, meta]) => {
+    const typeLabel = meta.type || 'string';
+    const defaultLabel = meta.default == null ? 'optional' : `default ${meta.default}`;
+    return `- \`${key}\` (${typeLabel}, ${defaultLabel}) — ${meta.description || ''}`.trimEnd();
+  });
+  const noteLines = (shader.notes || [
+    'Apple Pencil 2 hover/tilt/azimuth telemetry continuously steers live shaders on the canvas.',
+    'Use one wrapper per shader; the live canvas is decorative and should not receive pointer events.',
+    'Prefer concrete CSS sizes (for example `style={{ height: 152 }}`) rather than relying on intrinsic canvas dimensions.'
+  ]).map((note) => `- ${note}`);
 
   const content = `# ${shader.name}
 
@@ -251,12 +280,10 @@ The tag expands to a \`div[data-shader="${shader.id}"]\` with a \`canvas.paper-g
 - \`tilt\` (number, default ${shader.defaults.tilt}) — tilt strength (0–100). Controls density, refraction, dot size, relief or turbulence.
 - \`speed\` (number, default 1) — animation speed multiplier; \`0\` freezes the shader.
 - \`tint\` (string hex, optional) — optional color tint blended into the shader.
-
+${extraPropLines.length ? `${extraPropLines.join('\n')}\n` : ''}
 ## Notes
 
-- Apple Pencil 2 hover/tilt/azimuth telemetry continuously steers live shaders on the canvas.
-- Use one wrapper per shader; the live canvas is decorative and should not receive pointer events.
-- Prefer concrete CSS sizes (for example \`style={{ height: 152 }}\`) rather than relying on intrinsic canvas dimensions.`;
+${noteLines.join('\n')}`;
 
   return {
     topic: `components/shaders/${shader.name}`,
@@ -462,7 +489,7 @@ Paper's live shaders are WebGL2 components rendered into \`[data-shader]\` wrapp
 <FlutedGlass angle={132} tilt={58} />
 \`\`\`
 
-The 31 canonical shader tags (all 30 Paper Desktop shaders plus \`HalftoneDither\`) are:
+The 32 canonical shader tags (all 31 Paper Desktop shaders plus \`HalftoneDither\`) are:
 
 ${SHADER_GUIDES.map((s) => `- \`<${s.name} />\` — ${s.summary}`).join('\n')}
 
@@ -543,7 +570,7 @@ GUIDE_MAP.set('components/breaking-changes', {
 GUIDE_MAP.set('components/shaders', {
   topic: 'components/shaders',
   title: 'Shaders as components',
-  description: 'Using Paper WebGL2 shader tags and the 31 canonical shader components.',
+  description: 'Using Paper WebGL2 shader tags and the 32 canonical shader components.',
   content: COMPONENTS_SHADERS
 });
 for (const shader of SHADER_GUIDES) {

@@ -3,6 +3,8 @@
  * Produces JSX + Tailwind, full plain .html source, Raw CSS, and Paper MCP JSON from live DOM.
  */
 
+import { filterToTailwind, parseFilterCss } from './filters.js';
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -164,7 +166,7 @@ const CORNERS = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'];
 const AUTHORED = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'grid-template-columns', 'grid-template-rows', 'left', 'top', 'right', 'bottom'];
 
 /** Read from computed style below, so the pass over leftover inline styles skips them */
-const COVERED = new RegExp(`^(${AUTHORED.join('|')}|position|z-index|display|flex-(direction|wrap)|align-items|justify-content|(row-|column-)?gap|(padding|margin)(-.*)?|border(-(top|right|bottom|left))?(-(width|style|color))?|border-(top|bottom)-(left|right)-radius|border-image.*|background-(color|image)|box-shadow|opacity|mix-blend-mode|(-webkit-)?backdrop-filter|filter|overflow(-[xy])?|rotate|color|font-(family|size|weight|style)|line-height|letter-spacing|text-(align|transform)|white-space.*|text-wrap.*)$`);
+const COVERED = new RegExp(`^(${AUTHORED.join('|')}|grid-(column|row)(-(start|end))?|position|z-index|display|flex-(direction|wrap)|align-items|justify-content|(row-|column-)?gap|(padding|margin)(-.*)?|border(-(top|right|bottom|left))?(-(width|style|color))?|border-(top|bottom)-(left|right)-radius|border-image.*|background-(color|image)|box-shadow|opacity|mix-blend-mode|(-webkit-)?backdrop-filter|filter|overflow(-[xy])?|rotate|color|font-(family|size|weight|style)|line-height|letter-spacing|text-(align|transform)|white-space.*|text-wrap.*)$`);
 
 const hasContent = (el) => Boolean((el.textContent || '').trim() || el.querySelector?.('svg'));
 
@@ -215,12 +217,23 @@ export function styleDeclarations(el, isRoot, options = {}) {
     add('flex-direction', cs.flexDirection);
     add('flex-wrap', cs.flexWrap, 'nowrap');
   }
+  const gridColumn = authored('grid-column') || (cs.gridColumn && cs.gridColumn !== 'auto' ? cs.gridColumn : '');
+  const gridRow = authored('grid-row') || (cs.gridRow && cs.gridRow !== 'auto' ? cs.gridRow : '');
+  add('grid-column', gridColumn, 'auto', 'auto / auto');
+  add('grid-row', gridRow, 'auto', 'auto / auto');
   if (laidOut) {
     add('grid-template-columns', authored('grid-template-columns'), 'none');
     add('grid-template-rows', authored('grid-template-rows'), 'none');
     add('align-items', flexKeyword(cs.alignItems), 'normal');
     add('justify-content', flexKeyword(cs.justifyContent), 'normal');
-    add('gap', cs.gap, 'normal', '0px', 'normal normal');
+    const columnGap = authored('column-gap') || cs.columnGap;
+    const rowGap = authored('row-gap') || cs.rowGap;
+    if (columnGap || rowGap) {
+      add('column-gap', columnGap, 'normal', '0px');
+      add('row-gap', rowGap, 'normal', '0px');
+    } else {
+      add('gap', cs.gap, 'normal', '0px', 'normal normal');
+    }
   }
   for (const prop of AUTHORED.slice(0, 6)) add(prop, authored(prop), 'auto', 'none');
 
@@ -291,7 +304,6 @@ const TW_PLAIN = {
 const TW_VALUE = {
   width: 'w', height: 'h', 'min-width': 'min-w', 'min-height': 'min-h', 'max-width': 'max-w', 'max-height': 'max-h',
   left: 'left', top: 'top', right: 'right', bottom: 'bottom', 'z-index': 'z',
-  'grid-template-columns': 'grid-cols', 'grid-template-rows': 'grid-rows',
   'background-color': 'bg', 'background-image': 'bg', color: 'text', opacity: 'opacity',
   'font-size': 'text', 'font-weight': 'font', 'line-height': 'leading', 'letter-spacing': 'tracking'
 };
@@ -308,12 +320,60 @@ function twSides(value, all, pairs, each) {
   return names.filter(([, v]) => v !== '0px').map(([name, v]) => `${name}-[${v}]`);
 }
 
+function twSpacingToken(value) {
+  const text = String(value ?? '').trim().toLowerCase();
+  let px = null;
+  const pxMatch = /^(-?(?:\d+\.?\d*|\.\d+))px$/.exec(text);
+  const remMatch = /^(-?(?:\d+\.?\d*|\.\d+))rem$/.exec(text);
+  if (pxMatch) px = Number(pxMatch[1]);
+  else if (remMatch) px = Number(remMatch[1]) * 16;
+  if (px != null && Number.isFinite(px)) {
+    if (px === 0) return '0';
+    if (px > 0 && px <= 384 && Math.abs(px % 4) < 1e-9) return String(px / 4);
+  }
+  return `[${twValue(value)}]`;
+}
+
+function twGridTrack(prefix, value) {
+  const text = String(value ?? '').trim();
+  const repeat = /^repeat\(\s*(\d+)\s*,\s*([\s\S]+)\)$/i.exec(text);
+  if (repeat) {
+    const count = Number(repeat[1]);
+    const track = repeat[2].trim();
+    if (count > 0) {
+      if (prefix === 'grid-rows') return `${prefix}-${count}`;
+      if (/^(?:minmax\(\s*0(?:px)?\s*,\s*1fr\s*\)|1fr)$/i.test(track)) return `${prefix}-${count}`;
+    }
+  }
+  return `${prefix}-[${twValue(value)}]`;
+}
+
+function twGridSpan(prefix, value) {
+  const text = String(value ?? '').trim();
+  const span = /^span\s+(\d+)(?:\s*\/\s*(?:span\s+)?(\d+))?$/i.exec(text);
+  if (span && (!span[2] || span[2] === span[1])) return `${prefix}-span-${span[1]}`;
+  if (/^1\s*\/\s*-1$/.test(text)) return `${prefix}-span-full`;
+  const property = prefix === 'col' ? 'grid-column' : 'grid-row';
+  return `[${property}:${twValue(value)}]`;
+}
+
 function tailwindClasses([prop, value]) {
   const keyword = TW_KEYWORDS[`${prop}:${value}`];
   if (keyword) return [keyword];
   if (prop === 'padding') return twSides(value, 'p', ['py', 'px'], ['pt', 'pr', 'pb', 'pl']);
   if (prop === 'margin') return twSides(value, 'm', ['my', 'mx'], ['mt', 'mr', 'mb', 'ml']);
   if (prop === 'gap') return twSides(value, 'gap', ['gap-y', 'gap-x'], []);
+  if (prop === 'column-gap') return [`gap-x-${twSpacingToken(value)}`];
+  if (prop === 'row-gap') return [`gap-y-${twSpacingToken(value)}`];
+  if (prop === 'grid-template-columns') return [twGridTrack('grid-cols', value)];
+  if (prop === 'grid-template-rows') return [twGridTrack('grid-rows', value)];
+  if (prop === 'grid-column') return [twGridSpan('col', value)];
+  if (prop === 'grid-row') return [twGridSpan('row', value)];
+  if (prop === 'filter' || prop === 'backdrop-filter') {
+    const state = prop === 'filter' ? parseFilterCss(value, '') : parseFilterCss('', value);
+    const classes = filterToTailwind(state).split(' ').filter(Boolean);
+    if (classes.length) return classes;
+  }
   if (prop === 'border-radius') {
     if (value === '50%' || /^\d{3,}(\.\d+)?px$/.test(value) && parseFloat(value) >= 999) return ['rounded-full'];
     if (!/^[\d.]+(px|%)( [\d.]+(px|%))*$/.test(value)) return [`[border-radius:${twValue(value)}]`];

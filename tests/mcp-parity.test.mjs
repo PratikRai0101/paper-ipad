@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { GUIDE_TOPICS, SHADER_NAMES, getGuide } from '../WebEngine/src/guides.js';
 import { parseJsxToAst, jsxToSafeHtml, parseJsxComponentModule, SHADER_TAGS, SHADER_IDS } from '../WebEngine/src/jsx-parser.js';
 import { PaperDocument } from '../WebEngine/src/document.js';
+import { tokenProblem } from '../WebEngine/src/mcp-adapter.js';
 import { isSafeSrcset } from '../WebEngine/src/codegen.js';
 import { SHADER_CATALOG } from '../WebEngine/src/shaders/gl-engine.js';
 import {
@@ -79,9 +80,9 @@ test('CANONICAL_TOOLS exposes all 49 exact tools + 5 legacy aliases with valid s
 
 /* ─────────────────────────── test 2: guides ─────────────────────────── */
 
-test('get_guide covers all canonical topics and all 31 shader prop guides', () => {
-  assert.equal(GUIDE_TOPICS.length, 40);
-  assert.equal(SHADER_NAMES.length, 31);
+test('get_guide covers all canonical topics and all 32 shader prop guides', () => {
+  assert.equal(GUIDE_TOPICS.length, 41);
+  assert.equal(SHADER_NAMES.length, 32);
   assert.equal(new Set(GUIDE_TOPICS).size, GUIDE_TOPICS.length);
 
   for (const topic of [
@@ -227,7 +228,34 @@ test('jsx parser expands all shader tags and PaperShader to data-shader wrappers
 
   const compWithShader = jsxToSafeHtml('<FlutedGlass angle={90} tilt={40} />', {});
   assert.ok(compWithShader.includes('data-shader="fluted-glass"'));
-  assert.equal(SHADER_IDS.length, 31);
+  assert.equal(SHADER_IDS.length, 32);
+});
+
+test('ParticleSystem renders as a shader tag and its guide documents intensity, scale, tintHex and Pencil 2 hover vortex', () => {
+  assert.equal(SHADER_TAGS.ParticleSystem, 'particle-system');
+  assert.equal(SHADER_NAMES.includes('ParticleSystem'), true);
+  const html = jsxToSafeHtml('<ParticleSystem angle={120} tilt={54} speed={1.2} intensity={0.72} scale={1.4} tint="#81ACEC" style={{ height: 150 }} />');
+  assert.ok(html.startsWith('<div data-shader="particle-system" data-shader-angle="120" data-shader-tilt="54"'));
+  assert.ok(html.includes('data-shader-speed="1.2"'));
+  assert.ok(html.includes('data-shader-intensity="0.72"'));
+  assert.ok(html.includes('data-shader-scale="1.4"'));
+  assert.ok(html.includes('data-shader-tint="#81ACEC"'));
+  assert.ok(html.includes('<canvas class="paper-gl-canvas"'));
+  const guide = getGuide('components/shaders/ParticleSystem');
+  assert.ok(guide);
+  assert.equal(guide.topic, 'components/shaders/ParticleSystem');
+  assert.equal(guide.shader.id, 'particle-system');
+  assert.deepEqual(guide.shader.defaults, { angle: 120, tilt: 54 });
+  for (const prop of ['angle', 'tilt', 'speed', 'intensity', 'scale', 'tintHex']) {
+    assert.ok(guide.props[prop], `ParticleSystem guide missing prop ${prop}`);
+    assert.ok(guide.content.includes(prop), `ParticleSystem guide content missing ${prop}`);
+  }
+  assert.match(guide.content, /Pencil 2 hover vortex/i);
+  assert.match(guide.content, /vortex attraction/i);
+  assert.ok(GUIDE_TOPICS.includes('components/shaders/ParticleSystem'));
+  const shaderIndex = getGuide('components/shaders');
+  assert.ok(shaderIndex.content.includes('<ParticleSystem />'));
+  assert.match(shaderIndex.content, /32 canonical shader tags/);
 });
 
 test('jsx parser expands registered components with props, defaults, slots, and instance tags', () => {
@@ -1199,6 +1227,70 @@ test('mcp dispatcher creates, aliases, renames and deletes tokens', () => {
   assert.deepEqual(deletedResult.deleted, ['--color-link']);
   assert.deepEqual(deletedResult.tokens, [{ name: '--color-link', result: 'deleted' }]);
   assert.deepEqual(doc.getTokens().map((t) => t.name), ['--color-brand']);
+});
+
+test('mcp dispatcher create_tokens accepts derived color-mix and calc expressions with aliases and token CSS', () => {
+  const { doc, adapter } = makeFakeAdapter();
+  const { ok } = client(adapter);
+  const mix = 'color-mix(in oklch, var(--color-primary) 25%, white)';
+  const calc = 'calc(var(--spacing-gap) * 2)';
+  const result = ok('create_tokens', {
+    tokens: [
+      { type: 'color', name: '--color-primary', value: '#3366FF' },
+      { type: 'color', name: '--color-tint', value: mix },
+      { type: 'spacing', name: '--spacing-gap', value: '12px' },
+      { type: 'spacing', name: '--spacing-gap-2x', value: calc },
+      { type: 'color', name: '--color-tint-alias', value: 'var(--color-tint)' }
+    ]
+  });
+  assert.equal(result.count, 5);
+  assert.deepEqual(result.tokens.map((t) => t.result), ['created', 'created', 'created', 'created', 'created']);
+  const byName = new Map(doc.getTokens().map((token) => [token.name, token]));
+  assert.equal(byName.get('--color-tint').value, mix);
+  assert.equal(byName.get('--color-tint-alias').value, mix);
+  assert.equal(byName.get('--color-tint-alias').aliasOf, '--color-tint');
+  assert.equal(byName.get('--spacing-gap-2x').value, calc);
+  const css = doc.toTokensCss();
+  assert.ok(css.includes(`--color-tint: ${mix};`));
+  assert.ok(css.includes(`--color-tint-alias: ${mix};`));
+  assert.ok(css.includes(`--spacing-gap-2x: ${calc};`));
+
+  const nextMix = 'color-mix(in oklch, var(--color-primary) 40%, black)';
+  const updated = ok('set_tokens', { tokens: [{ name: '--color-tint', value: nextMix }] });
+  assert.equal(updated.count, 1);
+  assert.equal(doc.getTokens().find((token) => token.name === '--color-tint').value, nextMix);
+  assert.equal(doc.getTokens().find((token) => token.name === '--color-tint-alias').value, nextMix);
+  assert.ok(doc.toTokensCss().includes(`--color-tint: ${nextMix};`));
+  assert.ok(doc.toTokensCss().includes(`--spacing-gap-2x: ${calc};`));
+});
+
+test('tokenProblem allows safe derived expressions and rejects injection, url(), unbalanced parens and invalid CSS', () => {
+  const previous = globalThis.CSS;
+  globalThis.CSS = { supports: (property, value) => !/invalid-value/.test(String(value)) };
+  try {
+    assert.equal(tokenProblem({ name: '--color-tint', cssVar: '--color-tint', type: 'color', value: 'color-mix(in oklch, var(--color-primary) 25%, white)' }), null);
+    assert.equal(tokenProblem({ name: '--spacing-gap-2x', cssVar: '--spacing-gap-2x', type: 'spacing', value: 'calc(var(--spacing-gap) * 2)' }), null);
+    assert.equal(tokenProblem({ name: '--spacing-min', cssVar: '--spacing-min', type: 'spacing', value: 'min(12px, 2vw)' }), null);
+    assert.equal(tokenProblem({ name: '--spacing-max', cssVar: '--spacing-max', type: 'spacing', value: 'max(1rem, 16px)' }), null);
+    assert.equal(tokenProblem({ name: '--spacing-clamp', cssVar: '--spacing-clamp', type: 'spacing', value: 'clamp(1rem, 2vw, 2rem)' }), null);
+    const bad = [
+      { type: 'color', value: 'color-mix(in oklch, red, blue); color: red' },
+      { type: 'color', value: 'color-mix(in oklch, red, blue){}' },
+      { type: 'color', value: 'url(https://example.com/x.png)' },
+      { type: 'spacing', value: 'expression(alert(1))' },
+      { type: 'spacing', value: 'calc(100% - 8px' },
+      { type: 'color', value: 'color-mix(in oklch, red 150%, blue)' },
+      { type: 'spacing', value: 'color-mix(in oklch, red, blue)' },
+      { type: 'color', value: 'calc(1 + 1)' },
+      { type: 'color', value: 'invalid-value' }
+    ];
+    for (const entry of bad) {
+      assert.ok(tokenProblem({ name: '--bad', cssVar: '--bad', ...entry }), `${entry.type} ${entry.value} should be rejected`);
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.CSS;
+    else globalThis.CSS = previous;
+  }
 });
 
 test('mcp dispatcher filters, sorts and pages comment threads, and reports their authors', () => {

@@ -127,3 +127,105 @@ test('roundedOr keeps a stored 0 and falls back on missing or invalid values', (
   assert.equal(roundedOr('', 132), 132);
   assert.equal(roundedOr('1} onError={x', 132), 132);
 });
+
+function makeTailwindElement({ tagName = 'DIV', computed = {}, inline = {} } = {}) {
+  const inlineStyle = {
+    getPropertyValue: (prop) => inline[prop] ?? '',
+    [Symbol.iterator]: function* iterateInline() {
+      yield* Object.keys(inline);
+    }
+  };
+  return {
+    nodeType: 1,
+    tagName,
+    dataset: {},
+    style: inlineStyle,
+    classList: { contains: () => false },
+    getAttribute: () => null,
+    childNodes: [],
+    textContent: '',
+    querySelector: () => null
+  };
+}
+
+test('serializeCode tailwind exports CSS Grid utilities for tracks, spans and gaps', () => {
+  const previous = globalThis.getComputedStyle;
+  try {
+    globalThis.getComputedStyle = () => ({
+      display: 'grid',
+      gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+      gridTemplateRows: 'repeat(2, minmax(0, 1fr))',
+      columnGap: '16px',
+      rowGap: '12px',
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      color: 'rgb(0, 0, 0)'
+    });
+    const grid = makeTailwindElement({
+      computed: {},
+      inline: {
+        display: 'grid',
+        'grid-template-columns': 'repeat(3, minmax(0, 1fr))',
+        'grid-template-rows': 'repeat(2, minmax(0, 1fr))',
+        'grid-column': 'span 2 / span 2',
+        'grid-row': 'span 2 / span 2',
+        'column-gap': '16px',
+        'row-gap': '12px'
+      }
+    });
+    const jsx = serializeCode(grid, 'tailwind');
+    for (const cls of ['grid', 'grid-cols-3', 'grid-rows-2', 'col-span-2', 'row-span-2', 'gap-x-4', 'gap-y-3']) {
+      assert.ok(jsx.includes(cls), `missing ${cls} in ${jsx}`);
+    }
+
+    globalThis.getComputedStyle = () => ({
+      display: 'inline-grid',
+      gridTemplateColumns: 'repeat(4, 1fr)',
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      color: 'rgb(0, 0, 0)'
+    });
+    const inlineGrid = makeTailwindElement({
+      inline: {
+        display: 'inline-grid',
+        'grid-template-columns': 'repeat(4, 1fr)',
+        'grid-column': 'span 3'
+      }
+    });
+    const inlineJsx = serializeCode(inlineGrid, 'tailwind');
+    for (const cls of ['inline-grid', 'grid-cols-4', 'col-span-3']) {
+      assert.ok(inlineJsx.includes(cls), `missing ${cls} in ${inlineJsx}`);
+    }
+
+    globalThis.getComputedStyle = () => ({
+      display: 'grid',
+      gridTemplateColumns: '200px 1fr',
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      color: 'rgb(0, 0, 0)'
+    });
+    const arbitrary = makeTailwindElement({ inline: { display: 'grid', 'grid-template-columns': '200px 1fr' } });
+    assert.ok(serializeCode(arbitrary, 'tailwind').includes('grid-cols-[200px_1fr]'));
+  } finally {
+    globalThis.getComputedStyle = previous;
+  }
+});
+
+test('serializeCode tailwind exports image and backdrop filter utilities', () => {
+  const previous = globalThis.getComputedStyle;
+  try {
+    globalThis.getComputedStyle = () => ({
+      display: 'block',
+      filter: 'brightness(110%) contrast(125%) saturate(125%) hue-rotate(15deg)',
+      backdropFilter: 'blur(12px)',
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      color: 'rgb(0, 0, 0)'
+    });
+    const img = makeTailwindElement({ tagName: 'IMG' });
+    img.getAttribute = (name) => (name === 'src' ? '/assets/photo.jpg' : name === 'alt' ? 'Photo' : null);
+    const jsx = serializeCode(img, 'tailwind');
+    for (const cls of ['brightness-110', 'contrast-125', 'saturate-125', 'hue-rotate-15', 'backdrop-blur-md']) {
+      assert.ok(jsx.includes(cls), `missing ${cls} in ${jsx}`);
+    }
+    assert.equal(/style=\{\{[^}]*filter:/.test(jsx), false);
+  } finally {
+    globalThis.getComputedStyle = previous;
+  }
+});
