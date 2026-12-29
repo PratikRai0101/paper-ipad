@@ -6,8 +6,8 @@
  * - Live MCP HTML artboard ingestion (Napkin-style plain .html files)
  */
 
-import { buildDerivedScaleTokens, isDerivedTokenExpr, validateTokenExpr } from './tokens-expr.js';
-import { SHADER_CATALOG } from './shaders/gl-engine.js';
+import { buildDerivedScaleTokens, isDerivedTokenExpr, tokenSafetyProblem, validateTokenExpr } from './tokens-expr.js';
+import { SHADER_CATALOG, shaderDefaults } from './shaders/gl-engine.js';
 import { escapeHtml, isSafeSrcset, isSafeUrl } from './codegen.js';
 
 export const DEFAULT_TOKENS = [
@@ -31,15 +31,27 @@ export function nextId(prefix = 'node') {
   return `${prefix}-${uidCounter}`;
 }
 
+/** A layer's shader settings, with the shader's own defaults for whatever its attributes leave out */
+export function shaderPropsOf(el) {
+  const d = el.dataset;
+  const { speed, intensity, scale } = shaderDefaults(d.shader);
+  return {
+    type: d.shader, angle: Number(d.shaderAngle || 132), tilt: Number(d.shaderTilt || 58) / 100, speed: Number(d.shaderSpeed ?? speed),
+    intensity: Number(d.shaderIntensity ?? intensity), scale: Number(d.shaderScale ?? scale), tintHex: d.shaderTint || null
+  };
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const idPrefix = `svg${[...crypto.getRandomValues(new Uint32Array(2))].map((n) => n.toString(36)).join('')}`;
 let idCounter = 0;
+const ID_LIST_ATTRS = new Set(['for', 'aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'headers', 'list']);
 
 /**
  * Gives every SVG id under `root` a fresh, collision-free name and rewrites the references to it, so gradients,
  * clips, masks, filters and <use> keep working while pasted ids can never shadow the app's own elements.
  * Each outer <svg> is its own scope, because separate exports often reuse ids such as "a" or "paint0_linear".
- * `htmlIds` also renames ids on HTML elements. Equal ones stay equal, because a CSS #id rule styles all of them.
+ * `htmlIds` also renames ids on HTML elements, or only those it returns true for when it is a function. Equal ones stay
+ * equal, because a CSS #id rule styles all of them.
  */
 export function remapSvgIds(root, htmlIds = false) {
   const elements = [root, ...root.querySelectorAll('*')];
@@ -65,7 +77,7 @@ export function remapSvgIds(root, htmlIds = false) {
   if (htmlIds) {
     for (const el of elements) {
       const id = !isSvg(el) && el.getAttribute?.('id');
-      if (!id) continue;
+      if (!id || (typeof htmlIds === 'function' && !htmlIds(id))) continue;
       if (!firstInDocument.has(id)) firstInDocument.set(id, `${idPrefix}-${idCounter += 1}`);
       el.setAttribute('id', firstInDocument.get(id));
     }
@@ -95,11 +107,11 @@ export function remapSvgIds(root, htmlIds = false) {
       const name = attr.name.toLowerCase();
       let value = attr.value;
       if (name === 'id') continue;
-      if (isSvg(el) && (name === 'href' || name === 'xlink:href')) {
+      if (name === 'href' || name === 'xlink:href') {
         const target = value.trim();
         const fresh = target.startsWith('#') && resolve(target.slice(1));
         if (fresh) value = `#${fresh}`;
-      } else if (name === 'aria-labelledby' || name === 'aria-describedby') {
+      } else if (ID_LIST_ATTRS.has(name)) {
         value = value.split(/\s+/).map((id) => resolve(id) ?? id).join(' ');
       } else if (/url\(/i.test(value)) {
         value = remapUrls(value);
@@ -107,6 +119,14 @@ export function remapSvgIds(root, htmlIds = false) {
       if (value !== attr.value) attr.value = value;
     }
   }
+}
+
+/** Gives a copy of `source` its own ids. An id styled by a <style> outside the copy is kept, or the copy would lose that styling. */
+export function remapCloneIds(clone, source) {
+  const css = [...(source.closest('.canvas-world')?.querySelectorAll('style') || [])]
+    .filter((style) => !source.contains(style)).map((style) => style.textContent).join('\n');
+  const styled = new Set([...css.matchAll(/#((?:[\w-]|[^\x00-\x7F])+)(?=[^{};]*\{)/g)].map(([, id]) => id));
+  remapSvgIds(clone, (id) => !styled.has(id));
 }
 
 const BLOCKED_TAGS = [
@@ -273,8 +293,9 @@ export class PaperScene {
     const value = String(rawValue ?? '').trim();
     const property = { color: 'color', radius: 'border-radius', spacing: 'padding', fontSize: 'font-size', letterSpacing: 'letter-spacing' }[token?.type];
     if (!property || !value || !CSS.supports(property, value)) return false;
-    // calc() and color-mix() may use other tokens. The browser accepts any var() here, so look inside for mistakes it would only show as a blank.
-    if (isDerivedTokenExpr(value) && (validateTokenExpr(token.type, value) || this.#dependsOn(value, cssVar))) return false;
+    // The browser accepts anything alongside a var(), so look inside for unsafe parts and for mistakes it would only show as a blank
+    if (tokenSafetyProblem(value) || this.#dependsOn(value, cssVar)) return false;
+    if (isDerivedTokenExpr(value) && validateTokenExpr(token.type, value)) return false;
     if (token.value === value) return true;
     this.snapshot();
     token.value = value;
@@ -305,7 +326,7 @@ export class PaperScene {
     const at = this.tokens.findIndex((t) => t.cssVar === cssVar);
     if (at < 0) return 0;
     const taken = new Set(this.tokens.flatMap((t) => [t.name.toLowerCase(), t.cssVar.toLowerCase()]));
-    const shades = buildDerivedScaleTokens(this.tokens[at].name, baseHex)
+    const shades = buildDerivedScaleTokens(this.tokens[at].cssVar, baseHex)
       .filter((t) => !taken.has(t.name.toLowerCase()))
       .map((t) => ({ ...t, group: this.tokens[at].group }));
     if (!shades.length) return 0;
@@ -439,6 +460,7 @@ export class PaperScene {
 
   seedWorkspace(preset = 'barley') {
     this.worldEl.innerHTML = '';
+    this.shaderEngine.pruneDisconnected(); // Only a few canvases get their own WebGL context, so free the old page's first
 
     // 1. Barley Editorial Landing Artboard (Exact homage to barley-layout.png)
     const barley = this.#createArtboard({
@@ -564,6 +586,7 @@ export class PaperScene {
   /** Page 2: every shader in the catalog, live */
   seedShaderKitPage() {
     this.worldEl.innerHTML = '';
+    this.shaderEngine.pruneDisconnected();
     this.worldEl.append(...SHADER_CATALOG.map((sh, idx) => this.#shaderTile(sh, idx)));
     this.#hydrateCanvases();
     this.select(this.worldEl.querySelector('[data-shader="fluted-glass"]'));
@@ -792,7 +815,7 @@ export class PaperScene {
       type: shaderType,
       angle,
       tilt: tilt / 100,
-      intensity: el.dataset.shaderIntensity != null ? Number(el.dataset.shaderIntensity) : 0.62
+      intensity: el.dataset.shaderIntensity != null ? Number(el.dataset.shaderIntensity) : shaderDefaults(shaderType).intensity
     });
     this.shaderEngine.update(canvas, { type: shaderType, angle, tilt: tilt / 100 });
     this.onChange('shader');
@@ -879,7 +902,7 @@ export class PaperScene {
       for (const ch of node.children) reassign(ch);
     };
     reassign(clone);
-    remapSvgIds(clone);
+    remapCloneIds(clone, sel);
 
     if (clone.classList.contains('paper-artboard')) {
       const left = (parseFloat(sel.style.left) || 0) + 28;
@@ -1079,15 +1102,7 @@ export class PaperScene {
     this.worldEl.querySelectorAll('[data-shader]').forEach((wrap) => {
       const canvas = wrap.querySelector(':scope > canvas.paper-gl-canvas');
       if (!canvas) return;
-      this.shaderEngine.register(canvas, {
-        type: wrap.dataset.shader,
-        angle: Number(wrap.dataset.shaderAngle || 132),
-        tilt: Number(wrap.dataset.shaderTilt || 58) / 100,
-        intensity: wrap.dataset.shaderIntensity != null ? Number(wrap.dataset.shaderIntensity) : 0.62,
-        scale: wrap.dataset.shaderScale != null ? Number(wrap.dataset.shaderScale) : 1,
-        speed: wrap.dataset.shaderSpeed != null ? Number(wrap.dataset.shaderSpeed) : 1.0,
-        tintHex: wrap.dataset.shaderTint || null
-      });
+      this.shaderEngine.register(canvas, shaderPropsOf(wrap));
     });
     this.worldEl.querySelectorAll('canvas[data-botanical="true"]').forEach((c) => this.#drawBotanical(c));
   }
@@ -1095,11 +1110,7 @@ export class PaperScene {
   /** Draws one frame of every shader and illustration under `root`, for pages the live engine isn't running */
   paintStills(root) {
     root.querySelectorAll('[data-shader] > canvas.paper-gl-canvas').forEach((canvas) => {
-      const { shader, shaderAngle = 132, shaderTilt = 58, shaderSpeed = 1, shaderIntensity = 0.62, shaderScale = 1, shaderTint = null } = canvas.parentElement.dataset;
-      const still = this.shaderEngine.renderStill({
-        type: shader, angle: Number(shaderAngle), tilt: Number(shaderTilt) / 100, speed: Number(shaderSpeed),
-        intensity: Number(shaderIntensity), scale: Number(shaderScale), tintHex: shaderTint
-      }, Math.max(1, canvas.offsetWidth) * 2, Math.max(1, canvas.offsetHeight) * 2);
+      const still = this.shaderEngine.renderStill(shaderPropsOf(canvas.parentElement), Math.max(1, canvas.offsetWidth) * 2, Math.max(1, canvas.offsetHeight) * 2);
       if (!still) return;
       canvas.width = still.width;
       canvas.height = still.height;

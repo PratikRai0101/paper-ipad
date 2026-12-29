@@ -95,14 +95,18 @@ const COLOR_SPACES = new Set([
   'oklch'
 ]);
 
-/** Returns an error string for forbidden/injection constructs, otherwise null. */
-function safetyProblem(value) {
+/**
+ * Returns an error string for constructs no token may contain, whatever its type, otherwise null. A browser accepts
+ * anything inside var(), so `CSS.supports` alone would let `var(--missing, url(...))` through and load it.
+ */
+export function tokenSafetyProblem(value) {
   if (typeof value !== 'string') return 'Expression must be a string.';
   const trimmed = value.trim();
   if (!trimmed) return 'Expression is empty.';
   if (/[;{}<>]/.test(trimmed)) return 'Expression contains disallowed characters (; { } < >).';
   if (/\\/.test(trimmed)) return 'Backslash escapes are not allowed in token expressions.';
   if (/\burl\s*\(/i.test(trimmed)) return 'url() is not allowed in token expressions.';
+  if (/\b(?:image-set|image|src)\s*\(/i.test(trimmed)) return 'Image functions are not allowed in token expressions.';
   if (/\bexpression\s*\(/i.test(trimmed)) return 'expression() is not allowed in token expressions.';
   if (/\b(?:javascript|vbscript)\s*:/i.test(trimmed)) return 'Script URLs are not allowed in token expressions.';
   if (/\/\*/.test(trimmed)) return 'CSS comments are not allowed in token expressions.';
@@ -344,7 +348,7 @@ export function isDerivedTokenExpr(value) {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
   if (!trimmed) return false;
-  if (safetyProblem(trimmed)) return false;
+  if (tokenSafetyProblem(trimmed)) return false;
   const top = topLevelFunction(trimmed);
   if (!top || !DERIVED_FUNCTIONS.has(top.name)) return false;
   return functionSyntaxProblem(top, null) === null;
@@ -357,7 +361,7 @@ export function isDerivedTokenExpr(value) {
 export function validateTokenExpr(type, value) {
   if (typeof value !== 'string') return 'Token value must be a string.';
   const trimmed = value.trim();
-  const safety = safetyProblem(trimmed);
+  const safety = tokenSafetyProblem(trimmed);
   if (safety) return safety;
   const tokenType = typeof type === 'string' ? type : '';
 
@@ -454,8 +458,9 @@ export function generateOklchScale(baseHex) {
 
 function normalizeBaseVar(baseTokenName) {
   const raw = String(baseTokenName ?? '').trim();
-  if (!raw) return '--color-brand';
-  return raw.startsWith('--') ? raw : `--${raw}`;
+  if (/^--[\w-]*\w$/.test(raw)) return raw;
+  const slug = raw.replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '');
+  return `--${slug || 'color-brand'}`;
 }
 
 /**

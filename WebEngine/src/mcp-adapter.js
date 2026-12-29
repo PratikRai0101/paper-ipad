@@ -12,8 +12,8 @@ import { exportScale, layerToSvg, rasterize } from './exporter.js';
 import { fillLayers } from './fills.js';
 import { jsxToSafeHtml } from './jsx-parser.js';
 import { createMcpDispatcher, validateToolCall } from './mcp-registry.js';
-import { applyStyles, cssProperty, detachToken, invalidStyles, unmarkWorking } from './scene.js';
-import { isDerivedTokenExpr, validateTokenExpr } from './tokens-expr.js';
+import { applyStyles, cssProperty, detachToken, invalidStyles, shaderPropsOf, unmarkWorking } from './scene.js';
+import { isDerivedTokenExpr, tokenSafetyProblem, validateTokenExpr } from './tokens-expr.js';
 
 const READ_ONLY = new Set([
   'get_basic_info', 'get_node_info', 'get_children', 'get_tree_summary', 'find_nodes', 'get_selection', 'get_computed_styles', 'get_fill_image',
@@ -180,35 +180,12 @@ function cleanRichTextFragment(fragment) {
 /** CSS variables the app draws itself with. A project's tokens may not replace them. */
 export const isAppVariable = (cssVar) => /^--(?:(?:c|paper)-|font-(?:sans|display|serif|mono)$)/.test(cssVar);
 
-function hasBalancedParens(value) {
-  let depth = 0;
-  let quote = '';
-  for (let i = 0; i < value.length; i += 1) {
-    const ch = value[i];
-    if (quote) {
-      if (ch === '\\') i += 1;
-      else if (ch === quote) quote = '';
-      continue;
-    }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '(') depth += 1;
-    else if (ch === ')') {
-      depth -= 1;
-      if (depth < 0) return false;
-    }
-  }
-  return depth === 0 && quote === '';
-}
-
 export function tokenProblem({ name, cssVar, type, value }) {
   if (isAppVariable(cssVar)) return `"${cssVar}" is a variable the app itself uses. Choose another cssVar.`;
   const text = typeof value === 'string' ? value : value == null ? '' : String(value);
   const property = TOKEN_PROPERTY[type];
   const invalid = () => `"${value}" isn't a valid ${type} value for "${name}".`;
-  if (/[;{}<>]/.test(text)
-    || /\burl\s*\(/i.test(text)
-    || /\bexpression\s*\(/i.test(text)
-    || !hasBalancedParens(text)) {
+  if (text.trim() && tokenSafetyProblem(text)) {
     return invalid();
   }
   if (/^(?:color-mix|calc|min|max|clamp)\s*\(/i.test(text) || isDerivedTokenExpr(text)) {
@@ -637,11 +614,7 @@ export class McpAdapter {
   }
 
   #shaderProps(el) {
-    const d = el.dataset;
-    return {
-      type: d.shader, angle: Number(d.shaderAngle ?? 132), tilt: Number(d.shaderTilt ?? 58) / 100, speed: Number(d.shaderSpeed ?? 1),
-      intensity: Number(d.shaderIntensity ?? 0.62), scale: Number(d.shaderScale ?? 1), tintHex: d.shaderTint || null
-    };
+    return shaderPropsOf(el);
   }
 
   #styles(el) {

@@ -7,7 +7,7 @@
  */
 
 import { parseJsxComponentModule, parseJsxToAst } from './jsx-parser.js';
-import { isDerivedTokenExpr, validateTokenExpr } from './tokens-expr.js';
+import { isDerivedTokenExpr, tokenSafetyProblem, validateTokenExpr } from './tokens-expr.js';
 
 const TOKEN_TYPE_GROUPS = Object.freeze({
   color: 'Color',
@@ -84,11 +84,15 @@ function inferAliasFromValue(value) {
   return null;
 }
 
-/** Derived expressions (color-mix/calc/min/max/clamp) are validated separately from simple values. */
-function checkDerivedTokenValue(type, value, name) {
-  if (typeof value !== 'string') return;
-  const trimmed = value.trim();
+/** Whether a stored value may be written into a stylesheet. An unresolved alias has none yet, which is harmless. */
+const isSafeTokenValue = (value) => !String(value ?? '').trim() || tokenSafetyProblem(String(value)) === null;
+
+/** Every value must be safe to put in a stylesheet. Derived expressions (color-mix/calc/min/max/clamp) must also be well formed. */
+function checkTokenValue(type, value, name) {
+  const trimmed = String(value ?? '').trim();
   if (!trimmed) return;
+  const unsafe = tokenSafetyProblem(trimmed);
+  if (unsafe) throw new Error(`Invalid token value for "${name}": ${unsafe}`);
   const derivedStart = /^(?:color-mix|calc|min|max|clamp)\s*\(/i.test(trimmed);
   if (!derivedStart && !isDerivedTokenExpr(trimmed)) return;
   const rawType = String(type ?? '').toLowerCase();
@@ -577,7 +581,7 @@ export class PaperDocument {
       if (!aliasOf && (valueRaw === undefined || valueRaw === null || String(valueRaw).trim() === '')) {
         throw new Error(`Token value is required for "${name}".`);
       }
-      if (!aliasOf) checkDerivedTokenValue(type, valueRaw, name);
+      if (!aliasOf) checkTokenValue(type, valueRaw, name);
       let cssVar = null;
       if (raw.cssVar != null && String(raw.cssVar).trim()) {
         cssVar = String(raw.cssVar).trim();
@@ -669,7 +673,7 @@ export class PaperDocument {
             existing.value = '';
           } else {
             const nextType = typeof raw.type === 'string' && raw.type.trim() ? raw.type.trim() : existing.type;
-            checkDerivedTokenValue(nextType, valueStr, existing.name);
+            checkTokenValue(nextType, valueStr, existing.name);
             existing.aliasOf = null;
             existing.value = valueStr;
           }
@@ -738,7 +742,7 @@ export class PaperDocument {
       if (!aliasOf && (valueRaw === undefined || valueRaw === null || String(valueRaw).trim() === '')) {
         throw new Error(`Token value is required for "${rawName}".`);
       }
-      if (!aliasOf) checkDerivedTokenValue(type, valueRaw, rawName);
+      if (!aliasOf) checkTokenValue(type, valueRaw, rawName);
       let cssVar = null;
       if (rawCssVar) {
         if (!/^--[A-Za-z0-9_-]+$/.test(rawCssVar)) throw new Error(`Invalid token cssVar: ${rawCssVar}`);
@@ -795,7 +799,7 @@ export class PaperDocument {
     }
     try { this._resolveAliases(); } catch { /* keep last resolved values for inspection */ }
 
-    let list = this.tokens;
+    let list = format === 'json' ? this.tokens : this.tokens.filter((token) => isSafeTokenValue(token.value));
     if (opts.types != null) {
       const wanted = (Array.isArray(opts.types) ? opts.types : [opts.types]).map((t) => String(t).toLowerCase());
       list = list.filter((token) => wanted.includes(String(token.type).toLowerCase()));
@@ -857,7 +861,7 @@ export class PaperDocument {
   /** CSS custom-property declarations, one per line: `--color-primary: #ff0000;` */
   toCssVars() {
     try { this._resolveAliases(); } catch { /* keep last values */ }
-    return this.tokens.map((token) => `${token.cssVar}: ${token.value};`).join('\n');
+    return this.tokens.filter((token) => isSafeTokenValue(token.value)).map((token) => `${token.cssVar}: ${token.value};`).join('\n');
   }
 
   /** A full `:root { ... }` stylesheet for standalone index.html exports. */
@@ -869,7 +873,7 @@ export class PaperDocument {
   getCssVarsMap() {
     try { this._resolveAliases(); } catch { /* keep last values */ }
     const out = {};
-    for (const token of this.tokens) out[token.cssVar] = token.value;
+    for (const token of this.tokens) if (isSafeTokenValue(token.value)) out[token.cssVar] = token.value;
     return out;
   }
 
@@ -1672,6 +1676,8 @@ export class PaperDocument {
           : tokenCssVarFromName(name);
         if (doc.tokens.some((existing) => existing.name === name || existing.cssVar === cssVar)) continue;
         let value = typeof token.value === 'string' ? token.value : (token.value == null ? '' : String(token.value));
+        value = value.replace(/\s+/g, ' ');
+        if (!isSafeTokenValue(value)) continue;
         let aliasOf = typeof token.aliasOf === 'string' && token.aliasOf.trim() ? token.aliasOf.trim() : null;
         if (!aliasOf) {
           const inferred = inferAliasFromValue(value);
