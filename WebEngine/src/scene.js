@@ -967,7 +967,7 @@ export class PaperScene {
     pin.className = 'comment-pin';
     pin.dataset.commentPin = String(num);
     pin.dataset.targetNodeId = targetNode?.dataset?.nodeId || '';
-    pin.dataset.tip = `Comment #${num} — Tap to view or edit`;
+    pin.dataset.tip = `Comment #${num}`;
     pin.style.left = `${Math.round(worldX)}px`;
     pin.style.top = `${Math.round(worldY)}px`;
     renderCommentPin(pin, null);

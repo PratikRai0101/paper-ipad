@@ -82,7 +82,7 @@
       <div class="home-header">
         <div>
           <h1 id="homeTitle">Recents</h1>
-          <p class="home-sub" id="homeSubtitle">Plain HTML, CSS &amp; WebGL2 canvases — synced live over local Paper MCP.</p>
+          <p class="home-sub" id="homeSubtitle">HTML, CSS, and WebGL2 canvases on this device.</p>
         </div>
         <div class="home-actions">
           <button class="p-btn-ghost" id="btnHomeGuide">Guide</button>
@@ -93,7 +93,7 @@
 
       <div class="home-search" id="homeSearchRow">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.3" stroke="currentColor" stroke-width="1.4" /><path d="M10.3 10.3L13.4 13.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-        <input type="search" id="inpHomeSearch" placeholder="Search names, tags and text in your designs" aria-label="Search projects" autocapitalize="off" spellcheck="false" />
+        <input type="search" id="inpHomeSearch" placeholder="Search projects, tags, text" aria-label="Search projects" autocapitalize="off" spellcheck="false" />
       </div>
       <p class="home-empty hidden" id="homeEmpty"></p>
 
@@ -112,7 +112,7 @@
           </div>
           <div class="project-meta">
             <strong>Barley</strong>
-            <span>Edited just now · Responsive + Flex</span>
+            <span>Responsive Flex layout</span>
           </div>
         </button>
 
@@ -126,18 +126,18 @@
           </div>
           <div class="project-meta">
             <strong>Sunlight App</strong>
-            <span>Components · Props · Slots</span>
+            <span>Components and slots</span>
           </div>
         </button>
 
         <button class="project-card" data-open-project="shaders">
           <div class="project-preview shader-prev">
             <div class="prev-fluted"></div>
-            <span class="prev-tag">WebGL2 · 0 deps</span>
+            <span class="prev-tag">WebGL2</span>
           </div>
           <div class="project-meta">
             <strong>Shader Kit</strong>
-            <span>Fluted Glass · Liquid Metal · Mesh</span>
+            <span>Fluted Glass, Liquid Metal, Mesh</span>
           </div>
         </button>
       </div>
@@ -153,9 +153,7 @@
         <div class="projects-grid" id="archivedProjectsGrid"></div>
       </div>
 
-      <!-- Dedicated Live 17-Shader Gallery View (shown when clicking "Shader Kit" in Home sidebar) -->
       <div class="hidden" id="homeShadersSection">
-        <div class="home-section-label">Live WebGL2 Shaders · Zero Runtime Dependencies</div>
         <div class="projects-grid" id="homeShadersGrid"></div>
       </div>
     </main>
@@ -179,7 +177,7 @@
           <button class="p-icon-btn" id="btnShowOnboarding" data-tip="iPad &amp; Pencil Guide" aria-label="Guide">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.25" /><path d="M6.4 6.2C6.4 5.2 7.1 4.6 8.1 4.6C9 4.6 9.7 5.2 9.7 6C9.7 6.8 9 7.2 8.4 7.6C8.1 7.8 8 8.1 8 8.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /><circle cx="8" cy="11" r="0.8" fill="currentColor" /></svg>
           </button>
-          <button class="p-icon-btn" id="btnCollapsePanels" data-tip="Focus Canvas — Hide Sidebars" aria-label="Collapse Sidebars">
+          <button class="p-icon-btn" id="btnCollapsePanels" data-tip="Hide sidebars" aria-label="Collapse Sidebars">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.3" /><line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.3" /></svg>
           </button>
         </div>
@@ -260,7 +258,7 @@
           </button>
           <button class="comp-item" data-insert-comp="shader-tile">
             <span class="comp-thumb thumb-shader"></span>
-            <span class="comp-item-meta"><strong>FlutedShader</strong><small>WebGL2 · 0 deps</small></span>
+            <span class="comp-item-meta"><strong>FlutedShader</strong><small>WebGL2</small></span>
           </button>
           <button class="comp-item" data-insert-comp="bento-row">
             <span class="comp-thumb thumb-flex"><i></i><i></i></span>
@@ -281,7 +279,7 @@
       </div>
 
       <footer class="left-footer">
-        <span>Paper · iPadOS</span>
+        <span>Paper</span>
         <button class="mcp-foot-btn" id="btnOpenMcpModal">
           <span class="status-dot"></span>
           <span id="mcpFootLabel">MCP ready</span>
@@ -294,20 +292,20 @@
       <button class="rail-tool active" data-tool="select" data-tip="Select &amp; CSS X-Ray">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M4 2.4L12.6 8.4L8.3 9.1L6.3 13.5L4 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" /></svg>
       </button>
-      <button class="rail-tool" data-tool="hand" data-tip="Hand — Pan Canvas">
+      <button class="rail-tool" data-tool="hand" data-tip="Hand (Pan)">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M6 8.2V3.6M8 7.8V2.8M10 8.2V3.8M12 9.2V5.6M4.4 9.8L6 8.2V11.5C6 13.1 7.4 14 9 14C10.9 14 12 12.6 12 10.6V9.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
       <div class="rail-divider"></div>
-      <button class="rail-tool" data-tool="artboard" data-tip="Artboard — New Screen">
+      <button class="rail-tool" data-tool="artboard" data-tip="Artboard">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 5.5V3H5.5M10.5 3H13V5.5M13 10.5V13H10.5M5.5 13H3V10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
       </button>
-      <button class="rail-tool" data-tool="frame" data-tip="Frame — Flex Container">
+      <button class="rail-tool" data-tool="frame" data-tip="Frame">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="3" y="3" width="10" height="10" rx="1.4" stroke="currentColor" stroke-width="1.3" /></svg>
       </button>
-      <button class="rail-tool" data-tool="sketch" data-tip="Sketch — Draw Boxes &amp; Splits">
+      <button class="rail-tool" data-tool="sketch" data-tip="Sketch boxes and splits">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.4L12.2 8.4L9.7 13.2H6.3L3.8 8.4L8 2.4Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /><circle cx="8" cy="8.4" r="1.2" fill="currentColor" /></svg>
       </button>
-      <button class="rail-tool" data-tool="pen" data-tip="Pen — Bézier Vector Path">
+      <button class="rail-tool" data-tool="pen" data-tip="Pen (Bézier path)">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 13L4.3 7.6L9.4 3.6L12.4 6.6L8.4 11.7L3 13ZM3 13L6.9 9.1" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" /><circle cx="7.7" cy="8.3" r="1.1" stroke="currentColor" stroke-width="1.1" /><path d="M9.8 2.6L13.4 6.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
       </button>
       <button class="rail-tool" data-tool="text" data-tip="Text Layer">
@@ -323,7 +321,7 @@
       <button class="rail-tool" id="btnRailImage" data-tip="Import Photo from Library">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="2.4" y="2.8" width="11.2" height="10.4" rx="1.8" stroke="currentColor" stroke-width="1.25" /><circle cx="5.8" cy="6" r="1.1" fill="currentColor" /><path d="M3 11.4L6.4 8.2L9.1 10.6L11 8.8L13.2 11.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
-      <button class="rail-tool" data-tool="shader" data-tip="Paper Shaders — Hover &amp; Tilt Pencil">
+      <button class="rail-tool" data-tool="shader" data-tip="Shaders">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L13 5V11L8 13.8L3 11V5L8 2.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" /><path d="M8 8V13.8M8 8L13 5M8 8L3 5" stroke="currentColor" stroke-width="1.15" /></svg>
       </button>
       <button class="rail-tool" id="btnRailPaste" data-tip="Paste HTML, SVG, or Text">
@@ -331,7 +329,7 @@
       </button>
       <input type="file" id="webPhotoInput" accept="image/*" class="hidden" />
       <div class="rail-spacer"></div>
-      <button class="rail-tool" data-tool="agent" data-tip="Agent Lasso — Circle to Edit">
+      <button class="rail-tool" data-tool="agent" data-tip="Lasso edit">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
           <path d="M2.8 13.2L8.6 7.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
           <path d="M10.5 2.4L11.2 4.8L13.6 5.5L11.2 6.2L10.5 8.6L9.8 6.2L7.4 5.5L9.8 4.8L10.5 2.4Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
@@ -378,10 +376,9 @@
           </div>
         </div>
         <div class="fb-sensor">
-          <span class="fb-kicker">M2 PENCIL 2 LIVE</span>
           <span id="pencilSensorLive">Hover or press Pencil on canvas…</span>
         </div>
-        <div class="fb-note"><strong>iOS Tick</strong> plays Apple's native iPadOS picker-wheel micro-tick on snaps &amp; commits (zero synthetic buzz). Switch to <strong>Haptics</strong> for completely silent speakers.</div>
+        <div class="fb-note"><strong>iOS Tick</strong> plays the system tick on snaps and commits. Choose <strong>Haptics</strong> for silent audio.</div>
       </div>
 
       <!-- Bimanual Left-Edge Thumb Modifier Rail (Freely Draggable + Vertical/Horizontal Flip) -->
@@ -435,14 +432,9 @@
 
       <!-- Universal Single-Protocol Paper MCP Callout Card (1 Endpoint -> Every Agent) -->
       <div class="mcp-callout-card hidden" id="mcpCalloutCard">
-        <div class="mcp-callout-banner">
-          <span class="agent-badge light">✳</span>
-          <span class="agent-badge dark">◈</span>
-          <span class="agent-badge coral">✺</span>
-        </div>
         <div class="mcp-callout-body">
-          <h3>One Universal MCP Endpoint</h3>
-          <p>Standard <strong>MCP Streamable HTTP (JSON-RPC 2.0)</strong> running directly on your iPad. Paste this single URL into any coding agent over Wi-Fi:</p>
+          <h3>Local MCP server</h3>
+          <p>Streamable HTTP MCP server on this iPad. Add this URL to your coding agent over Wi-Fi:</p>
           <div class="mcp-compat-chips">
             <span>Claude Code</span><span>T3 Code</span><span>Codex</span><span>OpenCode</span><span>Pi</span><span>Cursor</span><span>Any MCP</span>
           </div>
@@ -480,28 +472,28 @@
           <button class="p-mini-btn" id="btnCloseExport">×</button>
         </div>
         <button class="export-row" id="btnSharePng">
-          <strong>Share Snapshot (PNG)</strong>
-          <span>Captures live DOM + WebGL2 shaders via AirDrop / Photos</span>
+          <strong>Share PNG</strong>
+          <span>Live canvas with shaders</span>
         </button>
         <button class="export-row" id="btnExportJpg">
           <strong>Export JPG</strong>
-          <span>Smaller file, same snapshot</span>
+          <span>Compressed snapshot</span>
         </button>
         <button class="export-row" id="btnExportPdf">
           <strong>Export PDF</strong>
-          <span>The selected artboard, or every artboard on this page</span>
+          <span>Selected artboard, or every artboard on this page</span>
         </button>
         <button class="export-row" id="btnExportSvg">
           <strong>Export SVG</strong>
-          <span>The selected artboard. Shaders become still images</span>
+          <span>Selected artboard. Shaders become still images</span>
         </button>
         <button class="export-row" id="btnShareHtml">
-          <strong>Share Plain .html File</strong>
-          <span>Exports standalone HTML via native iPadOS Share Sheet</span>
+          <strong>Share HTML</strong>
+          <span>Standalone .html file</span>
         </button>
         <button class="export-row" id="btnExportCopyJsx">
           <strong>Copy JSX + Tailwind</strong>
-          <span>React + Tailwind code straight to clipboard</span>
+          <span>React and Tailwind markup</span>
         </button>
       </div>
 
@@ -537,12 +529,12 @@
 
       <!-- Circle-to-Prompt Agent Bar & Live MCP Stream -->
       <div class="agent-prompt-bar hidden" id="agentPromptBar">
-        <input type="text" id="agentPromptInput" placeholder="Describe change (e.g. fluted glass, 3-col bento, tighter gap, dark card)..." />
+        <input type="text" id="agentPromptInput" placeholder="fluted glass, 3-col grid, tighter gap" aria-label="Edit prompt" />
         <button class="agent-send-btn" id="btnAgentSend" aria-label="Apply MCP Mutation">↑</button>
       </div>
       <div class="mcp-trace-card hidden" id="mcpTraceCard">
         <div class="mcp-trace-head">
-          <span>PAPER MCP · LIVE STREAM</span>
+          <span>Paper MCP</span>
           <button class="p-mini-btn" id="btnCloseTrace">×</button>
         </div>
         <div class="mcp-trace-lines" id="mcpTraceLines"></div>
@@ -558,7 +550,6 @@
             <button class="code-tab" data-ctab="mcp">Paper MCP</button>
           </div>
           <div class="code-actions">
-            <span class="code-meta">0 runtime deps</span>
             <button class="copy-code-btn" id="btnCopyCode">Copy</button>
             <button class="p-mini-btn dark-close" id="btnCloseCode">×</button>
           </div>

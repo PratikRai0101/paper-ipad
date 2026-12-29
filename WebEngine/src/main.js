@@ -1150,17 +1150,17 @@ class PaperApp {
 
     const steps = [
       {
-        title: 'Real HTML & CSS at 120Hz',
-        body: 'The exact Paper canvas on iPadOS — real Flexbox layouts, responsive @container breakpoints, OKLCH inspection, and M2 3D Pencil hover X-Ray before touching glass.',
+        title: 'HTML and CSS at 120Hz',
+        body: 'Flexbox and CSS Grid layouts, container breakpoints, OKLCH color readouts, and Apple Pencil hover inspection.',
         mediaHTML: `<img class="ob-shot" src="./assets/guide/step-editor.jpg" alt="Paper for iPad Editor" />`
       },
       {
-        title: `Steer ${SHADER_CATALOG.length} Live WebGL2 Shaders with Pencil Tilt`,
-        body: 'Zero-dependency GLSL 300 es shaders built right into the canvas. Select the Shader tool and tilt or rotate Apple Pencil 2 — move your pointer or switch shaders above to try them live.',
+        title: `${SHADER_CATALOG.length} WebGL2 shaders`,
+        body: 'GLSL 300 es shaders on the canvas. Select the Shader tool and tilt or rotate Apple Pencil to steer them.',
         mediaHTML: `
           <div class="ob-shader-stage" id="obShaderStage">
             <canvas class="ob-shader-canvas" id="obShaderCanvas"></canvas>
-            <div class="ob-shader-caption" id="obShaderHud">fluted-glass · 132° · Move to steer</div>
+            <div class="ob-shader-caption" id="obShaderHud">fluted-glass · 132°</div>
             <div class="ob-shader-pills" id="obShaderPills">
               <button class="active" data-obsh="fluted-glass">Fluted</button>
               <button data-obsh="liquid-metal">Metal</button>
@@ -1187,7 +1187,7 @@ class PaperApp {
             activeSh = b.dataset.obsh;
             pills.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
             this.shaderEngine.update(canvas, { type: activeSh });
-            if (hud) hud.textContent = `${activeSh} · Move to steer`;
+            if (hud) hud.textContent = activeSh;
           });
 
           box.addEventListener('pointermove', (e) => {
@@ -1199,7 +1199,7 @@ class PaperApp {
             const tilt = 0.08 + ny * 0.88;
             userSteerUntil = performance.now() + 2600;
             this.shaderEngine.update(canvas, { angle: ang, tilt });
-            if (hud) hud.textContent = `${activeSh} · ${ang}° · tilt ${Math.round(tilt * 100)}%`;
+            if (hud) hud.textContent = `${activeSh} · ${ang}°`;
           });
 
           const tick = (now) => {
@@ -1209,7 +1209,7 @@ class PaperApp {
               const ang = Math.round((132 + Math.sin(t * 0.65) * 70 + 360) % 360);
               const tilt = 0.18 + (Math.sin(t * 1.05) * 0.5 + 0.5) * 0.68;
               this.shaderEngine.update(canvas, { angle: ang, tilt });
-              if (hud) hud.textContent = `${activeSh} · ${ang}° · Move to steer`;
+              if (hud) hud.textContent = `${activeSh} · ${ang}°`;
             }
             obAnimRaf = requestAnimationFrame(tick);
           };
@@ -1217,13 +1217,13 @@ class PaperApp {
         }
       },
       {
-        title: 'Mid-Air Radial Wheel, Sketch & Layer Stack',
-        body: 'Double-tap Apple Pencil 2 to sweep the customizable 6-slot Radial Wheel (including Undo/Redo), draw boxes & slashes into real Flexbox columns, or press firmer to peel through nested layers.',
+        title: 'Radial wheel, sketch, and layer drill',
+        body: 'Double-tap Apple Pencil to open the 6-slot radial wheel, sketch boxes into Flexbox or Grid layouts, or press harder to pick nested layers.',
         mediaHTML: `<img class="ob-shot" src="./assets/guide/step-radial.jpg" alt="Paper for iPad Radial Wheel & Sketch" />`
       },
       {
-        title: 'One Universal On-Device Paper MCP',
-        body: 'An embedded Swift MCP server runs on your iPad at port 4318. Connect Claude Code, T3 Code, Cursor, Codex, OpenCode, or Pi over Wi-Fi to read the DOM tree and stream HTML, styles & shaders live.',
+        title: 'On-device Paper MCP',
+        body: 'A local MCP server runs on this iPad at port 4318. Connect Claude Code, T3 Code, Cursor, Codex, OpenCode, or Pi over Wi-Fi to read and edit the canvas.',
         mediaHTML: `<img class="ob-shot" src="./assets/guide/step-mcp.jpg" alt="Universal Paper MCP Server" />`
       }
     ];
@@ -2365,7 +2365,7 @@ class PaperApp {
           </div>
           <div class="project-meta">
             <strong>${sh.componentName}</strong>
-            <span>${sh.desc} · WebGL2</span>
+            <span>${sh.desc}</span>
           </div>
         </button>
       `).join('');
@@ -2398,17 +2398,17 @@ class PaperApp {
 
       if (tab === 'shaders') {
         if (titleEl) titleEl.textContent = 'Shader Kit';
-        if (subEl) subEl.textContent = `${SHADER_CATALOG.length} zero-dependency GLSL 300 es shaders — tap any card to open and steer with Apple Pencil tilt.`;
+        if (subEl) subEl.textContent = `${SHADER_CATALOG.length} GLSL 300 es shaders. Tilt Apple Pencil to steer.`;
         ensureHomeShaderKit();
       } else if (tab === 'projects') {
         if (titleEl) titleEl.textContent = this.#homeFolders().find((f) => f.id === folder)?.name || 'All Projects';
-        if (subEl) subEl.textContent = 'Documents saved on this device as plain HTML, CSS & WebGL2.';
+        if (subEl) subEl.textContent = 'Saved on this device.';
       } else if (tab === 'archive') {
         if (titleEl) titleEl.textContent = 'Archive';
-        if (subEl) subEl.textContent = 'Projects you have put away. Restore one to see it in Recents again.';
+        if (subEl) subEl.textContent = 'Archived projects. Restore any to move it back to Recents.';
       } else {
         if (titleEl) titleEl.textContent = 'Recents';
-        if (subEl) subEl.textContent = 'Plain HTML, CSS & WebGL2 canvases — synced live over local Paper MCP.';
+        if (subEl) subEl.textContent = 'HTML, CSS, and WebGL2 canvases on this device.';
       }
     };
     this._setHomeTab = setHomeTab;
@@ -2584,7 +2584,7 @@ class PaperApp {
         const bg = snap.pageBg || '#EEEEEE';
         const fg = '#181818';
         const safeCss = (snap.tokensCSS || '').replace(/<\//g, '<\\/');
-        const docHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(snap.name)} — Paper for iPad</title><style>*{box-sizing:border-box;margin:0;padding:0;}body{background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;min-height:100vh;padding:40px;position:relative;}.paper-artboard{position:absolute;box-shadow:0 12px 32px rgba(0,0,0,0.08);}.ab-label{display:none;}[data-shader]{background:linear-gradient(135deg,#243b6b 0%,#81ACEC 48%,#e6a17a 100%) !important;}[data-shader] canvas.paper-gl-canvas{display:none;}</style><style id="paper-tokens">${safeCss}</style></head><body>${snap.plainHTML}</body></html>`;
+        const docHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(snap.name)} - Paper for iPad</title><style>*{box-sizing:border-box;margin:0;padding:0;}body{background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;min-height:100vh;padding:40px;position:relative;}.paper-artboard{position:absolute;box-shadow:0 12px 32px rgba(0,0,0,0.08);}.ab-label{display:none;}[data-shader]{background:linear-gradient(135deg,#243b6b 0%,#81ACEC 48%,#e6a17a 100%) !important;}[data-shader] canvas.paper-gl-canvas{display:none;}</style><style id="paper-tokens">${safeCss}</style></head><body>${snap.plainHTML}</body></html>`;
         const blob = new Blob([docHtml], { type: 'text/html' });
         download(blob, `${snap.name}.html`);
       });

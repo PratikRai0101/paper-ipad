@@ -371,7 +371,7 @@ export class PencilTools {
         </button>
       `).join('')}
       <div class="drill-bar"><div style="width:${isManualHold ? Math.round(((level + 1) / stack.length) * 100) : pct}%"></div></div>
-      <div class="drill-hint">${isManualHold ? 'Tap a layer · Tap outside to close' : 'Press firmer to drill · Lift to lock'}</div>
+      <div class="drill-hint">${isManualHold ? 'Tap a layer to select' : 'Press firmer to drill, lift to select'}</div>
     `;
   }
 
@@ -1148,7 +1148,7 @@ export class PencilTools {
       const isComp = sel.dataset.component === 'true';
       const isTextNode = /^(H1|H2|H3|P|SPAN|STRONG|BUTTON)$/.test(sel.tagName) && !sel.classList.contains('paper-artboard');
       const isChildLayer = !sel.classList.contains('paper-artboard');
-      const moveGrip = isChildLayer ? `<button class="sel-act-btn primary" data-sel-act="move" title="Drag to Move Layer">✥ Move</button>` : '';
+      const moveGrip = isChildLayer ? `<button class="sel-act-btn primary" data-sel-act="move" title="Drag to Move Layer">Move</button>` : '';
       const editBtn = isTextNode ? `<button class="sel-act-btn primary" data-sel-act="edit" title="Edit Text">Edit</button>` : '';
       const dimTxt = `${Math.round(w / this.app.camera.scale)} × ${sel.style.height ? Math.round(h / this.app.camera.scale) : `Fit ${Math.round(h / this.app.camera.scale)}`}`;
       hudMarkup += `
