@@ -372,7 +372,7 @@ flow('Tailwind export keeps layout, type, borders, effects and SVG', async (p) =
     'w-[240px]', 'h-[160px]', 'items-center', 'justify-between', 'flex-wrap', 'pt-[1px]', 'pr-[2px]', 'pb-[3px]', 'pl-[4px]', 'mt-[7px]',
     'rounded-tl-[4px]', 'rounded-br-[12px]', 'border-[2px]', 'border-[#008000]', 'bg-[#FF000080]', 'opacity-[0.5]', 'overflow-hidden', 'mix-blend-multiply', '[box-shadow:', '[rotate:12deg]', '[aspect-ratio:',
     'text-[31px]', 'font-[600]', 'tracking-[1px]', 'leading-[40px]', 'text-[#010203]', 'text-center', 'uppercase',
-    'grid-cols-[repeat(3,_minmax(0px,_1fr))]', 'bg-[linear-gradient(90deg,', 'absolute', 'left-[5px]', 'top-[6px]',
+    'grid-cols-3', 'bg-[linear-gradient(90deg,', 'absolute', 'left-[5px]', 'top-[6px]',
     'viewBox="0 0 10 10"', 'd="M0 0L10 10"', 'strokeWidth="2"', 'strokeLinecap="round"', '<linearGradient id="', 'stopColor="#ABCDEF"'
   ]) assert.ok(jsx.includes(part), `missing ${part} in\n${jsx}`);
   assert.doesNotMatch(jsx, /data-node-id|stroke-width/);

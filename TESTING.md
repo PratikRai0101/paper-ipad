@@ -30,8 +30,8 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
 - **Paste HTML / SVG Tool** *(clipboard icon)*: Copies any `<svg>`, HTML snippet, or text from your iPad clipboard directly onto the canvas as editable layers.
 - **Duplicate (`Dup`) & Draggable Modifier Bar:** Grab the **6-dot grip** at the top of the floating `Lock / Dup / MCP / Wheel / Undo / Redo` bar to move it anywhere on screen. Tap **Dup** to clone the selected element or artboard.
 
-## 4. Paper Shaders (31 Zero-Dep WebGL2 Shaders) + Pencil 2 Tilt & Azimuth
-- **Shader Kit Gallery (Page 2):** In the Left Panel under **Pages**, tap **`Shader Kit`** to open a live gallery of all **31 zero-dependency WebGL2 shaders** (the 30 of Paper Desktop, and `HalftoneDither`):
+## 4. Paper Shaders (32 Zero-Dep WebGL2 Shaders) + Pencil 2 Tilt & Azimuth
+- **Shader Kit Gallery (Page 2):** In the Left Panel under **Pages**, tap **`Shader Kit`** to open a live gallery of all **32 zero-dependency WebGL2 shaders** (the 30 of Paper Desktop, plus `HalftoneDither` and `ParticleSystem`):
   1. `FlutedGlass` · 2. `LiquidMetal` · 3. `MeshGradient` · 4. `HalftoneDither`
   5. `GrainGradient` · 6. `HalftoneCMYK` · 7. `GodRays` · 8. `PaperTexture`
   9. `DotOrbit` · 10. `DotGrid` · 11. `Warp` · 12. `Spiral`
@@ -39,7 +39,7 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
   17. `Metaballs` · 18. `ImageDithering` · 19. `HalftoneDots` · 20. `LensDistortion`
   21. `Heatmap` · 22. `GemSmoke` · 23. `StaticMeshGradient` · 24. `StaticRadialGradient`
   25. `Dithering` · 26. `Swirl` · 27. `Waves` · 28. `SimplexNoise`
-  29. `PulsingBorder` · 30. `ColorPanels` · 31. `SmokeRing`
+  29. `PulsingBorder` · 30. `ColorPanels` · 31. `SmokeRing` · 32. `ParticleSystem`
 - **Steer with Apple Pencil 2:**
   1. Tap the **3D Cube icon** (*Paper Shaders — Hover & Tilt Pencil*) on the vertical tool rail.
   2. Hold your Apple Pencil 2 tip ~5mm above any shader card (hovering):
@@ -66,14 +66,29 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
   - **Wavy horizontal squiggle** inside a card -> drops in a real **Text Paragraph** block.
 - Tap **Wheel** on the floating bar (or **Double-Tap** the flat side of Apple Pencil 2 once enabled in *iPadOS Settings → Apple Pencil → Double Tap*) to pop the spring Radial Tool Wheel.
 
-## 7. Auto-Save & Apple Files Persistence
+- **Second slash across a split** -> turns the 2 columns or rows into a CSS Grid. Keep crossing it to add tracks, up to 4 each way.
+
+## 7. Layout, Pen, Adjustments & Libraries
+- **CSS Grid:** Select a frame -> **Layout → Children → Grid**. Set columns, rows (`auto` or 1–12) and both gaps. Select a layer inside it to set how many columns and rows it spans.
+- **Pen:** Tap the **Pen icon** on the tool rail (or press `P`).
+  - Tap to place anchors, drag to pull out curve handles. Tap the first anchor to close the path, or tap **Done** (`Enter`) to leave it open. **Cancel** (`Escape`) drops it.
+  - Tap an existing path with the Pen to edit it: drag anchors and handles, tap a segment to add an anchor.
+  - Select a drawn path with the Arrow to change its stroke, width, fill and whether it is closed.
+- **Particles:** Apply `ParticleSystem` to a layer, then hover the Pencil or drag a finger over it -> the particles gather around the tip and drift back when you leave.
+- **Adjustments:** Under **Shadow**, tap a preset or move a slider. One drag is one undo step. **None** resets everything.
+- **Derived tokens:** In **Theme**, type `color-mix(in srgb, var(--color-primary) 40%, white)` as a color value -> the swatch shows the result. **Ramp** adds shades 50–950 and keeps any that already exist.
+- **UI Kit and Icons:** In **Components**, switch from **Local** to insert a component or an icon. An icon goes into the selected frame, or into a new one.
+- **Remix:** Select an artboard or frame -> tap **Remix** on the floating bar -> three restyled copies appear to its right. One undo removes all three.
+- **Projects Home:** Make a folder with **+ Folder**, then use the row under each project to move, tag or archive it. Search finds project names, tags and words inside the designs. Restore archived projects from **Archive**.
+
+## 8. Auto-Save & Apple Files Persistence
 - Every edit auto-saves after ~450ms to `Documents/PaperProjects/<ProjectName>/` as both `index.html` (plain HTML you can inspect in the **Apple Files** app under *On My iPad → Paper*) and `project.paper.json`.
 - Rename a project and tap **Home** straight away: there must be one project, under the new name, with your edits.
 - Agent edits made while you are on **Projects Home** are saved to the project you last had open. If no project is open, the agent is told so instead of losing the edit.
 - A project copied in Apple Files opens and saves under its own folder name. A damaged project shows a message and its files are left unchanged.
 - Force-quit and reopen Paper — your artboards, edits, pages, and theme automatically restore where you left off.
 
-## 8. Live Mac-to-iPad Paper MCP Streaming (Any MCP Agent)
+## 9. Live Mac-to-iPad Paper MCP Streaming (Any MCP Agent)
 1. Tap **`MCP live`** in the bottom-left footer of Paper on your iPad to view your iPad’s LAN Streamable HTTP endpoint (`http://<YOUR_IPAD_IP>:4318/mcp`) and per-session **Bearer token** (`paper_...`).
 2. **Quick terminal smoke test from your Mac:**
    ```bash
@@ -92,17 +107,20 @@ A plain-English walkthrough for testing every feature on your **iPad Pro 12.9" (
    - call `update_styles` with `{ "updates": [{ "nodeId": "x" }] }`, which must be refused with an error that names the wrong argument
    - tap **Undo** after each edit: one tap takes back one call
 
-## 9. Automated Tests (also run in CI on every push)
+## 10. Automated Tests (also run in CI on every push)
 ```bash
 # Unit tests
-node --test tests/engine.test.mjs         # 7 tests: Export and sanitizing helpers
-node --test tests/shaders.test.mjs        # 11 tests: Shader catalog and engine
-node --test tests/mcp-parity.test.mjs     # 39 tests: JSX parser, document model, guides and MCP tool registry
+node --test tests/engine.test.mjs         # 9 tests: Export and sanitizing helpers
+node --test tests/shaders.test.mjs        # 14 tests: Shader catalog and engine
+node --test tests/mcp-parity.test.mjs     # 47 tests: JSX parser, document model, guides and MCP tool registry
+node --test tests/roadmap-core.test.mjs   # 20 tests: Bézier paths, icons and UI kit
+node --test tests/roadmap-effects.test.mjs # 20 tests: Particles, filters, Remix themes and derived tokens
 
 # Headless Chrome
 node --test tests/project-flow.test.mjs   # 39 tests: Save, rename, Home, agent edits, shader steering and SVG pasting
 node --test tests/editor-flow.test.mjs    # 26 tests: Inspector, tokens, paste, shortcuts, gestures and code export
-node --test tests/parity-e2e.test.mjs     # 33 tests: MCP tools on the live canvas, components, comments and exports
+node --test tests/parity-e2e.test.mjs     # 48 tests: MCP tools on the live canvas, components, comments and exports
+node --test tests/roadmap-e2e.test.mjs    # 13 tests: Grid, pen, particles, adjustments, tokens, UI kit, icons, Remix and Home
 
 # Native code (macOS)
 swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests && /tmp/paperpad-swift-tests

@@ -418,11 +418,11 @@ flow('exports and node rects', async (p) => {
 
 // ─── Shaders ─────────────────────────────────────────────────────────────────
 
-flow('all 31 shaders can be picked, set by props, and saved', async (p) => {
+flow('all 32 shaders can be picked, set by props, and saved', async (p) => {
   await select(p, 'box');
   await tap(p, '#fillModeSeg [data-fmode="shader"]');
   const types = await p.run(() => [...document.querySelectorAll('#shaderTypeGrid button')].map((b) => b.dataset.stype));
-  assert.equal(new Set(types).size, 31);
+  assert.equal(new Set(types).size, 32);
   for (const type of types) {
     await tap(p, `#shaderTypeGrid [data-stype="${type}"]`);
     const state = await p.run(() => {
@@ -444,7 +444,7 @@ flow('Home shows a picture of every shader, and an older Shader Kit gains the mi
   await p.waitFor(() => !document.getElementById('projectsHome').classList.contains('hidden'));
   await p.click('[data-hnav="shaders"]');
   const loaded = await p.run(() => Promise.all([...document.querySelectorAll('#homeShadersGrid img')].map((img) => fetch(img.src).then((r) => r.ok))));
-  assert.deepEqual(loaded, Array(31).fill(true));
+  assert.deepEqual(loaded, Array(32).fill(true));
   await p.click('[data-launch-shader="voronoi"]');
   await p.waitFor(() => window.__paperApp.scene.selectedEl?.dataset.shader === 'voronoi');
   assert.equal(await p.run(() => window.__paperApp.activePage), 'page2');
@@ -832,10 +832,10 @@ flow('all 31 shaders render visibly distinct images through the bounded context 
     };
   });
   assert.equal(report.error, undefined, report.error);
-  assert.equal(report.count, 31);
+  assert.equal(report.count, 32);
   assert.equal(report.missingGl, 0);
   assert.ok(report.own <= 4, `expected bounded own WebGL contexts, got ${report.own}`);
-  assert.ok(report.shared >= 27, `expected shared contexts for the rest, got ${report.shared}`);
+  assert.ok(report.shared >= 28, `expected shared contexts for the rest, got ${report.shared}`);
   assert.ok(report.minStd >= 0.015, `${report.minStdId} is too flat (${report.minStd})`);
   assert.ok(report.minDiff >= 0.08, `${report.closest} look too similar (${report.minDiff})`);
 });
@@ -1014,7 +1014,7 @@ flow('home header actions stay on one line on every tab', async (p) => {
   }));
   const recents = await measure();
   await p.click('[data-hnav="shaders"]');
-  await p.waitFor(() => document.querySelectorAll('#homeShadersGrid .project-card').length === 31);
+  await p.waitFor(() => document.querySelectorAll('#homeShadersGrid .project-card').length === 32);
   const shaders = await measure();
   assert.deepEqual(shaders.map((b) => [b.top, b.height, b.nowrap, b.scrolls]), recents.map((b) => [b.top, b.height, b.nowrap, b.scrolls]));
   for (const button of [...recents, ...shaders]) {

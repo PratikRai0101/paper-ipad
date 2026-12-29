@@ -53,7 +53,7 @@ This prototype splits the work into three layers. Real HTML, CSS, and WebGL2 sta
     <td width="50%"><img src="docs/screenshots/universal-mcp.png" alt="Connect MCP popover showing the iPad LAN endpoint, per-session Bearer token, and JSON configuration for coding agents" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>31 zero-dependency WebGL2 shaders</strong><br /><sub>Steered live with Apple Pencil 2 tilt and rotation in Dark Mode</sub></td>
+    <td align="center"><strong>32 zero-dependency WebGL2 shaders</strong><br /><sub>Steered live with Apple Pencil 2 tilt and rotation in Dark Mode</sub></td>
     <td align="center"><strong>On-device Paper MCP over local Wi-Fi</strong><br /><sub>Authenticated Streamable HTTP server running on port 4318</sub></td>
   </tr>
 </table>
@@ -64,25 +64,31 @@ This prototype splits the work into three layers. Real HTML, CSS, and WebGL2 sta
 
 ### Real HTML and CSS on the canvas
 
-- Edits live DOM artboards with Flexbox direction, alignment, gap, padding, radius, opacity, shadow, blur, and typography controls
+- Edits live DOM artboards with Flexbox or CSS Grid layout, alignment, gaps, padding, radius, opacity, shadow, blur, and typography controls
 - Supports component props and slots (`PlantCard`) plus editable theme tokens for color, radius, and spacing
 - Switches artboards between Desktop, Tablet, and Mobile widths using CSS `@container` queries
+- Draws and edits Bézier paths with a pen tool (`P`), saved as inline SVG
+- Adjusts brightness, contrast, saturation, hue, warmth and backdrop blur with plain CSS filters, so the original image is never changed
+- Accepts `color-mix()`, `calc()` and `clamp()` as token values, and builds a 50 to 950 shade ramp from any color token
+- Includes 8 UI components and 72 icons that insert as editable layers
+- Remixes a selected artboard or frame into three restyled copies beside it
 - Displays accurate CSS Color 4 OKLCH values for selection colors
 - Exports full JSX + Tailwind, standalone `.html`, raw CSS, and MCP JSON from the code drawer
 - Saves every project locally under `Documents/PaperProjects/` as plain `index.html` and `project.paper.json`, visible in the Apple Files app
+- Organizes Projects Home with folders, tags and an archive, and searches project names, tags and the text inside designs
 
 ### Built for Apple Pencil 2
 
 - Hovering 2 to 12 mm above the glass fades in element outlines, padding bands, and Flexbox gaps before contact
 - Tilting and twisting the Pencil steers shader rib density, refraction, and light angles across a continuous 360° range
-- Double-tapping the Pencil opens a modal 6-slot radial wheel (customizable across 11 tools and actions) that confirms on tap or a second mid-air double-tap
+- Double-tapping the Pencil opens a modal 6-slot radial wheel (customizable across 13 tools and actions) that confirms on tap or a second mid-air double-tap
 - Pressing firmer peels through nested DOM layers (`Artboard → Container → Row → Leaf`) via a passive 240 Hz force observer without blocking normal taps
-- Sketching boxes, vertical or horizontal slashes, circles, pills, and wavy lines turns ink strokes into Flexbox containers, column splits, avatars, buttons, and text blocks
+- Sketching boxes, vertical or horizontal slashes, circles, pills, and wavy lines turns ink strokes into Flexbox containers, column splits, CSS grids (cross one slash with another), avatars, buttons, and text blocks
 - Supports Apple Pencil Pro squeeze and `UICanvasFeedbackGenerator` alignment haptics on iPadOS 17.5+ hardware, with optional native iOS click feedback on M2 iPad Pro
 
 ### Live shaders and local-first files
 
-- Ships 31 raw GLSL 300 es shaders. 30 have the names Paper Desktop uses: `FlutedGlass`, `LiquidMetal`, `MeshGradient`, `GrainGradient`, `HalftoneCMYK`, `GodRays`, `PaperTexture`, `DotOrbit`, `DotGrid`, `Warp`, `Spiral`, `Water`, `PerlinNoise`, `Voronoi`, `NeuroNoise`, `Metaballs`, `ImageDithering`, `HalftoneDots`, `LensDistortion`, `Heatmap`, `GemSmoke`, `StaticMeshGradient`, `StaticRadialGradient`, `Dithering`, `Swirl`, `Waves`, `SimplexNoise`, `PulsingBorder`, `ColorPanels`, and `SmokeRing`. `HalftoneDither` is an extra
+- Ships 32 raw GLSL 300 es shaders. 30 have the names Paper Desktop uses: `FlutedGlass`, `LiquidMetal`, `MeshGradient`, `GrainGradient`, `HalftoneCMYK`, `GodRays`, `PaperTexture`, `DotOrbit`, `DotGrid`, `Warp`, `Spiral`, `Water`, `PerlinNoise`, `Voronoi`, `NeuroNoise`, `Metaballs`, `ImageDithering`, `HalftoneDots`, `LensDistortion`, `Heatmap`, `GemSmoke`, `StaticMeshGradient`, `StaticRadialGradient`, `Dithering`, `Swirl`, `Waves`, `SimplexNoise`, `PulsingBorder`, `ColorPanels`, and `SmokeRing`. `HalftoneDither` and `ParticleSystem`, whose particles follow the hovering Pencil, are extras
 - Controls shader animation speed and color tint live, culls off-screen canvases with `IntersectionObserver`, and recovers from WebGL context loss
 - Imports photos through `PHPickerViewController`, pastes sanitized HTML and SVG from the clipboard (preserving SVG IDs for gradients, clips, and masks), and shares frameless PNG snapshots or `.html` files through the system Share Sheet
 - Captures real `WKWebView` canvas thumbnails for saved projects on Projects Home
@@ -120,7 +126,7 @@ For OpenCode, place the same `url` and `headers` block under a top-level `"mcp"`
 | `paper_get_selection` | Returns the currently selected, force-drilled, or hovered node, computed styles, and live Pencil hover telemetry |
 | `paper_write_html` | Inserts or updates a sanitized HTML/CSS artboard on the canvas |
 | `paper_update_styles` | Applies inline CSS property updates to an explicit `nodeId` |
-| `paper_apply_shader` | Attaches any of the 31 WebGL2 shaders with custom angle and tilt to an explicit `nodeId` |
+| `paper_apply_shader` | Attaches any of the 32 WebGL2 shaders with custom angle and tilt to an explicit `nodeId` |
 
 The server also offers the 49 tools of Paper Desktop `0.5.20`, such as `get_basic_info`, `write_jsx`, `update_styles`, and `export`. They have the same names and take the same arguments, so a call can be written the same way. Each also lists a title and read-only, destructive, and open-world hints:
 
@@ -160,8 +166,8 @@ Apple Pencil 2 / Touch / Wi-Fi LAN
   │    240 Hz coalesced/predicted ink ribbons · Force-to-Drill halo
   │
   └─ Plane 1 · Zero-Dependency WebEngine (WebEngine/ via paper-app://)
-       HTML/CSS Flexbox DOM · CSS @container breakpoints
-       31 raw GLSL 300 es WebGL2 shaders · Sketch-to-DOM · Code serializer
+       HTML/CSS Flexbox and Grid DOM · CSS @container breakpoints
+       32 raw GLSL 300 es WebGL2 shaders · Sketch-to-DOM · Code serializer
 ```
 
 | Layer | Frameworks and role |
@@ -201,8 +207,8 @@ python3 -m http.server 8080 --directory WebEngine
 CI runs all of these suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-15`):
 
 ```bash
-# Codegen, sanitizer, shader catalog, and MCP registry unit tests
-node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs
+# Codegen, sanitizer, shader catalog, MCP registry, vector, filter, and token unit tests
+node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs tests/roadmap-core.test.mjs tests/roadmap-effects.test.mjs
 
 # End-to-end save, rename, agent-edit, shader, and SVG flows in headless Chrome
 node --test tests/project-flow.test.mjs
@@ -212,6 +218,9 @@ node --test tests/editor-flow.test.mjs
 
 # Every MCP tool family and the parity inspector controls in headless Chrome
 node --test tests/parity-e2e.test.mjs
+
+# Grid, pen, particles, adjustments, tokens, UI kit, icons, Remix, and Projects Home in headless Chrome
+node --test tests/roadmap-e2e.test.mjs
 
 # Native ProjectStore and live LocalMCPServer HTTP/1.1 tests (macOS)
 swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests

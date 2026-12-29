@@ -32,13 +32,15 @@ jobs:
             node --check "$f"
           done
           bash -n scripts/test-mcp-push.sh
-          node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs
+          node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs tests/roadmap-core.test.mjs tests/roadmap-effects.test.mjs
       - name: Run save, rename, agent-edit, shader & SVG tests in Chrome
         run: node --test tests/project-flow.test.mjs
       - name: Run inspector, token, paste, gesture & export tests in Chrome
         run: node --test tests/editor-flow.test.mjs
       - name: Run MCP tool, component, comment, fill, corner & shadow tests in Chrome
         run: node --test tests/parity-e2e.test.mjs
+      - name: Run grid, pen, particle, adjustment, token, kit, Remix & Home tests in Chrome
+        run: node --test tests/roadmap-e2e.test.mjs
 
   swift-tests:
     runs-on: macos-15
