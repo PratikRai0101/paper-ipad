@@ -8,18 +8,6 @@
 
 import { shaderDefaults } from './shaders/gl-engine.js';
 
-const FALLBACK_SHADER_DEFAULTS = Object.freeze({ angle: 132, tilt: 58 });
-
-function safeShaderDefaults(id) {
-  try {
-    const defaults = shaderDefaults(id);
-    if (defaults && Number.isFinite(Number(defaults.angle)) && Number.isFinite(Number(defaults.tilt))) {
-      return { ...defaults };
-    }
-  } catch { /* fall through */ }
-  return { ...FALLBACK_SHADER_DEFAULTS };
-}
-
 const SHADER_GUIDES = [
   {
     name: 'FlutedGlass',
@@ -223,9 +211,8 @@ const SHADER_GUIDES = [
       'Prefer concrete CSS sizes (for example `style={{ height: 152 }}`) rather than relying on intrinsic canvas dimensions.'
     ]
   }
-].map((guide) => ({ ...guide, defaults: safeShaderDefaults(guide.id) }));
+].map((guide) => ({ ...guide, defaults: shaderDefaults(guide.id) }));
 
-const SHADER_BY_NAME = new Map(SHADER_GUIDES.map((s) => [s.name, s]));
 const SHADER_BY_LOWER = new Map();
 for (const s of SHADER_GUIDES) {
   SHADER_BY_LOWER.set(s.name.toLowerCase(), s);
@@ -595,7 +582,7 @@ export function getGuide(topic) {
 
   if (cleaned.startsWith('components/shaders/')) {
     const shaderKey = cleaned.slice('components/shaders/'.length).trim();
-    const shader = SHADER_BY_NAME.get(shaderKey) || SHADER_BY_LOWER.get(shaderKey.toLowerCase());
+    const shader = SHADER_BY_LOWER.get(shaderKey.toLowerCase());
     if (shader) return GUIDE_MAP.get(`components/shaders/${shader.name}`);
   }
 
