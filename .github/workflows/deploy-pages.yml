@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Compile & run ProjectStore + LocalMCPServer HTTP tests
         run: |
-          swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests
+          swiftc -parse-as-library Sources/Storage/*.swift Sources/MCP/*.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests
           /tmp/paperpad-swift-tests
 
   deploy:
