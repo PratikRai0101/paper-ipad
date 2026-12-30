@@ -948,3 +948,59 @@ flow('home header actions stay on one line on every tab', async (p) => {
   }
   await p.send('Emulation.clearDeviceMetricsOverride');
 });
+
+
+flow('DOM regressions: SVG override, shader chrome, shader none, page write children, and shader resetProps', async (p) => {
+  // Equal-length SVG attribute override survives a redrawInstance triggered by update_props.
+  await ok(p, 'write_jsx_component', {
+    jsx: 'function Badge({ label = "A" }) { return <div><svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#111111" /></svg><span>{label}</span></div>; }'
+  });
+  const badge = await ok(p, 'write_jsx', { targetNodeId: 'ab', mode: 'insert-children', jsx: '<Badge />' });
+  await p.run((id) => {
+    document.querySelector(`#canvasWorld [data-node-id="${id}"] svg rect`).setAttribute('fill', '#222222');
+  }, badge.nodeId);
+  await ok(p, 'update_props', { updates: [{ nodeIds: [badge.nodeId], props: { label: 'B' } }] });
+  assert.equal(await query(p, `${node(badge.nodeId)} svg rect`, (el) => el.getAttribute('fill')), '#222222');
+
+  const drawn = await ok(p, 'write_jsx', {
+    targetNodeId: 'ab', mode: 'insert-children',
+    jsx: '<FlutedGlass angle={12} tilt={80} speed={2} intensity={0.3} scale={2} /><PaperShader type="voronoi" angle={35} tilt={45} />'
+  });
+  const [glassId, voronoiId] = drawn.nodeIds;
+
+  const shaderJsx = await p.run(async (id) => {
+    const el = document.querySelector(`#canvasWorld [data-node-id="${id}"]`);
+    const chip = document.createElement('span');
+    chip.setAttribute('data-shader-chip', 'true');
+    chip.textContent = 'chip';
+    el.append(chip);
+    const { layerToJsx } = await import('/src/components.js');
+    return layerToJsx(el, { includeRootPositioning: true });
+  }, glassId);
+  assert.match(shaderJsx, /data-shader="fluted-glass"/);
+  assert.doesNotMatch(shaderJsx, /paper-gl-canvas|data-shader-chip/);
+
+  await ok(p, 'paper_apply_shader', { nodeId: voronoiId, shader: 'voronoi', angle: 35, tilt: 45 });
+  await ok(p, 'paper_apply_shader', { nodeId: voronoiId, shader: 'none' });
+  assert.deepEqual(await p.run((id) => {
+    const el = document.querySelector(`#canvasWorld [data-node-id="${id}"]`);
+    return [el.dataset.shader ?? null, el.dataset.shaderAngle ?? null, el.dataset.shaderTilt ?? null, Boolean(el.querySelector(':scope > canvas.paper-gl-canvas'))];
+  }, voronoiId), [null, null, null, false]);
+
+  await ok(p, 'update_props', { updates: [{ nodeIds: [glassId], resetProps: ['angle', 'tilt', 'speed', 'intensity', 'scale'] }] });
+  assert.deepEqual(await p.run((id) => {
+    const data = document.querySelector(`#canvasWorld [data-node-id="${id}"]`).dataset;
+    return [data.shaderAngle, data.shaderTilt, data.shaderSpeed, data.shaderIntensity, data.shaderScale];
+  }, glassId), ['132', '58', '1', '0.58', '1']);
+
+  const pageWrite = await ok(p, 'write_html', {
+    targetNodeId: 'page1', mode: 'insert-children',
+    html: '<section data-label="Outer"><div data-label="Inner"><span data-label="Grandchild">Hi</span></div></section>'
+  });
+  const nestedIds = await p.run(() => [...document.querySelectorAll('#canvasWorld [data-label="Outer"], #canvasWorld [data-label="Inner"], #canvasWorld [data-label="Grandchild"]')].map((el) => el.dataset.nodeId));
+  assert.equal(nestedIds.length, 3);
+  for (const id of nestedIds) {
+    assert.ok(pageWrite.nodeIds.includes(id), `nodeIds missing ${id}`);
+    assert.ok(pageWrite.createdNodes.some((row) => row.id === id && row.nodeId === id), `createdNodes missing ${id}`);
+  }
+});

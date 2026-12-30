@@ -788,3 +788,38 @@ test('filters: adjustments keep the functions a stylesheet or the layer defines 
 test('shaders: defaults cover every setting, and particles glow at 0.72', () => {
   assert.deepEqual(shaderDefaults('particle-system'), { angle: 120, tilt: 54, speed: 1, intensity: 0.72, scale: 1 });
 });
+
+test('tokens-expr: color-mix rejects bare var and trailing function call color stops', () => {
+  for (const value of [
+    'color-mix(in oklch, var, blue)',
+    'color-mix(in oklch, rgb(255, 0, 0) injected(), blue)',
+    'color-mix(in oklch, var(--brand) foo(), blue)'
+  ]) {
+    assert.equal(typeof validateTokenExpr('color', value), 'string', value);
+  }
+  assert.equal(validateTokenExpr('color', 'color-mix(in oklch, rgb(255, 0, 0) 25%, var(--brand))'), null);
+});
+
+test('remix: percentage oklch chroma matches decimal form and transparent roots keep dark children dark', () => {
+  const theme = REMIX_THEMES.find((entry) => entry.id === 'editorial-serif');
+  const mappedBackground = (background) => {
+    const root = makeEl('div', {
+      style: { backgroundColor: '#FFFFFF', color: '#111111' },
+      children: [makeEl('div', { style: { backgroundColor: background } })]
+    });
+    applyRemixThemeToClone(root, theme);
+    return root.children[0].style.backgroundColor;
+  };
+  assert.equal(mappedBackground('oklch(60% 50% 30)'), mappedBackground('oklch(60% 0.2 30)'));
+  assert.equal(mappedBackground('oklch(60% 5% 30)'), mappedBackground('oklch(60% 0.02 30)'));
+  assert.notEqual(mappedBackground('oklch(60% 5% 30)'), theme.colors.accent);
+
+  const transparent = makeEl('div', {
+    style: { backgroundColor: 'rgba(0, 0, 0, 0)', color: '#111111' },
+    children: [makeEl('div', { style: { backgroundColor: '#111111', color: '#FFFFFF' } })]
+  });
+  applyRemixThemeToClone(transparent, theme);
+  assert.equal(transparent.children[0].style.backgroundColor, theme.colors.ink);
+  assert.notEqual(transparent.children[0].style.backgroundColor, theme.colors.surface);
+  assert.equal(transparent.children[0].style.color, theme.colors.surface);
+});

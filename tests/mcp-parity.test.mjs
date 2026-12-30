@@ -5,6 +5,8 @@ import { GUIDE_TOPICS, SHADER_NAMES, getGuide } from '../WebEngine/src/guides.js
 import { parseJsxToAst, jsxToSafeHtml, parseJsxComponentModule, SHADER_TAGS, SHADER_IDS } from '../WebEngine/src/jsx-parser.js';
 import { PaperDocument } from '../WebEngine/src/document.js';
 import { tokenProblem } from '../WebEngine/src/mcp-adapter.js';
+import { wildcardMatch } from '../WebEngine/src/mcp/results.js';
+import { MarkupLayers } from '../WebEngine/src/mcp/markup-layers.js';
 import { isSafeSrcset } from '../WebEngine/src/codegen.js';
 import { SHADER_CATALOG } from '../WebEngine/src/shaders/gl-engine.js';
 import {
@@ -1822,4 +1824,107 @@ test('replacing an artboard in the document fallback keeps 0,0 and geometry', ()
   const multi = tools.ok('write_html', { html: '<p>One</p><p>Two</p>', targetNodeId: single.nodeId, mode: 'replace' });
   const multiStyles = tools.ok('get_computed_styles', { nodeIds: [multi.nodeId] }).nodes[0].styles;
   assert.deepEqual([multiStyles.left, multiStyles.top, multiStyles.width, multiStyles.height, multiStyles.backgroundColor], ['0px', '0px', '380px', '420px', 'rgb(240, 240, 240)']);
+});
+
+/* ─────────────────────────── Wave 5 regression tests ─────────────────────────── */
+
+test('setTokens keeps newName when an update matches by cssVar, slug or case', () => {
+  const doc = new PaperDocument();
+  doc.createTokens([
+    { name: 'Brand Primary', type: 'color', value: '#112233' },
+    { name: 'accent', type: 'color', value: '#445566' },
+    { name: 'radius-card', type: 'radius', value: '12px' }
+  ]);
+  doc.setTokens([{ cssVar: '--brand-primary', newName: 'Brand Main' }]);
+  doc.setTokens([{ name: 'ACCENT', newName: 'Highlight' }]);
+  doc.setTokens([{ name: 'Radius Card', newName: 'Corner' }]);
+  const tokens = doc.getTokens();
+  assert.deepEqual(tokens.map((t) => t.name).sort(), ['Brand Main', 'Corner', 'Highlight']);
+  assert.ok(!tokens.some((t) => ['Brand Primary', 'accent', 'radius-card'].includes(t.name)));
+});
+
+test('upsertComponent refuses a reserved componentId even when id is blank', () => {
+  const doc = new PaperDocument();
+  assert.throws(() => doc.upsertComponent({ id: '', componentId: '__proto__', name: 'X', jsx: '<p>x</p>' }), /reserved/);
+});
+
+test('comment thread summaries and list_comment_threads never leak _preview fields', () => {
+  const { doc, adapter } = makeFakeAdapter();
+  const thread = doc.addThread({ pageId: 'page1', nodeId: 'n1', author: 'Ada', text: 'Check spacing' });
+  doc.addReply(thread.id, { author: 'Bob', text: 'Done' });
+  const summary = doc.commentThreadSummary(thread, 120);
+  assert.equal('_preview' in summary, false);
+  assert.equal('_previewText' in summary, false);
+  assert.equal(JSON.stringify(summary).includes('_preview'), false);
+
+  const listed = client(adapter).ok('list_comment_threads', {});
+  assert.equal(JSON.stringify(listed).includes('_preview'), false);
+  assert.equal(listed.commentThreads.every((t) => !('_preview' in t) && !('_previewText' in t)), true);
+});
+
+test('fromJSON advances the message sequence past loaded msg-N ids', () => {
+  const saved = {
+    pages: { page1: '<p data-node-id="n1">Hi</p>' },
+    pageMeta: [{ id: 'page1', title: 'Page 1' }],
+    commentThreads: [{
+      id: 'thread-7', nodeId: 'n1', pageId: 'page1', author: 'Ada',
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:01.000Z',
+      messages: [
+        { id: 'msg-2', author: 'Ada', text: 'First', createdAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'msg-9', author: 'Bob', text: 'Latest', createdAt: '2026-01-01T00:00:01.000Z' }
+      ]
+    }]
+  };
+  const doc = PaperDocument.fromJSON(saved);
+  const reply = doc.addReply('thread-7', { author: 'Cy', text: 'Reply' });
+  const fresh = doc.addThread({ text: 'Another' });
+  const ids = [...doc.commentThreads.values()].flatMap((t) => t.messages.map((m) => m.id));
+  assert.equal(reply.id, 'msg-10');
+  assert.deepEqual(fresh.messages.map((m) => m.id), ['msg-11']);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('createTokens enforces token type against color-mix and calc expressions', () => {
+  const doc = new PaperDocument();
+  assert.throws(() => doc.createTokens([{ name: 'space-mix', type: 'spacing', value: 'color-mix(in oklch, red, blue)' }]), /only valid for color/i);
+  assert.throws(() => doc.createTokens([{ name: 'ink-calc', type: 'color', value: 'calc(1 + 1)' }]), /not a valid color/i);
+  assert.equal(doc.tokens.length, 0);
+  doc.createTokens([
+    { name: 'ink-mix', type: 'color', value: 'color-mix(in oklch, red, blue)' },
+    { name: 'space-calc', type: 'spacing', value: 'calc(1rem + 2px)' }
+  ]);
+  assert.equal(doc.tokens.length, 2);
+});
+
+test('wildcardMatch treats ? literally and lets * span newlines', () => {
+  assert.equal(wildcardMatch('a?c', 'abc'), false);
+  assert.equal(wildcardMatch('a?c', 'ac'), false);
+  assert.equal(wildcardMatch('a?c', 'a?c'), true);
+  assert.equal(wildcardMatch('frame*', 'frame\nchild'), true);
+});
+
+test('reset_overrides restores document overrides when the canvas hook fails or throws', () => {
+  const hooks = [
+    () => ({ ok: false, error: 'Canvas blocked.' }),
+    () => { throw new Error('canvas exploded'); }
+  ];
+  for (const resetOverrides of hooks) {
+    const doc = new PaperDocument();
+    doc.upsertComponent({ name: 'Card', jsx: '<div>{title}</div>', props: { title: 'Hi' } });
+    doc.recordOverride('n2', 'title', { text: 'changed' });
+    const result = createMcpDispatcher({ document: doc, resetOverrides }).callTool('s', 'reset_overrides', { nodeIds: ['n2'] });
+    assert.equal(result.isError, true);
+    assert.deepEqual(doc.getOverrides('n2'), { title: { text: 'changed' } });
+  }
+});
+
+test('MarkupLayers.withIds never emits duplicate data-node-id values', () => {
+  const doc = new PaperDocument();
+  doc.setPageHtml('page1', '<div class="paper-artboard" data-node-id="ab"><p data-node-id="title">Hi</p></div>');
+  const layers = new MarkupLayers(doc);
+  const result = layers.withIds('<div data-node-id="dup"><span data-node-id="dup"></span><span data-node-id="title"></span></div>');
+  const ids = [...result.html.matchAll(/\bdata-node-id="([^"]*)"/g)].map((match) => match[1]);
+  assert.equal(ids.length, 3);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids.includes('title'), false);
 });

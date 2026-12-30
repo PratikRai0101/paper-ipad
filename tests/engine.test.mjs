@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, escapeJsxText, isSafeUrl, rgbToOklch, rgbToHex, roundedOr, serializeCode } from '../WebEngine/src/codegen.js';
+import { escapeHtml, escapeJsxText, isSafeUrl, isSafeSrcset, rgbToOklch, rgbToHex, roundedOr, serializeCode } from '../WebEngine/src/codegen.js';
+import { jsxToSafeHtml, parseJsxComponentModule } from '../WebEngine/src/jsx-parser.js';
 
 test('escapeHtml neutralizes XSS payloads in artboard names and data-label attributes', () => {
   const payload = `<img src=x onerror="alert(1)">" ' &`;
@@ -227,4 +228,65 @@ test('serializeCode tailwind exports image and backdrop filter utilities', () =>
   } finally {
     globalThis.getComputedStyle = previous;
   }
+});
+
+
+test('isSafeSrcset rejects script/data candidates and accepts descriptor lists', () => {
+  assert.equal(isSafeSrcset('a.png, javascript:alert(1)'), false);
+  assert.equal(isSafeSrcset('a.png, //evil.com/x.js'), false);
+  assert.equal(isSafeSrcset('a.png, data:text/html,foo'), false);
+  assert.equal(isSafeSrcset('a.png 1x, b.png 2x'), true);
+  assert.equal(isSafeSrcset('a.png, b.png'), true);
+});
+
+test('jsxToSafeHtml handles nested templates, first-only replace, lambdas with void tags and short circuits', () => {
+  assert.equal(jsxToSafeHtml('<div>{`a ${"x" ? `}` : `{`} b`}</div>'), '<div>a } b</div>');
+  assert.equal(jsxToSafeHtml('<div>{"a-b-c".replace("-", "_")}</div>'), '<div>a_b-c</div>');
+  assert.equal(
+    jsxToSafeHtml('<div>{items.map(x => <div><br>{x}</div>)}</div>', { props: { items: ['A', 'B'] } }),
+    '<div><div><br />A</div><div><br />B</div></div>'
+  );
+  assert.equal(jsxToSafeHtml('<div>{true ? "a" : (1 / 0)}|{false && props.missing.nested}</div>'), '<div>a|</div>');
+});
+
+test('jsxToSafeHtml keeps single-dash vendor CSS properties but strips moz-binding and behavior', () => {
+  assert.equal(
+    jsxToSafeHtml('<div style="-webkit-backdrop-filter: blur(8px); -moz-binding: url(x); behavior: url(x)">x</div>'),
+    '<div style="-webkit-backdrop-filter: blur(8px);">x</div>'
+  );
+  assert.equal(
+    jsxToSafeHtml('<div style={{ WebkitBackdropFilter: "blur(8px)", MozBinding: "url(x)", behavior: "url(x)" }}>x</div>'),
+    '<div style="-webkit-backdrop-filter: blur(8px);">x</div>'
+  );
+});
+
+test('jsxToSafeHtml resolves spread attrs, spread props and shader attrs from vars inside lambdas', () => {
+  const html = jsxToSafeHtml('<div>{items.map(x => <section {...extra}><Card {...cardProps} /><FlutedGlass data-note={note} /></section>)}</div>', {
+    components: [{ id: 'card', name: 'Card', jsx: '<p>{label}</p>' }],
+    props: { items: ['one'] },
+    vars: { extra: { 'data-role': 'spread' }, cardProps: { label: 'From vars' }, note: 'shader var' }
+  });
+  assert.match(html, /<section data-role="spread">/);
+  assert.match(html, /data-props='\{"label":"From vars"\}'/);
+  assert.match(html, />From vars</);
+  assert.match(html, /data-shader="fluted-glass"[^>]*data-note="shader var"/);
+});
+
+test('jsxToSafeHtml resolves CamelCase slot props for slot tags and data-slot placeholders', () => {
+  const components = [
+    { id: 'slot-tag', name: 'SlotTag', jsx: '<section><slot name="headerSlot">Fallback</slot></section>' },
+    { id: 'data-slot', name: 'DataSlot', jsx: '<section><div data-slot="headerSlot">Fallback</div></section>' }
+  ];
+  const tagHtml = jsxToSafeHtml('<SlotTag headerSlot="Hello" />', { components });
+  const dataHtml = jsxToSafeHtml('<DataSlot headerSlot="Hello" />', { components });
+  assert.equal(tagHtml.includes('Fallback'), false);
+  assert.match(tagHtml, />Hello<\/section>/);
+  assert.match(dataHtml, /<div data-slot="headerSlot">Hello<\/div>/);
+  assert.equal(dataHtml.includes('Fallback'), false);
+});
+
+test('parseJsxComponentModule reads inline object type descriptors as object prop types', () => {
+  const mod = parseJsxComponentModule('function Card(props: { cfg: { a: string }, empty: {} }) { return <div>{props.cfg.a}</div>; }');
+  assert.deepEqual([mod.propMeta.cfg.type, mod.propMeta.empty.type], ['object', 'object']);
+  assert.deepEqual(mod.props, ['cfg', 'empty']);
 });
