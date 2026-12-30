@@ -179,7 +179,6 @@ export function pointsToSvgPath(points, { closed = false, precision = 1 } = {}) 
 
 /* ─────────────────────────── SVG path parsing ─────────────────────────── */
 
-const PATH_ARG_COUNTS = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2 };
 const PATH_COMMANDS = new Set(['M', 'L', 'H', 'V', 'C', 'S', 'Q', 'T', 'Z']);
 
 /**
@@ -408,9 +407,6 @@ export function parseSvgPathToPoints(d) {
       lastCommand = upper;
       continue;
     }
-
-    // Unknown command should have been rejected above; guard against loops.
-    throw new Error(`Unsupported SVG path command: ${command}`);
   }
 
   for (const pt of points) {

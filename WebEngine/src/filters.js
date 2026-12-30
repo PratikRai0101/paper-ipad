@@ -121,7 +121,7 @@ function cssFunctions(str) {
   return out;
 }
 
-function parsePercentArg(raw, { percentScale = true } = {}) {
+function parsePercentArg(raw) {
   const text = String(raw ?? '').trim();
   if (!text) return null;
   if (text.endsWith('%')) {
@@ -131,10 +131,10 @@ function parsePercentArg(raw, { percentScale = true } = {}) {
   const n = Number(text);
   if (!Number.isFinite(n)) return null;
   // CSS filter functions accept either a percentage or a 0..1 number.
-  return percentScale && Math.abs(n) <= 3 ? n * 100 : n;
+  return Math.abs(n) <= 3 ? n * 100 : n;
 }
 
-function parseAngleDeg(raw) {
+export function parseAngleDeg(raw) {
   const text = String(raw ?? '').trim().toLowerCase();
   if (!text) return null;
   const match = text.match(/^(-?(?:\d+\.?\d*|\.\d+))(deg|rad|turn|grad)?$/);
@@ -363,10 +363,7 @@ export function filterToTailwind(state = {}) {
   const saturateClass = tailwindPercentUtility('saturate', saturate);
   if (saturateClass) classes.push(saturateClass);
 
-  if (hue !== 0) {
-    const hueClass = tailwindHue(hue);
-    if (hueClass) classes.push(hueClass);
-  }
+  if (hue !== 0) classes.push(tailwindHue(hue));
 
   if (warmth > 0) {
     const sepia = clamp(warmth * WARM_SEPIA_PER_UNIT, 0, 100);

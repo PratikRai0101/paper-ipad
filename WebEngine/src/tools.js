@@ -91,6 +91,15 @@ export class PencilTools {
     this.renderOverlay();
   }
 
+  /** Clears the canvas hover X-Ray and redraws the overlay if it was showing. */
+  #clearHoverXRay() {
+    if (!this.hoverState.active) return;
+    this.hoverState.active = false;
+    this.hoverState.target = null;
+    this._lastHoverRenderKey = '';
+    this.renderOverlay();
+  }
+
   /** 1. Progressive 3D Z-Depth Hover ("CSS X-Ray") + M2 Pencil Hover Tooltips */
   handleHover(clientX, clientY, zOffset, altitudeDeg, azimuthDeg, phase = 'moved') {
     const tipEl = document.getElementById('pencilTooltip');
@@ -131,12 +140,7 @@ export class PencilTools {
     if ((radialPal && !radialPal.classList.contains('hidden')) || (radialEd && !radialEd.classList.contains('hidden'))) {
       this.updateParticlePointer();
       tipEl?.classList.remove('visible');
-      if (this.hoverState.active) {
-        this.hoverState.active = false;
-        this.hoverState.target = null;
-        this._lastHoverRenderKey = '';
-        this.renderOverlay();
-      }
+      this.#clearHoverXRay();
       if (radialPal && !radialPal.classList.contains('hidden')) {
         this.#updateRadialHover(clientX, clientY);
       }
@@ -149,12 +153,7 @@ export class PencilTools {
     if (drillPop && !drillPop.classList.contains('hidden')) {
       this.updateParticlePointer();
       tipEl?.classList.remove('visible');
-      if (this.hoverState.active) {
-        this.hoverState.active = false;
-        this.hoverState.target = null;
-        this._lastHoverRenderKey = '';
-        this.renderOverlay();
-      }
+      this.#clearHoverXRay();
       const hoveredEl = document.elementFromPoint(clientX, clientY);
       const hoveredRow = hoveredEl?.closest?.('#drillPopover .drill-row');
       drillPop.querySelectorAll('.drill-row').forEach((row) => {
@@ -220,12 +219,7 @@ export class PencilTools {
       tipEl.style.left = placeRight ? `${Math.round(r.right + 10)}px` : `${Math.round(Math.max(12, r.left - (tipEl.offsetWidth || 120) - 10))}px`;
       tipEl.style.top = `${Math.round(r.top + r.height / 2)}px`;
       tipEl.classList.add('visible');
-      if (this.hoverState.active) {
-        this.hoverState.active = false;
-        this.hoverState.target = null;
-        this._lastHoverRenderKey = '';
-        this.renderOverlay();
-      }
+      this.#clearHoverXRay();
       return;
     } else if (tipEl) {
       tipEl.classList.remove('visible');
@@ -241,8 +235,6 @@ export class PencilTools {
       active: true,
       target: hit
     };
-
-    // (Shader tool is already handled by the zero-layout-thrash fast path above!)
 
     // Only re-render X-Ray overlay when hovered element identity, displayMm, or Z-tier actually changes
     const tier = this.smoothZ < 0.42 ? 3 : (this.smoothZ < 0.72 ? 2 : 1);
@@ -287,6 +279,7 @@ export class PencilTools {
         if (!this.drillState.active && !this.drillState.modalOpen) {
           popover.classList.add('hidden');
           backdrop?.classList.add('hidden');
+          this.app.syncNativeExclusions?.();
         }
       }, 240);
       return;
@@ -322,11 +315,7 @@ export class PencilTools {
         isManualHold
       };
       // Immediately clear canvas hover X-Ray while popup is open
-      if (this.hoverState.active) {
-        this.hoverState.active = false;
-        this.hoverState.target = null;
-        this._lastHoverRenderKey = '';
-      }
+      this.#clearHoverXRay();
       this.emitAudio('drillStep', initialLevel);
       if (!isManualHold && raw[initialLevel]) this.app.scene.select(raw[initialLevel]);
     } else {
@@ -355,8 +344,10 @@ export class PencilTools {
       ? Math.max(12, ax - sr.left - 252)
       : Math.min(sr.width - 244, Math.max(16, ax - sr.left + 24));
 
+    const wasHidden = popover.classList.contains('hidden');
     backdrop?.classList.remove('hidden');
     popover.classList.remove('hidden');
+    if (wasHidden) this.app.syncNativeExclusions?.();
     popover.style.left = `${Math.round(leftPos)}px`;
     popover.style.top = `${Math.round(Math.min(sr.height - 220, Math.max(16, ay - sr.top - 54)))}px`;
     popover.innerHTML = `
@@ -674,12 +665,7 @@ export class PencilTools {
     this.#setRadialWedge(-1);
 
     // Clear any active canvas hover X-Ray immediately
-    if (this.hoverState.active) {
-      this.hoverState.active = false;
-      this.hoverState.target = null;
-      this._lastHoverRenderKey = '';
-      this.renderOverlay();
-    }
+    this.#clearHoverXRay();
 
     const sr = this.app.stageEl.getBoundingClientRect();
     const x = Math.min(sr.width - 114, Math.max(114, (clientX || sr.left + sr.width / 2) - sr.left));
@@ -1050,11 +1036,13 @@ export class PencilTools {
     this.emitAudio('snap');
   }
 
-  /** Executes a local keyword quick-action mutation with real measured duration */
   /** Runs a built-in quick action on the target. No model involved: it looks for the words below. Returns whether anything changed. */
   runAgentPrompt(promptText) {
-    const target = this.lassoTarget || this.app.scene.selectedEl;
-    if (!target || !promptText.trim()) return false;
+    if (!promptText.trim()) return false;
+    const lasso = this.lassoTarget;
+    this.lassoTarget = null;
+    const target = lasso?.isConnected ? lasso : this.app.scene.selectedEl;
+    if (!target || target.isConnected === false) return false;
     const t0 = performance.now();
     const p = promptText.toLowerCase();
     // Whole words, so "gray" isn't "ray" and "background" isn't "round". Endings like "rays" and "tighter" still count.
@@ -1277,6 +1265,7 @@ export class PencilTools {
     const at = this.#toWorld(clientX, clientY);
     if (this.pen?.mode === 'edit') {
       if (this.#grabPathPart(clientX, clientY, breakSymmetry)) return;
+      if (!this.pen) return;
       const { nodeId, index } = this.pen;
       this.finishPen();
       const other = this.#vectorAt(clientX, clientY);

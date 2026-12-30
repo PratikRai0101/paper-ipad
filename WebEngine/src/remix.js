@@ -5,6 +5,7 @@
  */
 
 import { hexToRgb, oklchToHex } from './tokens-expr.js';
+import { parseAngleDeg } from './filters.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -254,26 +255,6 @@ const NAMED_COLORS = {
   beige: [245, 245, 220, 1]
 };
 
-const NON_COLOR_KEYWORDS = new Set([
-  'none',
-  'currentcolor',
-  'inherit',
-  'initial',
-  'unset',
-  'revert',
-  'auto',
-  'solid',
-  'dashed',
-  'dotted',
-  'double',
-  'groove',
-  'ridge',
-  'inset',
-  'outset',
-  'hidden',
-  'url'
-]);
-
 const clampByte = (n) => Math.max(0, Math.min(255, Math.round(n)));
 const clampAlpha = (n) => Math.max(0, Math.min(1, Number.isFinite(n) ? n : 1));
 
@@ -296,18 +277,6 @@ function parseChannel(token) {
   }
   const n = parseFloat(text);
   return Number.isFinite(n) ? clampByte(n) : null;
-}
-
-function parseHueDeg(token) {
-  const text = String(token ?? '').trim().toLowerCase();
-  const match = /^(-?(?:\d+\.?\d*|\.\d+))(deg|rad|turn|grad)?$/.exec(text);
-  if (!match) return null;
-  let value = Number(match[1]);
-  const unit = match[2] || 'deg';
-  if (unit === 'rad') value = (value * 180) / Math.PI;
-  else if (unit === 'turn') value *= 360;
-  else if (unit === 'grad') value *= 0.9;
-  return value;
 }
 
 function hslToRgb(h, s, l) {
@@ -333,7 +302,7 @@ function hslToRgb(h, s, l) {
   };
 }
 
-function parseRgbBody(inner) {
+function splitColorArgs(inner) {
   let alpha = 1;
   let parts;
   if (inner.includes('/')) {
@@ -349,7 +318,13 @@ function parseRgbBody(inner) {
     if (arr.length >= 4) alpha = parseAlphaToken(arr[3]);
     parts = arr.slice(0, 3);
   }
-  if (parts.length < 3) return null;
+  return parts.length < 3 ? null : { parts, alpha };
+}
+
+function parseRgbBody(inner) {
+  const parsed = splitColorArgs(inner);
+  if (!parsed) return null;
+  const { parts, alpha } = parsed;
   const r = parseChannel(parts[0]);
   const g = parseChannel(parts[1]);
   const b = parseChannel(parts[2]);
@@ -358,23 +333,10 @@ function parseRgbBody(inner) {
 }
 
 function parseHslBody(inner) {
-  let alpha = 1;
-  let parts;
-  if (inner.includes('/')) {
-    const [colorPart, alphaPart] = inner.split('/');
-    alpha = parseAlphaToken(alphaPart);
-    parts = colorPart.trim().split(/[\s,]+/).filter(Boolean);
-  } else if (inner.includes(',')) {
-    const arr = inner.split(',').map((part) => part.trim()).filter(Boolean);
-    if (arr.length >= 4) alpha = parseAlphaToken(arr[3]);
-    parts = arr.slice(0, 3);
-  } else {
-    const arr = inner.trim().split(/\s+/).filter(Boolean);
-    if (arr.length >= 4) alpha = parseAlphaToken(arr[3]);
-    parts = arr.slice(0, 3);
-  }
-  if (parts.length < 3) return null;
-  const h = parseHueDeg(parts[0]);
+  const parsed = splitColorArgs(inner);
+  if (!parsed) return null;
+  const { parts, alpha } = parsed;
+  const h = parseAngleDeg(parts[0]);
   const s = parseFloat(parts[1]);
   const l = parseFloat(parts[2]);
   if (h == null || !Number.isFinite(s) || !Number.isFinite(l)) return null;
@@ -390,12 +352,11 @@ function parseOklchBody(inner) {
   if (parts.length < 3) return null;
   const lRaw = parts[0];
   const L = lRaw.endsWith('%') ? parseFloat(lRaw) / 100 : parseFloat(lRaw);
-  const C = parseFloat(parts[1].replace('%', ''));
-  const H = parseHueDeg(parts[2]);
+  const cRaw = parts[1];
+  const C = cRaw.endsWith('%') ? (parseFloat(cRaw) / 100) * 0.4 : parseFloat(cRaw);
+  const H = parseAngleDeg(parts[2]);
   if (!Number.isFinite(L) || !Number.isFinite(C) || H == null) return null;
-  const hex = oklchToHex(L, C, H);
-  const rgb = hexToRgb(hex);
-  if (!rgb) return null;
+  const rgb = hexToRgb(oklchToHex(L, C, H));
   return { ...rgb, a: clampAlpha(alpha) };
 }
 
@@ -409,9 +370,6 @@ function parseCssColor(raw) {
     const [r, g, b, a] = NAMED_COLORS[lower];
     return { r, g, b, a };
   }
-  if (NON_COLOR_KEYWORDS.has(lower)) return null;
-  if (/^url\s*\(/i.test(lower)) return null;
-
   if (text.startsWith('#')) {
     const rgb = hexToRgb(text);
     if (!rgb) return null;
@@ -445,21 +403,9 @@ function analyzeColor(info) {
   const max = Math.max(rn, gn, bn);
   const min = Math.min(rn, gn, bn);
   const l = (max + min) / 2;
-  const delta = max - min;
-  const s = delta === 0 ? 0 : delta / (1 - Math.abs(2 * l - 1));
-  let h = 0;
-  if (delta !== 0) {
-    if (max === rn) h = ((gn - bn) / delta) % 6;
-    else if (max === gn) h = (bn - rn) / delta + 2;
-    else h = (rn - gn) / delta + 4;
-    h *= 60;
-    if (h < 0) h += 360;
-  }
   return {
     ...info,
     l,
-    s,
-    h,
     chroma: (max - min) * 255
   };
 }
@@ -507,7 +453,7 @@ function getClassName(el) {
 
 function hasClass(el, name) {
   if (new RegExp(`(?:^|\\s)${name}(?:\\s|$)`).test(getClassName(el))) return true;
-  if (el && el.classList && typeof el.classList.contains === 'function') {
+  if (el.classList && typeof el.classList.contains === 'function') {
     try {
       return el.classList.contains(name);
     } catch {
@@ -552,7 +498,7 @@ function setAttr(el, name, value) {
       return;
     }
   }
-  if (el.attrs) el.attrs[name] = value;
+  el.attrs[name] = value;
 }
 
 function camelProp(prop) {
@@ -597,7 +543,6 @@ function setStyleProp(el, prop, value) {
 function isShaderNode(el) {
   if (!el) return false;
   if (getAttr(el, 'data-shader') != null) return true;
-  if (el.dataset && el.dataset.shader != null) return true;
   if (hasClass(el, 'paper-gl-canvas') || hasClass(el, 'shader-host') || hasClass(el, 'shader-layer')) return true;
   const classes = getClassName(el);
   if (/(?:^|\s)(?:[\w-]*shader[\w-]*|[\w-]*gl-canvas[\w-]*)(?:\s|$)/i.test(classes)) return true;
@@ -617,10 +562,6 @@ function childElements(el) {
     }
   }
   return result;
-}
-
-function isSvgElement(el, tag, parentIsSvg) {
-  return el.namespaceURI === SVG_NS || tag === 'SVG' || Boolean(parentIsSvg);
 }
 
 /* ------------------------------------------------------------------ */
@@ -804,6 +745,16 @@ const SKIP_TAGS = new Set([
 const SVG_PRESENTATION_ATTRS = ['fill', 'stroke', 'stop-color', 'flood-color', 'lighting-color', 'color'];
 const SVG_SKIP_COLOR = /^(?:none|currentcolor|inherit|initial|unset|transparent|context-[a-z-]+|url\s*\()/i;
 
+function remapSvgPaint(raw, rootCtx, theme, mapFn) {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || SVG_SKIP_COLOR.test(trimmed) || trimmed.includes('var(')) return null;
+  const info = parseCssColor(trimmed);
+  if (!info || info.a <= 0.001) return null;
+  const mapped = mapFn(info, rootCtx, theme);
+  return formatColorValue(mapped.color, info.a);
+}
+
 function walkElement(el, parentCtx, isRoot, theme, state) {
   if (!el || typeof el !== 'object' || state.seen.has(el)) return;
   state.seen.add(el);
@@ -814,7 +765,7 @@ function walkElement(el, parentCtx, isRoot, theme, state) {
   if (/\bab-label\b/.test(classes)) return;
   if (isShaderNode(el)) return;
 
-  const isSvg = isSvgElement(el, tag, parentCtx.isSvg);
+  const isSvg = el.namespaceURI === SVG_NS || tag === 'SVG' || Boolean(parentCtx.isSvg);
   const rootCtx = {
     rootBg: state.rootBg,
     rootBgIsDark: state.rootBgIsDark,
@@ -837,7 +788,7 @@ function walkElement(el, parentCtx, isRoot, theme, state) {
   // --- Background -----------------------------------------------------
   let mappedBg = null;
   if (oldBg && oldBg.info.a > 0.001) {
-    mappedBg = mapBackground(oldBg.info, theme, { ...rootCtx, isRoot });
+    mappedBg = mapBackground(oldBg.info, theme, rootCtx);
   } else if (isRoot && !isSvg) {
     mappedBg = { role: 'surface', color: theme.colors.surface };
   }
@@ -893,34 +844,20 @@ function walkElement(el, parentCtx, isRoot, theme, state) {
       if (mapped) setStyleProp(el, corner.prop, mapped);
     }
   }
-  if (isRoot && !isSvg && !oldRadius && !oldCorners.length) {
-    // Root artboards without an explicit radius keep their natural corners.
-  }
-
   // --- SVG paint attributes & styles (structure untouched) ------------
   if (isSvg) {
     for (const attr of SVG_PRESENTATION_ATTRS) {
       const raw = getAttr(el, attr);
       if (typeof raw !== 'string') continue;
-      const trimmed = raw.trim();
-      if (!trimmed || SVG_SKIP_COLOR.test(trimmed) || trimmed.includes('var(')) continue;
-      const info = parseCssColor(trimmed);
-      if (!info || info.a <= 0.001) continue;
-      const mapped = attr === 'color' ? mapText(info, rootCtx, theme) : mapSvgColor(info, rootCtx, theme);
-      const value = formatColorValue(mapped.color, info.a);
-      if (value !== raw) setAttr(el, attr, value);
+      const value = remapSvgPaint(raw, rootCtx, theme, attr === 'color' ? mapText : mapSvgColor);
+      if (value != null && value !== raw) setAttr(el, attr, value);
     }
     for (const [prop, raw] of [
       ['fill', oldFill],
       ['stroke', oldStroke]
     ]) {
-      if (!raw) continue;
-      const trimmed = raw.trim();
-      if (!trimmed || SVG_SKIP_COLOR.test(trimmed) || trimmed.includes('var(')) continue;
-      const info = parseCssColor(trimmed);
-      if (!info || info.a <= 0.001) continue;
-      const mapped = mapSvgColor(info, rootCtx, theme);
-      setStyleProp(el, prop, formatColorValue(mapped.color, info.a));
+      const value = remapSvgPaint(raw, rootCtx, theme, mapSvgColor);
+      if (value != null) setStyleProp(el, prop, value);
     }
   }
 
@@ -946,11 +883,6 @@ function resolveTheme(theme) {
     ...(base.colors || {}),
     ...(input.colors || {})
   };
-  if (!input.colors) {
-    if (input.surface) rawColors.surface = input.surface;
-    if (input.ink) rawColors.ink = input.ink;
-    if (input.accent) rawColors.accent = input.accent;
-  }
   const surface = normalizeThemeColor(rawColors.surface, '#FFFFFF');
   const surfaceAlt = normalizeThemeColor(rawColors.surfaceAlt, surface);
   const ink = normalizeThemeColor(rawColors.ink, '#111111');
@@ -969,8 +901,8 @@ function resolveTheme(theme) {
   const rawFonts = { ...(base.fonts || {}), ...(input.fonts || {}) };
   const fallbackFont = "'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
   const fonts = {
-    display: rawFonts.display || input.fontDisplay || fallbackFont,
-    body: rawFonts.body || input.fontBody || fallbackFont,
+    display: rawFonts.display || fallbackFont,
+    body: rawFonts.body || fallbackFont,
     mono: rawFonts.mono || "'JetBrains Mono', 'SF Mono', ui-monospace, monospace"
   };
   return {
@@ -997,7 +929,7 @@ export function applyRemixThemeToClone(cloneEl, theme) {
   if (!resolved) return cloneEl;
 
   const rootBgEntry = cloneEl.nodeType === 1 || cloneEl.tagName ? readBackground(cloneEl) : null;
-  const rootBg = rootBgEntry ? analyzeColor(rootBgEntry.info) : null;
+  const rootBg = rootBgEntry && rootBgEntry.info.a > 0.001 ? analyzeColor(rootBgEntry.info) : null;
   const state = {
     seen: new Set(),
     rootBg,
@@ -1021,12 +953,8 @@ export function pickRemixThemes(count = 3, seed = 0) {
   const start = ((numericSeed % total) + total) % total;
   const stride = 3; // coprime with 8 -> full coverage and varied triples
   const picked = [];
-  const used = new Set();
   for (let i = 0; i < take; i += 1) {
-    let index = (start + i * stride) % total;
-    while (used.has(index)) index = (index + 1) % total;
-    used.add(index);
-    picked.push(REMIX_THEMES[index]);
+    picked.push(REMIX_THEMES[(start + i * stride) % total]);
   }
   return picked;
 }
