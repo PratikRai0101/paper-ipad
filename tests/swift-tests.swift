@@ -139,13 +139,14 @@ func parseJSON(_ text: String) -> [String: Any] {
     (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
 }
 
+func ok(_ json: String, _ message: String) -> [String: Any] {
+    let result = parseJSON(json)
+    expect(result["ok"] as? Bool == true, "\(message): \(json)")
+    return result
+}
+
 func runResourceTests() {
     let fm = FileManager.default
-    func ok(_ json: String, _ message: String) -> [String: Any] {
-        let result = parseJSON(json)
-        expect(result["ok"] as? Bool == true, "\(message): \(json)")
-        return result
-    }
     func fails(_ json: String, _ message: String) {
         let result = parseJSON(json)
         expect(result["ok"] as? Bool == false && (result["error"] as? String)?.isEmpty == false, "\(message): \(json)")
@@ -335,11 +336,6 @@ func runResourceTests() {
 }
 
 func runHomeResourceTests() {
-    func ok(_ json: String, _ message: String) -> [String: Any] {
-        let result = parseJSON(json)
-        expect(result["ok"] as? Bool == true, "\(message): \(json)")
-        return result
-    }
     func home(_ store: ProjectStore) -> [String: [String: Any]] {
         let rows = ok(store.listHomeResourcesJSON(), "home list")["resources"] as? [[String: Any]] ?? []
         return Dictionary(uniqueKeysWithValues: rows.map { ($0["id"] as! String, $0) })
@@ -594,6 +590,7 @@ func runMCPTransportTests() {
     expect(send(request("DELETE", session: session)).status == 202, "DELETE expected 202")
     expect(removed.wait(timeout: .now() + 5) == .success && removedSession == session, "onRemoveSession must receive the session")
     expect(probe.closed.wait(timeout: .now() + 5) == .success, "DELETE must end the event stream")
+    streams.invalidateAndCancel()
     expect(rpc("ping", session: session).status == 404, "A deleted session must be gone")
     expect(rpc("ping", session: second.session).status == 200, "Other sessions must stay open")
 
@@ -719,11 +716,18 @@ func runLocalMCPServerTests() {
     let jPing = (try? JSONSerialization.jsonObject(with: dPing) as? [String: Any]) ?? [:]
     expect((jPing["id"] as? Int) == 7 && jPing["result"] != nil, "JSON-RPC ping response malformed")
 
-    // 5b. Streamable HTTP clients open GET /mcp for an event stream and must be told there isn't one, not handed JSON
+    // 5b. GET /mcp without an Mcp-Session-Id is refused with 405 so clients initialize first (with a session it opens an event stream)
     let (sStream, _) = httpRequest(path: "/mcp", headers: ["Accept": "text/event-stream"])
     expect(sStream == 405, "GET /mcp for an event stream expected 405, got \(sStream)")
     let (sInfo, dInfo) = httpRequest(path: "/mcp")
     expect(sInfo == 405 && !String(decoding: dInfo, as: UTF8.self).contains("paper-for-ipad"), "GET /mcp expected 405 without a discovery document, got \(sInfo)")
+
+    // 5b2. Unmatched non-POST methods/paths reach the 404 handler instead of failing JSON parsing first
+    for (method, path) in [("GET", "/unknown"), ("GET", "/mcp/write_html"), ("PUT", "/mcp/tree"), ("POST", "/unknown")] {
+        let (status, body) = httpRequest(path: path, method: method, headers: authHeaders, body: method == "POST" ? Data() : nil)
+        expect(status == 404, "\(method) \(path) expected 404, got \(status)")
+        expect(!String(decoding: body, as: UTF8.self).contains("Invalid JSON body"), "\(method) \(path) must not report Invalid JSON body")
+    }
 
     // 5c. initialize answers with the client's protocol version when supported, otherwise the newest one here
     func negotiated(_ version: String) -> String? {
@@ -747,20 +751,74 @@ func runLocalMCPServerTests() {
     expect(!id1.isEmpty && !id2.isEmpty && id1 != id2, "Same-second artboards must get unique IDs (\(id1) vs \(id2))")
 
     // 7. Remote image URL guard blocks loopback, private LAN, link-local, mDNS, and non-http schemes
-    for allowed in ["https://images.example.com/photo.png", "http://93.184.216.34/a.jpg"] {
+    for allowed in [
+        "https://images.example.com/photo.png", "http://93.184.216.34/a.jpg",
+        "https://[2606:4700:4700::1111]/a.png", "http://[::ffff:8.8.8.8]/a.png"
+    ] {
         expect(LocalMCPServer.isPublicRemoteImageURL(URL(string: allowed)!), "Expected public image URL allowed: \(allowed)")
     }
     for blocked in [
         "http://127.0.0.1:4318/health", "http://localhost/a.png", "http://sub.localhost/a.png",
+        "http://localhost./a.png", "http://127.1/a.png", "http://0x7f000001/a.png",
+        "http://2130706433/a.png", "http://0177.0.0.1/a.png",
         "http://10.0.0.1/a.png", "http://172.16.5.4/a.png", "http://192.168.1.1/a.png",
         "http://169.254.169.254/latest/meta-data/", "http://100.64.0.1/a.png",
         "http://[::1]:4318/health", "http://[fe80::1]/a.png", "http://[fd00::1]/a.png",
+        "http://[0:0:0:0:0:ffff:127.0.0.1]/a.png", "http://[ff02::1]/a.png", "http://[::0:1]/a.png",
         "http://myipad.local/a.png", "file:///etc/passwd"
     ] {
         expect(!LocalMCPServer.isPublicRemoteImageURL(URL(string: blocked)!), "Expected private/local URL blocked: \(blocked)")
     }
 
-    print("✓ LocalMCPServer Swift HTTP tests passed (/health, 401 /mcp/tree, 403 Origin and preflight, protocol versions, auth tree, ping, unique IDs, image URL guard)")
+    print("✓ LocalMCPServer Swift HTTP tests passed (/health, 401 /mcp/tree, 403 Origin and preflight, protocol versions, auth tree, ping, unique IDs, 404 fallthrough, image URL guard)")
+}
+
+func runLocalMCPServerLifecycleTests() {
+    let port: UInt16 = 4401
+    let server = LocalMCPServer(port: port)
+    let ready = DispatchSemaphore(value: 0)
+    server.onStateChanged = { live, _ in
+        if live { ready.signal() }
+    }
+
+    // restartIfNeeded() while a listener is still starting must leave it in flight to finish becoming ready.
+    _ = server.start()
+    server.restartIfNeeded()
+    server.restartIfNeeded()
+    expect(ready.wait(timeout: .now() + 5) == .success, "Server failed to become ready after restartIfNeeded during start")
+    expect(server.isListening, "Server must report listening once ready")
+
+    // stop() clears listening immediately and a cancelled listener must not flip it back afterwards.
+    server.stop()
+    expect(!server.isListening, "stop() must clear isListening immediately")
+    Thread.sleep(forTimeInterval: 0.2)
+    expect(!server.isListening, "A cancelled listener must not flip isListening back")
+
+    // restartIfNeeded() from idle starts again.
+    server.restartIfNeeded()
+    expect(ready.wait(timeout: .now() + 5) == .success, "restartIfNeeded() from idle must restart the server")
+    expect(server.isListening, "Restarted server must report listening")
+
+    // Repeated stop/start cycles keep listener and isListening coherent.
+    for _ in 0..<3 {
+        server.stop()
+        expect(!server.isListening, "stop() must always clear isListening")
+        // Give the cancelled listener time to release the port before binding it again.
+        Thread.sleep(forTimeInterval: 0.2)
+        _ = server.start()
+        expect(ready.wait(timeout: .now() + 5) == .success, "Server failed to restart after stop")
+        expect(server.isListening, "Server must report listening after each start")
+    }
+
+    // Stopping before ready must not leave a stale ready callback marking it live.
+    server.stop()
+    Thread.sleep(forTimeInterval: 0.2)
+    _ = server.start()
+    server.stop()
+    Thread.sleep(forTimeInterval: 0.2)
+    expect(!server.isListening, "Stopping a starting listener must leave it not listening")
+
+    print("✓ LocalMCPServer lifecycle tests passed (start/stop/restart state safety)")
 }
 
 @main
@@ -775,6 +833,7 @@ enum PaperPadSwiftTests {
             runLinkTests()
             runLocalMCPServerTests()
             runMCPTransportTests()
+            runLocalMCPServerLifecycleTests()
             exit(0)
         }
         dispatchMain()

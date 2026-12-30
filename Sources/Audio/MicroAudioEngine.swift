@@ -10,7 +10,6 @@ import UIKit
 final class MicroAudioEngine {
     enum ClickKind: String {
         case snap
-        case dragTick
         case angleLock
         case drillStep
         case radialTick
@@ -25,7 +24,6 @@ final class MicroAudioEngine {
 
     var isEnabled: Bool = true
     var profile: SoundProfile = .system
-    var volume: Float = 0.5
 
     private var canvasFeedback: AnyObject?
     private var lastSystemTickTime: CFTimeInterval = 0
@@ -36,9 +34,8 @@ final class MicroAudioEngine {
         }
     }
 
-    func play(_ kind: ClickKind, at point: CGPoint = .zero, step: Int = 0) {
+    func play(_ kind: ClickKind, at point: CGPoint = .zero) {
         guard isEnabled, profile != .off else { return }
-        if kind == .dragTick { return }
 
         // 1. Conditional iPadOS 17.5+ Apple Pencil Pro / M4 trackpad canvas haptics
         if #available(iOS 17.5, *), let gen = canvasFeedback as? UICanvasFeedbackGenerator {
@@ -48,8 +45,6 @@ final class MicroAudioEngine {
                     gen.pathCompleted(at: point)
                 case .snap, .angleLock, .drillStep, .radialTick:
                     gen.alignmentOccurred(at: point)
-                case .dragTick:
-                    break
                 }
             }
         }
@@ -65,8 +60,6 @@ final class MicroAudioEngine {
             AudioServicesPlaySystemSound(1157)
         case .commit:
             AudioServicesPlaySystemSound(1104)
-        case .dragTick:
-            break
         }
     }
 }

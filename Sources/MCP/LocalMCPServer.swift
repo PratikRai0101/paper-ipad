@@ -14,7 +14,14 @@ import Security
 final class LocalMCPServer {
     let port: UInt16
     let sessionToken: String
+
+    /// Serializes every access to `listener` and `listenerPhase`. `start()`, `stop()` and `restartIfNeeded()`
+    /// run on the caller (main) thread while `NWListener.stateUpdateHandler` runs on `queue`; the lock keeps the
+    /// `isListening` property (read on main by `CanvasViewController`) coherent with the listener it describes.
+    private let stateLock = NSRecursiveLock()
     private var listener: NWListener?
+    private var listenerPhase: ListenerPhase = .idle
+
     private let queue = DispatchQueue(label: "com.pratikrai.paperpad.mcp", qos: .userInitiated)
     /// Open MCP sessions. Only touched on `queue`.
     private var activeSessions: Set<String> = []
@@ -30,7 +37,19 @@ final class LocalMCPServer {
     private let maxConcurrentConnections = 32
     private var activeConnections: Int = 0
     private var artboardSeq: Int = 0
-    private(set) var isListening: Bool = false
+
+    /// Where the current `NWListener` is in its lifecycle. `.starting` and `.waiting` mean a listener is in
+    /// flight and must not be torn down; only `.idle` and `.failed` allow `restartIfNeeded()` to begin again.
+    private enum ListenerPhase {
+        case idle, starting, listening, waiting, failed
+    }
+
+    /// Thread-safe mirror of the live `NWListener` state (`.ready` only).
+    var isListening: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return listenerPhase == .listening
+    }
 
     var onStateChanged: ((_ isLive: Bool, _ endpointURL: String) -> Void)?
     var onWriteHTML: ((_ id: String, _ name: String, _ html: String, _ completion: @escaping (Bool, String) -> Void) -> Void)?
@@ -63,51 +82,97 @@ final class LocalMCPServer {
 
     @discardableResult
     func start() -> String {
+        // A fresh start supersedes whatever listener is already bound.
         stop()
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         let endpoint = currentEndpointURL
 
         guard let nwPort = NWEndpoint.Port(rawValue: port),
-              let listener = try? NWListener(using: params, on: nwPort) else {
-            isListening = false
+              let newListener = try? NWListener(using: params, on: nwPort) else {
+            stateLock.lock()
+            self.listener = nil
+            self.listenerPhase = .idle
+            stateLock.unlock()
             DispatchQueue.main.async { self.onStateChanged?(false, endpoint) }
             return endpoint
         }
 
-        self.listener = listener
-        listener.stateUpdateHandler = { [weak self, weak listener] state in
-            guard let self, let listener, self.listener === listener else { return }
-            switch state {
-            case .ready:
-                self.isListening = true
-                let liveURL = self.currentEndpointURL
-                DispatchQueue.main.async { self.onStateChanged?(true, liveURL) }
-            case .waiting, .failed, .cancelled:
-                self.isListening = false
-                let url = self.currentEndpointURL
-                DispatchQueue.main.async { self.onStateChanged?(false, url) }
-            default:
-                break
-            }
+        newListener.stateUpdateHandler = { [weak self, weak newListener] state in
+            guard let self, let newListener else { return }
+            self.applyState(state, from: newListener)
         }
-        listener.newConnectionHandler = { [weak self] conn in
+        newListener.newConnectionHandler = { [weak self] conn in
             self?.handle(connection: conn)
         }
-        listener.start(queue: queue)
+
+        // Assign and start under the lock, so a concurrent `stop()` can never slip between them and leave
+        // a listener that is cancelled before it starts (or starts after `stop()` already cleared state).
+        stateLock.lock()
+        self.listener = newListener
+        self.listenerPhase = .starting
+        newListener.start(queue: queue)
+        stateLock.unlock()
         return endpoint
     }
 
+    /// Applies a listener state transition only if `candidate` is still the active listener. Runs on `queue`
+    /// (from `stateUpdateHandler`) but takes `stateLock` for every mutation, so a concurrent `stop()` that nils
+    /// `listener` makes this a no-op instead of racing it.
+    private func applyState(_ state: NWListener.State, from candidate: NWListener) {
+        stateLock.lock()
+        guard self.listener === candidate else {
+            stateLock.unlock()
+            return
+        }
+        var live: Bool?
+        switch state {
+        case .ready:
+            listenerPhase = .listening
+            live = true
+        case .waiting:
+            listenerPhase = .waiting
+            live = false
+        case .failed:
+            listenerPhase = .failed
+            live = false
+        case .cancelled:
+            listenerPhase = .idle
+            live = false
+        default:
+            break // .setup and other transitional states leave the phase untouched
+        }
+        stateLock.unlock()
+
+        if let live {
+            let url = currentEndpointURL
+            DispatchQueue.main.async { self.onStateChanged?(live, url) }
+        }
+    }
+
     func restartIfNeeded() {
-        if !isListening || listener == nil {
+        stateLock.lock()
+        let phase = listenerPhase
+        stateLock.unlock()
+        switch phase {
+        case .idle, .failed:
             _ = start()
+        case .starting, .waiting, .listening:
+            break // a listener is already bound or in flight; don't cancel it
         }
     }
 
     func stop() {
-        listener?.cancel()
-        listener = nil
-        isListening = false
+        stateLock.lock()
+        let current = listener
+        self.listener = nil
+        self.listenerPhase = .idle
+        stateLock.unlock()
+
+        // Any `.ready`/`.failed`/`.cancelled` the old listener still reports is ignored: it no longer matches
+        // `self.listener`, so it can never flip `isListening` back.
+        current?.cancel()
+
         // Sessions stay valid, so clients can carry on after iPadOS suspends and resumes the app
         queue.async {
             let open = self.eventStreams.values
@@ -197,40 +262,93 @@ final class LocalMCPServer {
         return false
     }
 
-    /// Rejects loopback, LAN/RFC1918, link-local, CGNAT, and mDNS hosts so remote image fills cannot hit local services.
+    /// Rejects loopback, LAN/RFC1918, link-local, CGNAT, multicast, mDNS, and IPv6 ULA/link-local/multicast
+    /// hosts so remote image fills cannot hit local services. IP literals are parsed with `inet_pton`/`inet_aton`,
+    /// so legacy encodings like `127.1`, `0x7f000001`, `2130706433`, `0177.0.0.1` and expanded IPv4-mapped IPv6
+    /// are normalized into their canonical address before the public/private check runs.
     static func isPublicRemoteImageURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let rawHost = url.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !rawHost.isEmpty else {
             return false
         }
-        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") || host.hasSuffix(".internal") {
-            return false
-        }
-        if host == "::1" || host == "::" || host == "0:0:0:0:0:0:0:1" || host == "0:0:0:0:0:0:0:0" {
-            return false
-        }
+        // `URL.host` drops IPv6 brackets but keeps a trailing dot (`localhost.`), which DNS treats as the same name.
+        var host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        while host.hasSuffix(".") { host.removeLast() }
+        guard !host.isEmpty else { return false }
+
         if host.contains(":") {
-            // Reject IPv6 ULA (fc00::/7), link-local (fe80::/10), and IPv4-mapped (::ffff:...)
-            if host.hasPrefix("fc") || host.hasPrefix("fd") || host.hasPrefix("fe8") || host.hasPrefix("fe9")
-                || host.hasPrefix("fea") || host.hasPrefix("feb") || host.hasPrefix("::ffff:") {
-                return false
+            // An IPv6 literal (or something that only looks like one): only a real, public IPv6 address may pass.
+            guard let bytes = Self.parseIPv6(host) else { return false }
+            return isPublicIPv6(bytes)
+        }
+
+        // Legacy numeric encodings of IPv4 resolve to real addresses via `inet_aton`; normalize then range-check.
+        // Anything `inet_aton` cannot parse is a plain hostname.
+        if let octets = Self.legacyIPv4Octets(host) {
+            return isPublicIPv4(octets)
+        }
+        return isPublicHostname(host)
+    }
+
+    private static func parseIPv6(_ text: String) -> [UInt8]? {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        let ok = text.withCString { cstr in
+            bytes.withUnsafeMutableBytes { buf in
+                inet_pton(AF_INET6, cstr, buf.baseAddress)
             }
-            return true
         }
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        if parts.count == 4, let octets = Optional(parts.compactMap { Int($0) }),
-           octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) {
-            let (a, b) = (octets[0], octets[1])
-            if a == 0 || a == 10 || a == 127 { return false }
-            if a == 100 && (64...127).contains(b) { return false } // CGNAT
-            if a == 169 && b == 254 { return false } // link-local / cloud metadata
-            if a == 172 && (16...31).contains(b) { return false }
-            if a == 192 && b == 168 { return false }
-            if a >= 224 { return false } // multicast / reserved
-            return true
+        return ok == 1 ? bytes : nil
+    }
+
+    /// Normalizes any legacy IPv4 encoding (`inet_aton`) to canonical octets, or nil when `text` is not numeric IP.
+    private static func legacyIPv4Octets(_ text: String) -> [UInt8]? {
+        var addr = in_addr()
+        guard text.withCString({ inet_aton($0, &addr) }) != 0 else { return nil }
+        var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        guard let canonical = withUnsafePointer(to: &addr, { inet_ntop(AF_INET, $0, &buf, socklen_t(buf.count)) }) else {
+            return nil
         }
+        let parts = String(cString: canonical).split(separator: ".").compactMap { UInt8($0) }
+        return parts.count == 4 ? parts : nil
+    }
+
+    private static func isPublicIPv4(_ o: [UInt8]) -> Bool {
+        let (a, b) = (o[0], o[1])
+        if a == 0 || a == 10 || a == 127 { return false }
+        if a == 100 && (64...127).contains(b) { return false }   // CGNAT 100.64.0.0/10
+        if a == 169 && b == 254 { return false }                 // link-local / cloud metadata
+        if a == 172 && (16...31).contains(b) { return false }    // RFC1918
+        if a == 192 && b == 168 { return false }                 // RFC1918
+        if a >= 224 { return false }                             // multicast / reserved
+        return true
+    }
+
+    private static func isPublicIPv6(_ b: [UInt8]) -> Bool {
+        // ::ffff:a.b.c.d — IPv4-mapped
+        if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xFF && b[11] == 0xFF {
+            return isPublicIPv4([b[12], b[13], b[14], b[15]])
+        }
+        // :: — unspecified
+        if b.allSatisfy({ $0 == 0 }) { return false }
+        // ::1 — loopback
+        if b[0..<15].allSatisfy({ $0 == 0 }) && b[15] == 1 { return false }
+        // ::a.b.c.d — IPv4-compatible (deprecated)
+        if b[0..<12].allSatisfy({ $0 == 0 }) {
+            return isPublicIPv4([b[12], b[13], b[14], b[15]])
+        }
+        // ff00::/8 — multicast
+        if b[0] == 0xFF { return false }
+        // fe80::/10 — link-local
+        if b[0] == 0xFE && (b[1] & 0xC0) == 0x80 { return false }
+        // fc00::/7 — unique-local (ULA)
+        if (b[0] & 0xFE) == 0xFC { return false }
+        return true
+    }
+
+    private static func isPublicHostname(_ name: String) -> Bool {
+        if name == "localhost" || name.hasSuffix(".localhost") { return false }
+        if name.hasSuffix(".local") || name.hasSuffix(".internal") { return false }
         return true
     }
 
@@ -446,8 +564,13 @@ final class LocalMCPServer {
             return
         }
 
+        // Only the three legacy POST routes take a JSON body; every other method/path is a 404.
         guard method == "POST",
-              let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] else {
+              path == "/mcp/write_html" || path == "/mcp/update_styles" || path == "/mcp/apply_shader" else {
+            sendJSON(connection, status: "404 Not Found", body: #"{"ok":false,"endpoints":["GET /health","POST /mcp","GET /mcp","DELETE /mcp","GET /mcp/tree","GET /mcp/selection","POST /mcp/write_html","POST /mcp/update_styles","POST /mcp/apply_shader"]}"#)
+            return
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] else {
             sendJSON(connection, status: "400 Bad Request", body: #"{"ok":false,"error":"Invalid JSON body"}"#)
             return
         }
@@ -524,8 +647,6 @@ final class LocalMCPServer {
             }
             return
         }
-
-        sendJSON(connection, status: "404 Not Found", body: #"{"ok":false,"endpoints":["GET /health","POST /mcp","GET /mcp","DELETE /mcp","GET /mcp/tree","GET /mcp/selection","POST /mcp/write_html","POST /mcp/update_styles","POST /mcp/apply_shader"]}"#)
     }
 
     /// Names are only advertised while the built-in tools are the ones served.

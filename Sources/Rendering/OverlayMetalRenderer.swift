@@ -8,6 +8,26 @@ struct OverlayVertex {
     var color: SIMD4<Float>
 }
 
+/// Weak indirection between `CADisplayLink` and `OverlayMetalRenderer`. `CADisplayLink` strongly retains its
+/// target, so a direct `self` target would form a retain cycle `deinit` could never break. The link holds this
+/// proxy strongly and the proxy holds the renderer weakly, so the renderer can deallocate; when it does, the
+/// proxy invalidates the link on the next tick and both release.
+private final class DisplayLinkProxy: NSObject {
+    private weak var owner: OverlayMetalRenderer?
+
+    init(owner: OverlayMetalRenderer) {
+        self.owner = owner
+    }
+
+    @objc func onTick(_ link: CADisplayLink) {
+        guard let owner else {
+            link.invalidate()
+            return
+        }
+        owner.onTick(link)
+    }
+}
+
 /// True 120Hz ProMotion Metal overlay sitting transparently above WKWebView.
 /// Uses a dynamically grown MTLBuffer (never the 4KB-capped setVertexBytes) so 240Hz
 /// Apple Pencil 2 strokes of any length render at locked 8.3ms without crashing.
@@ -21,10 +41,7 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
     private var displayLink: CADisplayLink?
 
     // Live native Pencil telemetry (updated at up to 240Hz)
-    var hoverActive: Bool = false
     var hoverPoint: CGPoint = .zero
-    var hoverZOffset: CGFloat = 0.5
-    var hoverAzimuth: CGFloat = 0
     var activeForce: CGFloat = 0
 
     var strokePoints: [CGPoint] = []
@@ -66,7 +83,7 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
     }
 
     deinit {
-        displayLink?.invalidate()
+        invalidate()
     }
 
     private func ensureVertexBuffer(byteCount: Int) {
@@ -98,13 +115,21 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
     }
 
     private func startDisplayLink() {
-        let link = CADisplayLink(target: self, selector: #selector(onTick(_:)))
+        let proxy = DisplayLinkProxy(owner: self)
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.onTick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.displayLink = link
     }
 
-    @objc private func onTick(_ link: CADisplayLink) {
+    /// Tears the display link down from `deinit` or any caller. Without this, the strong
+    /// `CADisplayLink -> target` reference would keep the renderer (and its Metal pipeline + buffer) alive forever.
+    func invalidate() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    @objc fileprivate func onTick(_ link: CADisplayLink) {
         if lastLinkTimestamp > 0 {
             let dt = link.timestamp - lastLinkTimestamp
             if dt > 0.002 && dt < 0.25 {
@@ -129,7 +154,6 @@ final class OverlayMetalRenderer: NSObject, MTKViewDelegate {
     }
 
     func forceClear() {
-        hoverActive = false
         strokePoints.removeAll(keepingCapacity: true)
         predictedPoints.removeAll(keepingCapacity: true)
         activeForce = 0

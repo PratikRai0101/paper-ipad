@@ -54,6 +54,7 @@ targets:
           NSAllowsArbitraryLoads: true
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "2"
         PRODUCT_BUNDLE_IDENTIFIER: com.pratikrai.paperpad
         INFOPLIST_FILE: Resources/Info.plist
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"

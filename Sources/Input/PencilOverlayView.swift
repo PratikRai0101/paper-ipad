@@ -1,13 +1,7 @@
 import UIKit
 
 protocol PencilOverlayDelegate: AnyObject {
-    func pencilDidHover(point: CGPoint, zOffset: CGFloat, altitudeDeg: CGFloat, azimuthDeg: CGFloat, phase: String)
-    func pencilDidDoubleTap(at point: CGPoint)
-    func pencilDidForceDrill(point: CGPoint, normForce: CGFloat, phase: String)
     func pencilDidCommitStroke(points: [CGPoint])
-    func canvasDidTwoFingerPanZoom(dx: CGFloat, dy: CGFloat, scaleFactor: CGFloat, center: CGPoint)
-    func canvasDidTwoFingerUndo()
-    func canvasDidThreeFingerRedo()
 }
 
 /// Captures 240Hz Apple Pencil 2 ink strokes directly onto the 120Hz Metal layer when Sketch/Agent
@@ -22,8 +16,6 @@ final class PencilOverlayView: UIView {
         didSet {
             if !capturesInkStrokes && isStrokeActive {
                 isStrokeActive = false
-                metalRenderer?.strokePoints.removeAll(keepingCapacity: true)
-                metalRenderer?.predictedPoints.removeAll(keepingCapacity: true)
                 metalRenderer?.forceClear()
             }
         }
@@ -34,7 +26,6 @@ final class PencilOverlayView: UIView {
     var excludedRects: [CGRect] = []
 
     private var isStrokeActive: Bool = false
-    private var isDrilling: Bool = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -66,44 +57,23 @@ final class PencilOverlayView: UIView {
         guard let touch = touches.first else { return }
         // Palm-reject non-pencil touches in ink mode
         guard touch.type == .pencil || touch.type == .indirectPointer else { return }
+        guard capturesInkStrokes else { return }
         let pt = touch.preciseLocation(in: self)
-
-        if capturesInkStrokes {
-            isStrokeActive = true
-            metalRenderer?.strokePoints = [pt]
-            metalRenderer?.predictedPoints = []
-        } else {
-            let normForce = touch.maximumPossibleForce > 0 ? (touch.force / touch.maximumPossibleForce) : 0
-            if normForce > 0.35 {
-                isDrilling = true
-                metalRenderer?.activeForce = normForce
-                metalRenderer?.hoverPoint = pt
-                delegate?.pencilDidForceDrill(point: pt, normForce: normForce, phase: "began")
-            }
-        }
+        isStrokeActive = true
+        metalRenderer?.strokePoints = [pt]
+        metalRenderer?.predictedPoints = []
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch = touches.first else { return }
         guard touch.type == .pencil || touch.type == .indirectPointer else { return }
-
-        if capturesInkStrokes {
-            let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
-            for c in coalesced {
-                metalRenderer?.strokePoints.append(c.preciseLocation(in: self))
-            }
-            let predicted = event?.predictedTouches(for: touch) ?? []
-            metalRenderer?.predictedPoints = predicted.map { $0.preciseLocation(in: self) }
-        } else {
-            let pt = touch.preciseLocation(in: self)
-            let normForce = touch.maximumPossibleForce > 0 ? (touch.force / touch.maximumPossibleForce) : 0
-            if isDrilling || normForce > 0.35 {
-                isDrilling = true
-                metalRenderer?.activeForce = normForce
-                metalRenderer?.hoverPoint = pt
-                delegate?.pencilDidForceDrill(point: pt, normForce: normForce, phase: "moved")
-            }
+        guard capturesInkStrokes else { return }
+        let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
+        for c in coalesced {
+            metalRenderer?.strokePoints.append(c.preciseLocation(in: self))
         }
+        let predicted = event?.predictedTouches(for: touch) ?? []
+        metalRenderer?.predictedPoints = predicted.map { $0.preciseLocation(in: self) }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -113,25 +83,15 @@ final class PencilOverlayView: UIView {
             let shouldCommit = isStrokeActive && capturesInkStrokes
             isStrokeActive = false
             let pts = metalRenderer?.strokePoints ?? []
-            metalRenderer?.strokePoints.removeAll(keepingCapacity: true)
-            metalRenderer?.predictedPoints.removeAll(keepingCapacity: true)
             metalRenderer?.forceClear()
             if shouldCommit {
                 delegate?.pencilDidCommitStroke(points: pts)
             }
-        } else if isDrilling {
-            isDrilling = false
-            let pt = touch.preciseLocation(in: self)
-            metalRenderer?.activeForce = 0
-            delegate?.pencilDidForceDrill(point: pt, normForce: 0, phase: "ended")
         }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         isStrokeActive = false
-        isDrilling = false
-        metalRenderer?.strokePoints.removeAll(keepingCapacity: true)
-        metalRenderer?.predictedPoints.removeAll(keepingCapacity: true)
         metalRenderer?.forceClear()
     }
 }

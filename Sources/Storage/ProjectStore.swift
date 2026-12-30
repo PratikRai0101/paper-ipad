@@ -44,9 +44,7 @@ final class ProjectStore {
 
     private func existingProjectDir(named rawName: String) -> URL? {
         guard let folder = sanitizedFolderName(rawName) else { return nil }
-        let dir = rootDir.appendingPathComponent(folder, isDirectory: true).standardizedFileURL
-        guard dir.deletingLastPathComponent() == rootDir.standardizedFileURL else { return nil }
-        return dir
+        return rootDir.appendingPathComponent(folder, isDirectory: true).standardizedFileURL
     }
 
     func projectDir(named rawName: String) -> URL {
@@ -58,10 +56,6 @@ final class ProjectStore {
 
     func htmlFileURL(named rawName: String) -> URL {
         return projectDir(named: rawName).appendingPathComponent("index.html")
-    }
-
-    func thumbnailFileURL(named rawName: String) -> URL? {
-        return existingProjectDir(named: rawName)?.appendingPathComponent("thumbnail.jpg")
     }
 
     /// Saves a crisp JPEG snapshot only if the project folder still exists (never recreates deleted/renamed folders).
@@ -137,9 +131,6 @@ final class ProjectStore {
             return "Invalid project name \"\(projectName)\"."
         }
         let dir = rootDir.appendingPathComponent(safeFolder, isDirectory: true).standardizedFileURL
-        guard dir.deletingLastPathComponent() == rootDir.standardizedFileURL else {
-            return "Invalid project path."
-        }
         let stateURL = dir.appendingPathComponent("project.paper.json")
         let htmlURL = dir.appendingPathComponent("index.html")
         let safeTitle = Self.escapeHTML(projectName)
@@ -188,10 +179,6 @@ final class ProjectStore {
         guard safeOld != safeNew else { return nil }
         let oldDir = rootDir.appendingPathComponent(safeOld, isDirectory: true).standardizedFileURL
         let newDir = rootDir.appendingPathComponent(safeNew, isDirectory: true).standardizedFileURL
-        guard oldDir.deletingLastPathComponent() == rootDir.standardizedFileURL,
-              newDir.deletingLastPathComponent() == rootDir.standardizedFileURL else {
-            return "Invalid project path."
-        }
         if fm.fileExists(atPath: newDir.path) {
             return "A project named \"\(safeNew)\" already exists."
         }
@@ -207,16 +194,13 @@ final class ProjectStore {
     }
 
     func loadProjectState(named projectName: String) -> String? {
-        guard let dir = existingProjectDir(named: projectName),
-              let safeFolder = sanitizedFolderName(projectName) else {
-            return nil
-        }
+        guard let dir = existingProjectDir(named: projectName) else { return nil }
         let url = dir.appendingPathComponent("project.paper.json")
         guard let data = try? Data(contentsOf: url),
               let str = String(data: data, encoding: .utf8) else {
             return nil
         }
-        defaults.set(safeFolder, forKey: "paper.lastProject")
+        defaults.set(dir.lastPathComponent, forKey: "paper.lastProject")
         return str
     }
 
@@ -275,7 +259,6 @@ final class ProjectStore {
     func deleteProject(named projectName: String) {
         guard let safe = sanitizedFolderName(projectName) else { return }
         let dir = rootDir.appendingPathComponent(safe, isDirectory: true).standardizedFileURL
-        guard dir.deletingLastPathComponent() == rootDir.standardizedFileURL else { return }
         try? fm.removeItem(at: dir)
         // Drops the deleted project's ID now, so a new project with the same name never inherits it
         _ = syncedResources()
