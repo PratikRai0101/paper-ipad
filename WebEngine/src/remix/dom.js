@@ -8,17 +8,16 @@
  *   tagName?: string,
  *   localName?: string,
  *   nodeType?: number,
- *   namespaceURI?: string,
+ *   namespaceURI?: string | null,
  *   className?: unknown,
  *   classList?: { contains?: (name: string) => boolean, value?: string },
  *   style?: Record<string, any>,
  *   dataset?: Record<string, any>,
  *   attrs?: Record<string, string>,
- *   children?: ArrayLike<RemixNode>,
- *   childNodes?: ArrayLike<RemixNode>,
+ *   children?: ArrayLike<RemixNode | Element>,
+ *   childNodes?: ArrayLike<RemixNode | ChildNode>,
  *   getAttribute?: (name: string) => string | null,
- *   setAttribute?: (name: string, value: string) => void,
- *   [key: string]: unknown
+ *   setAttribute?: (name: string, value: string) => void
  * }} RemixNode
  */
 
