@@ -7,15 +7,31 @@ import { SHADER_CATALOG } from '../shaders/gl-engine.js';
 
 /** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
 
+/**
+ * @typedef {import('../shaders/gl-engine.js').PaperShaderEngine} PaperShaderEngine
+ */
+
+/**
+ * @typedef {Object} OnboardingApp
+ * @property {PaperShaderEngine} shaderEngine
+ * @property {{ emitAudio: (kind: string, step?: number) => void }} tools
+ * @property {() => void} syncNativeExclusions
+ */
+
+/**
+ * @param {OnboardingApp} app
+ */
 export function bindOnboarding(app) {
   const overlay = document.getElementById('onboardingOverlay');
   const stage = document.getElementById('obStage');
   const dots = [...document.querySelectorAll('#obDots i')];
   const btnBack = document.getElementById('btnObBack');
   const btnNext = document.getElementById('btnObNext');
-  if (!overlay || !stage) return;
+  if (!overlay || !stage || !btnBack || !btnNext) return;
 
+  /** @type {number | null} */
   let obAnimRaf = null;
+  /** @type {HTMLCanvasElement | null} */
   let obShaderCanvas = null;
 
   const cleanupObVisual = () => {
@@ -35,6 +51,7 @@ export function bindOnboarding(app) {
     img.src = src;
   });
 
+  /** @type {Array<{ title: string, body: string, mediaHTML: string, onMount?: () => void }>} */
   const steps = [
     {
       title: 'HTML and CSS at 120Hz',
@@ -61,23 +78,24 @@ export function bindOnboarding(app) {
         const box = document.getElementById('obShaderStage');
         const hud = document.getElementById('obShaderHud');
         const pills = document.getElementById('obShaderPills');
-        if (!canvas || !box) return;
+        if (!(canvas instanceof HTMLCanvasElement) || !box) return;
         let activeSh = 'fluted-glass';
         app.shaderEngine.register(canvas, { type: activeSh, angle: 132, tilt: 0.56, intensity: 0.64 });
         let userSteerUntil = 0;
 
         pills?.addEventListener('click', (e) => {
-          const b = /** @type {Element} */ (e.target).closest('[data-obsh]');
-          if (!b) return;
+          const target = e.target instanceof Element ? e.target : null;
+          const b = /** @type {HTMLElement | null} */ (target?.closest('[data-obsh]') ?? null);
+          if (!(b instanceof HTMLElement) || !b.dataset.obsh) return;
           e.stopPropagation();
-          activeSh = /** @type {HTMLElement} */ (b).dataset.obsh;
-          pills.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+          activeSh = b.dataset.obsh;
+          pills?.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
           app.shaderEngine.update(canvas, { type: activeSh });
           if (hud) hud.textContent = activeSh;
         });
 
         box.addEventListener('pointermove', (e) => {
-          if (/** @type {Element} */ (e.target).closest('#obShaderPills')) return;
+          if (e.target instanceof Element && e.target.closest('#obShaderPills')) return;
           const r = box.getBoundingClientRect();
           const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
           const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
@@ -88,6 +106,7 @@ export function bindOnboarding(app) {
           if (hud) hud.textContent = `${activeSh} · ${ang}°`;
         });
 
+        /** @param {number} now */
         const tick = (now) => {
           if (!obShaderCanvas) return;
           if (now > userSteerUntil) {

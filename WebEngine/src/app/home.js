@@ -9,33 +9,153 @@ import { layerText, projectKey } from './shared.js';
 
 /** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
 
+/** @typedef {import('../scene.js').PaperScene} PaperScene */
+
+/** @typedef {'recents' | 'projects' | 'archive' | 'shaders'} HomeTab */
+
+/**
+ * @typedef {Object} HomeFolder
+ * @property {string} id
+ * @property {string} name
+ * @property {string | null} [parentId]
+ * @property {boolean} [archived]
+ */
+
+/**
+ * @typedef {Object} HomeItemMeta
+ * @property {string | null} [parentId]
+ * @property {boolean} [archived]
+ * @property {string[]} [tags]
+ * @property {number} [updatedAt]
+ * @property {string} [searchText]
+ */
+
+/**
+ * @typedef {Object} HomeMeta
+ * @property {HomeFolder[]} folders
+ * @property {Record<string, HomeItemMeta>} items
+ */
+
+/**
+ * @typedef {Object} HomeResource
+ * @property {string} type
+ * @property {string} id
+ * @property {string} name
+ * @property {string | null} [folderName]
+ * @property {string | null} [parentId]
+ * @property {boolean} [archived]
+ * @property {string[]} [tags]
+ * @property {number} [updatedAt]
+ * @property {string} [thumbnail]
+ * @property {string} [previewHtml]
+ * @property {string} [searchText]
+ */
+
+/**
+ * @typedef {Object} SavedProject
+ * @property {string} name
+ * @property {number} [updatedAt]
+ * @property {string} [thumbnail]
+ * @property {string} [previewHtml]
+ * @property {string} [searchText]
+ */
+
+/**
+ * @typedef {Object} HomeProject
+ * @property {string} name
+ * @property {number} [updatedAt]
+ * @property {string} [thumbnail]
+ * @property {string} [previewHtml]
+ * @property {string} searchText
+ * @property {string | null} id
+ * @property {string | null} parentId
+ * @property {boolean} archived
+ * @property {string[]} tags
+ */
+
+/**
+ * @typedef {Object} HomeState
+ * @property {HomeTab} tab
+ * @property {string | null} folder
+ * @property {string} query
+ * @property {HomeResource[] | null} resources
+ */
+
+/**
+ * @typedef {Object} HomeActionPayload
+ * @property {string} [name]
+ * @property {string} [resourceId]
+ * @property {string | null} [parentId]
+ * @property {boolean} [archived]
+ * @property {string[]} [tags]
+ */
+
+/**
+ * @typedef {Object} HomeApp
+ * @property {boolean} isNativeHost
+ * @property {HomeState} _home
+ * @property {string | null} _lastSavedDocName
+ * @property {PaperScene} scene
+ * @property {(message: string) => void} showToast
+ * @property {(tab: HomeTab, folder?: string | null) => void} [_setHomeTab]
+ * @property {SavedProject[]} [_savedProjectsCache]
+ */
+
+/**
+ * @typedef {Object} HomeHooks
+ * @property {(name: string, opts?: { templateKey?: string | null, shaderId?: string | null }) => void} openProject
+ * @property {() => void} cancelPendingSave
+ * @property {() => void} createNewFile
+ */
+
+/**
+ * @param {HomeApp} app
+ * @param {HomeHooks} hooks
+ */
 export function createHome(app, { openProject, cancelPendingSave, createNewFile }) {
   /* ─────────────────────────── Projects Home: folders, tags, archive, search ─────────────────────────── */
 
   // On the iPad, Swift keeps folders, tags and the archive and sends them as `homeResourcesList`. In a browser
   // they live in localStorage under `paperpad.homeMeta`: { folders: [{ id, name }], items: { <projectKey>: { parentId, archived, tags, updatedAt } } }.
 
+  /** @returns {HomeMeta} */
   const homeMeta = () => {
+    /** @type {{ folders?: unknown, items?: unknown } | null} */
     let meta = null;
-    try { meta = JSON.parse(localStorage.getItem('paperpad.homeMeta')); } catch {}
-    return { folders: Array.isArray(meta?.folders) ? meta.folders : [], items: meta?.items && typeof meta.items === 'object' ? meta.items : {} };
+    try {
+      const raw = localStorage.getItem('paperpad.homeMeta');
+      if (raw !== null) meta = JSON.parse(raw);
+    } catch {}
+    return {
+      folders: Array.isArray(meta?.folders) ? /** @type {HomeFolder[]} */ (meta.folders) : [],
+      items: meta?.items && typeof meta.items === 'object'
+        ? /** @type {Record<string, HomeItemMeta>} */ (/** @type {unknown} */ (meta.items))
+        : {}
+    };
   };
 
+  /** @param {(meta: HomeMeta) => void} edit @returns {void} */
   const editHomeMeta = (edit) => {
     const meta = homeMeta();
     edit(meta);
     try { localStorage.setItem('paperpad.homeMeta', JSON.stringify(meta)); } catch { app.showToast('This browser is out of storage space'); }
   };
 
-  /** Projects saved in this browser, in the shape native sends */
+  /**
+   * Projects saved in this browser, in the shape native sends
+   * @returns {SavedProject[]}
+   */
   const webProjects = () => {
     const { items } = homeMeta();
+    /** @type {Array<SavedProject & { updatedAt: number }>} */
     const list = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const storageKey = localStorage.key(i);
-      if (!storageKey.startsWith('paperpad.project:')) continue;
+      if (!storageKey || !storageKey.startsWith('paperpad.project:')) continue;
       try {
-        const data = JSON.parse(localStorage.getItem(storageKey));
+        const raw = localStorage.getItem(storageKey);
+        if (raw === null) continue;
+        const data = JSON.parse(raw);
         const pages = Object.values(data.pages).filter((html) => typeof html === 'string');
         list.push({
           name: data.name, updatedAt: items[projectKey(data.name)]?.updatedAt || 0,
@@ -46,7 +166,12 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
     return list.sort((a, b) => b.updatedAt - a.updatedAt);
   };
 
-  /** Moves a project saved in this browser, with its folder, tags and archived state, to a new name. False when that name is taken. */
+  /**
+   * Moves a project saved in this browser, with its folder, tags and archived state, to a new name. False when that name is taken.
+   * @param {string} from
+   * @param {string} to
+   * @returns {boolean}
+   */
   const moveWebProject = (from, to) => {
     const [fromKey, toKey] = [projectKey(from), projectKey(to)];
     if (fromKey === toKey) return true;
@@ -63,15 +188,21 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
     return true;
   };
 
+  /** @param {string} name @returns {void} */
   const deleteWebProject = (name) => {
     try {
       localStorage.removeItem(`paperpad.project:${projectKey(name)}`);
-      if (projectKey(JSON.parse(localStorage.getItem('paperpad.lastProject'))?.name ?? '') === projectKey(name)) localStorage.removeItem('paperpad.lastProject');
+      const lastRaw = localStorage.getItem('paperpad.lastProject');
+      if (lastRaw !== null && projectKey(JSON.parse(lastRaw)?.name ?? '') === projectKey(name)) localStorage.removeItem('paperpad.lastProject');
     } catch {}
     editHomeMeta((meta) => { delete meta.items[projectKey(name)]; });
     renderSavedProjectsList(JSON.stringify(webProjects()));
   };
 
+  /**
+   * @param {SavedProject} p
+   * @returns {HomeProject}
+   */
   const withHomeMeta = (p) => {
     const known = app.isNativeHost
       ? app._home.resources?.find((r) => r.type !== 'folder' && (r.folderName ?? r.name) === p.name)
@@ -79,11 +210,18 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
     return { ...p, id: known?.id || null, parentId: known?.parentId || null, archived: Boolean(known?.archived), tags: known?.tags || [], searchText: p.searchText || known?.searchText || '' };
   };
 
+  /** @returns {HomeFolder[]} */
   const homeFolders = () => (app.isNativeHost ? (app._home.resources || []).filter((r) => r.type === 'folder' && !r.archived) : homeMeta().folders);
 
+  /**
+   * @param {HomeFolder[]} folders
+   * @param {HomeProject[]} projects
+   * @returns {void}
+   */
   const renderHomeFolders = (folders, projects) => {
     const list = document.getElementById('homeFoldersList');
-    if (list.querySelector('input')) return; // A folder is being named
+    if (!list || list.querySelector('input')) return; // A folder is being named
+    /** @param {string | null} parentId @param {number} depth @returns {string} */
     const rows = (parentId, depth) => folders
       .filter((f) => (folders.some((other) => other.id === f.parentId) ? f.parentId : null) === parentId)
       .map((f) => `
@@ -95,18 +233,21 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
     list.innerHTML = rows(null, 0);
   };
 
+  /** @param {string} listJSON @returns {void} */
   const renderSavedProjectsList = (listJSON) => {
     const head = document.getElementById('savedProjectsHead');
     const grid = document.getElementById('savedProjectsGrid');
     const allGrid = document.getElementById('allProjectsGrid');
     const allHead = document.getElementById('allProjectsCountHead');
     if (!head || !grid) return;
+    /** @type {SavedProject[]} */
     let saved = [];
-    try { saved = JSON.parse(listJSON) || []; } catch {}
+    try { saved = /** @type {SavedProject[]} */ (JSON.parse(listJSON) || []); } catch {}
     app._savedProjectsCache = saved;
     const all = saved.map((p) => withHomeMeta(p));
     const { query, folder } = app._home;
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    /** @param {HomeProject} p @returns {boolean} */
     const matches = (p) => {
       const text = [p.name, ...p.tags, p.searchText].join(' ').toLowerCase();
       return terms.every((term) => text.includes(term));
@@ -117,6 +258,7 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
     const inFolder = folder ? items.filter((p) => p.parentId === folder) : items;
     const folders = homeFolders();
 
+    /** @param {HomeProject[]} list @returns {string} */
     const buildCardsHTML = (list) => list.map((p, idx) => {
       const dt = new Date(p.updatedAt || Date.now());
       const stamp = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -147,22 +289,27 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       `;
     }).join('');
 
+    /**
+     * @param {HTMLElement} container
+     * @param {HomeProject[]} list
+     * @returns {void}
+     */
     const hydrateSavedGrid = (container, list) => {
       list.forEach((p, idx) => {
         if (p.thumbnail || !p.previewHtml) return;
         const wrap = container.querySelector(`[data-live-prev-idx="${idx}"]`);
         const world = wrap?.querySelector('.saved-live-world');
-        if (!wrap || !world) return;
+        if (!(wrap instanceof HTMLElement) || !(world instanceof HTMLElement)) return;
         // Also renames SVG ids, so hidden previews can't capture the editor's url(#id) references
         world.innerHTML = app.scene.sanitizeSavedHtml(p.previewHtml) ?? '';
         world.querySelectorAll('.comment-pin').forEach((el) => el.remove());
         world.querySelectorAll('canvas.paper-gl-canvas').forEach((c) => {
-          c.style.background = 'repeating-linear-gradient(96deg, rgba(255,255,255,0.14) 0 3px, rgba(0,0,0,0.22) 3px 9px), radial-gradient(circle at 30% 45%, #EB6B47, transparent 60%), radial-gradient(circle at 75% 58%, #4C8EEF, transparent 60%), #18181A';
+          if (c instanceof HTMLCanvasElement) c.style.background = 'repeating-linear-gradient(96deg, rgba(255,255,255,0.14) 0 3px, rgba(0,0,0,0.22) 3px 9px), radial-gradient(circle at 30% 45%, #EB6B47, transparent 60%), radial-gradient(circle at 75% 58%, #4C8EEF, transparent 60%), #18181A';
         });
         world.querySelectorAll('canvas[data-botanical]').forEach((c) => {
-          c.style.background = 'radial-gradient(circle at 40% 55%, #EB5E3C 0 22px, transparent 23px), radial-gradient(circle at 65% 62%, #F5B547 0 18px, transparent 19px), #F4F2E9';
+          if (c instanceof HTMLCanvasElement) c.style.background = 'radial-gradient(circle at 40% 55%, #EB5E3C 0 22px, transparent 23px), radial-gradient(circle at 65% 62%, #F5B547 0 18px, transparent 19px), #F4F2E9';
         });
-        const abs = [...world.querySelectorAll('.paper-artboard')];
+        const abs = [...world.querySelectorAll('.paper-artboard')].filter((ab) => ab instanceof HTMLElement);
         if (abs.length) {
           let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
           for (const ab of abs) {
@@ -185,27 +332,30 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       });
 
       container.querySelectorAll('[data-saved-project]').forEach((card) => {
+        if (!(card instanceof HTMLElement)) return;
         card.addEventListener('click', (e) => {
-          if (e.target.closest('.card-tools')) return;
-          const del = e.target.closest('[data-del-project]');
-          if (del) {
+          const target = e.target instanceof Element ? e.target : null;
+          if (!target || target.closest('.card-tools')) return;
+          const del = target.closest('[data-del-project]');
+          if (del instanceof HTMLElement) {
             e.stopPropagation();
-            const name = del.dataset.delProject;
+            const name = del.dataset.delProject ?? '';
+            const delBtn = /** @type {HTMLElement & { _confirmTimer?: ReturnType<typeof setTimeout> }} */ (del);
             // Two-tap inline confirmation prevents accidental project deletion!
-            if (del.dataset.confirming !== '1') {
-              del.dataset.confirming = '1';
-              del.textContent = 'Del?';
-              del.style.width = 'auto';
-              del.style.padding = '0 8px';
-              del.style.background = '#E04B4B';
-              clearTimeout(del._confirmTimer);
-              del._confirmTimer = setTimeout(() => {
-                if (del.isConnected) {
-                  del.dataset.confirming = '0';
-                  del.textContent = '×';
-                  del.style.width = '';
-                  del.style.padding = '';
-                  del.style.background = '';
+            if (delBtn.dataset.confirming !== '1') {
+              delBtn.dataset.confirming = '1';
+              delBtn.textContent = 'Del?';
+              delBtn.style.width = 'auto';
+              delBtn.style.padding = '0 8px';
+              delBtn.style.background = '#E04B4B';
+              clearTimeout(delBtn._confirmTimer);
+              delBtn._confirmTimer = setTimeout(() => {
+                if (delBtn.isConnected) {
+                  delBtn.dataset.confirming = '0';
+                  delBtn.textContent = '×';
+                  delBtn.style.width = '';
+                  delBtn.style.padding = '';
+                  delBtn.style.background = '';
                 }
               }, 2600);
               return;
@@ -214,13 +364,13 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
               cancelPendingSave();
               app._lastSavedDocName = null;
             }
-            if (app.isNativeHost) /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'deleteProject', name });
+            if (app.isNativeHost) /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'deleteProject', name });
             else deleteWebProject(name);
             app.showToast(`Deleted "${name}"`);
             return;
           }
           const name = card.dataset.savedProject;
-          openProject(name);
+          openProject(name ?? '');
         });
       });
     };
@@ -258,39 +408,59 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
 
     // 3. Archive view
     const archiveGrid = document.getElementById('archivedProjectsGrid');
-    archiveGrid.innerHTML = buildCardsHTML(archived);
-    hydrateSavedGrid(archiveGrid, archived);
+    if (archiveGrid) {
+      archiveGrid.innerHTML = buildCardsHTML(archived);
+      hydrateSavedGrid(archiveGrid, archived);
+    }
 
     head.textContent = app.isNativeHost ? 'Saved on this iPad' : 'Saved in this browser';
-    for (const id of ['templatesHead', 'projectsGrid']) document.getElementById(id).classList.toggle('hidden', Boolean(terms.length));
-    const shown = { recents: items, projects: inFolder, archive: archived }[app._home.tab];
+    for (const id of ['templatesHead', 'projectsGrid']) document.getElementById(id)?.classList.toggle('hidden', Boolean(terms.length));
+    const shown = app._home.tab === 'recents' ? items : app._home.tab === 'projects' ? inFolder : app._home.tab === 'archive' ? archived : null;
     const empty = document.getElementById('homeEmpty');
-    empty.textContent = terms.length ? `Nothing matches "${query}"` : 'Archived projects are kept here until you restore or delete them.';
-    empty.classList.toggle('hidden', !shown || Boolean(shown.length) || !(terms.length || app._home.tab === 'archive'));
+    if (empty) {
+      empty.textContent = terms.length ? `Nothing matches "${query}"` : 'Archived projects are kept here until you restore or delete them.';
+      empty.classList.toggle('hidden', !shown || Boolean(shown.length) || !(terms.length || app._home.tab === 'archive'));
+    }
     renderHomeFolders(folders, all);
   };
 
+  /** @param {string | Record<string, unknown>} json @returns {void} */
   const receiveHomeResources = (json) => {
+    /** @type {HomeResource[] | undefined} */
     let resources;
-    try { ({ resources } = typeof json === 'string' ? JSON.parse(json) : json); } catch {}
-    if (!Array.isArray(resources)) return;
+    try {
+      const parsed = /** @type {unknown} */ (typeof json === 'string' ? JSON.parse(json) : json);
+      const list = parsed && typeof parsed === 'object' && 'resources' in parsed
+        ? /** @type {{ resources?: unknown }} */ (parsed).resources
+        : undefined;
+      if (Array.isArray(list)) resources = /** @type {HomeResource[]} */ (list);
+    } catch {}
+    if (!resources) return;
     app._home.resources = resources;
     // Native sends the project list on its own as well. Until it has, this one is enough to show something.
     renderSavedProjectsList(JSON.stringify(app._savedProjectsCache?.length ? app._savedProjectsCache : resources.filter((r) => r.type !== 'folder')));
   };
 
-  /** Changes a folder, tag or archive state: native saves it and sends the new list back, the browser does both here */
+  /**
+   * Changes a folder, tag or archive state: native saves it and sends the new list back, the browser does both here
+   * @param {string} type
+   * @param {HomeActionPayload} payload
+   * @returns {void}
+   */
   const homeAction = (type, payload) => {
     if (app.isNativeHost) {
-      /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type, ...payload });
+      /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type, ...payload });
       return;
     }
     editHomeMeta((meta) => {
       if (type === 'createHomeFolder') {
+        if (payload.name === undefined) return;
         meta.folders.push({ id: `folder-${Date.now().toString(36)}-${meta.folders.length}`, name: payload.name });
         return;
       }
-      const item = meta.items[payload.resourceId] ||= {};
+      const resourceId = payload.resourceId;
+      if (resourceId === undefined) return;
+      const item = meta.items[resourceId] ||= {};
       if (type === 'moveHomeResource') item.parentId = payload.parentId;
       else if (type === 'archiveHomeResource') item.archived = payload.archived;
       else if (type === 'setResourceTags') item.tags = payload.tags;
@@ -299,22 +469,34 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
   };
 
   const bindHome = () => {
-    const byId = (id) => document.getElementById(id);
+    /** @param {string} id @returns {HTMLElement} */
+    const byId = (id) => {
+      const el = document.getElementById(id);
+      if (!el) throw new Error(`Missing #${id}`);
+      return el;
+    };
     const rerender = () => renderSavedProjectsList(JSON.stringify(app._savedProjectsCache || []));
     byId('inpHomeSearch').addEventListener('input', (e) => {
-      app._home.query = /** @type {HTMLInputElement} */ (e.target).value.trim();
+      if (!(e.target instanceof HTMLInputElement)) return;
+      app._home.query = e.target.value.trim();
       rerender();
     });
     byId('btnToggleFolders').addEventListener('click', (e) => {
       const open = byId('homeFoldersList').classList.toggle('hidden');
-      /** @type {HTMLElement} */ (e.currentTarget).setAttribute('aria-expanded', String(!open));
+      if (e.currentTarget instanceof HTMLElement) e.currentTarget.setAttribute('aria-expanded', String(!open));
     });
-    /** Swaps in a text field, and passes on what was typed unless it was left empty or cancelled */
+    /**
+     * Swaps in a text field, and passes on what was typed unless it was left empty or cancelled
+     * @param {HTMLElement} host
+     * @param {Record<string, string | number | boolean>} attrs
+     * @param {(value: string) => void} done
+     */
     const askInline = (host, attrs, done) => {
       const input = Object.assign(document.createElement('input'), { type: 'text', autocapitalize: 'off', spellcheck: false, ...attrs });
       host.append(input);
       input.focus();
       let finished = false;
+      /** @param {boolean} keep */
       const finish = (keep) => {
         if (finished) return; // Removing the field blurs it, which ends up here again
         finished = true;
@@ -336,21 +518,35 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       askInline(list, { id: 'inpNewHomeFolder', className: 'p-text-in', placeholder: 'Folder name', maxLength: 60 }, (name) => homeAction('createHomeFolder', { name }));
     });
     byId('homeFoldersList').addEventListener('click', (e) => {
-      const row = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-home-folder]'));
-      if (row) app._setHomeTab('projects', row.dataset.homeFolder);
+      const target = e.target instanceof Element ? e.target : null;
+      const row = /** @type {HTMLElement | null} */ (target?.closest('[data-home-folder]') ?? null);
+      if (row instanceof HTMLElement) app._setHomeTab?.('projects', row.dataset.homeFolder ?? null);
     });
+    /**
+     * @param {Event} e
+     * @returns {{ box: HTMLElement, resourceId: string | undefined, tags: string[] } | null}
+     */
     const tools = (e) => {
-      const box = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('.card-tools'));
-      return box && { box, resourceId: box.dataset.resourceId, tags: [.../** @type {NodeListOf<HTMLElement>} */ (box.querySelectorAll('[data-del-tag]'))].map((b) => b.dataset.delTag) };
+      const target = e.target instanceof Element ? e.target : null;
+      const box = /** @type {HTMLElement | null} */ (target?.closest('.card-tools') ?? null);
+      return box instanceof HTMLElement ? {
+        box,
+        resourceId: box.dataset.resourceId,
+        tags: [.../** @type {NodeListOf<HTMLElement>} */ (box.querySelectorAll('[data-del-tag]'))].map((b) => b.dataset.delTag).filter((tag) => tag !== undefined)
+      } : null;
     };
     const main = document.querySelector('.home-main');
+    if (!main) return;
     main.addEventListener('click', (e) => {
       const card = tools(e);
-      const button = card && /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button'));
-      if (!button) return;
+      const target = e.target instanceof Element ? e.target : null;
+      const button = card && target?.closest('button');
+      if (!card || !(button instanceof HTMLElement)) return;
       const { box, resourceId, tags } = card;
-      if (button.dataset.delTag) homeAction('setResourceTags', { resourceId, tags: tags.filter((t) => t !== button.dataset.delTag) });
-      else if (button.dataset.archive) homeAction('archiveHomeResource', { resourceId, archived: button.dataset.archive === 'true' });
+      const delTag = button.dataset.delTag;
+      const archive = button.dataset.archive;
+      if (delTag) homeAction('setResourceTags', { resourceId, tags: tags.filter((t) => t !== delTag) });
+      else if (archive) homeAction('archiveHomeResource', { resourceId, archived: archive === 'true' });
       else {
         button.remove();
         askInline(box, { className: 'card-tag-input', placeholder: 'tag', maxLength: 32 }, (text) => {
@@ -359,9 +555,12 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       }
     });
     main.addEventListener('change', (e) => {
-      const target = /** @type {HTMLInputElement} */ (e.target);
+      if (!(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLSelectElement)) return;
+      const target = e.target;
       if (!target.matches('[data-move-folder]')) return;
-      homeAction('moveHomeResource', { resourceId: tools(e).resourceId, parentId: target.value || null });
+      const info = tools(e);
+      if (!info) return;
+      homeAction('moveHomeResource', { resourceId: info.resourceId, parentId: target.value || null });
     });
   };
 
@@ -394,9 +593,10 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       });
     };
 
+    /** @param {HomeTab} tab @param {string | null} [folder] @returns {void} */
     const setHomeTab = (tab, folder = null) => {
       Object.assign(app._home, { tab, folder });
-      if (app.isNativeHost && !app._home.resources) /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'listHomeResources' });
+      if (app.isNativeHost && !app._home.resources) /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'listHomeResources' });
       /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.home-nav-item[data-hnav]')).forEach((b) => {
         b.classList.toggle('active', b.dataset.hnav === tab && !folder);
       });
@@ -409,8 +609,8 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       recentsSec?.classList.toggle('hidden', tab !== 'recents');
       allSec?.classList.toggle('hidden', tab !== 'projects');
       shSec?.classList.toggle('hidden', tab !== 'shaders');
-      document.getElementById('homeArchiveSection').classList.toggle('hidden', tab !== 'archive');
-      document.getElementById('homeSearchRow').classList.toggle('hidden', tab === 'shaders');
+      document.getElementById('homeArchiveSection')?.classList.toggle('hidden', tab !== 'archive');
+      document.getElementById('homeSearchRow')?.classList.toggle('hidden', tab === 'shaders');
       renderSavedProjectsList(JSON.stringify(app._savedProjectsCache || []));
 
       if (tab === 'shaders') {
@@ -431,7 +631,10 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
     app._setHomeTab = setHomeTab;
     bindHome();
     /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.home-nav-item[data-hnav]')).forEach((btn) => {
-      btn.addEventListener('click', () => setHomeTab(btn.dataset.hnav));
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.hnav;
+        if (tab === 'recents' || tab === 'projects' || tab === 'archive' || tab === 'shaders') setHomeTab(tab);
+      });
     });
 
     // Bottom-Left Minimal Account Menu (Pratik Rai)
@@ -445,7 +648,7 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       document.getElementById('btnHomeMcp')?.click();
     });
     document.getElementById('projectsHome')?.addEventListener('click', (e) => {
-      if (!/** @type {Element} */ (e.target).closest('.home-foot')) profPop?.classList.add('hidden');
+      if (!(e.target instanceof Element) || !e.target.closest('.home-foot')) profPop?.classList.add('hidden');
     });
 
     /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-open-project]')).forEach((card) => {
@@ -455,7 +658,7 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
         openProject(name, { templateKey: key });
       });
     });
-    document.getElementById('btnNewFile').addEventListener('click', () => createNewFile());
+    document.getElementById('btnNewFile')?.addEventListener('click', () => createNewFile());
   };
 
   return {

@@ -30,15 +30,68 @@ import { createBridge } from './app/bridge.js';
 /** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
 /** @typedef {Window & { __paperApp?: PaperApp }} PaperAppWindow */
 
+/** @typedef {import('./app/home.js').HomeState} HomeState */
+/** @typedef {import('./document/pages.js').Page} Page */
+/** @typedef {import('./scene/tokens.js').DesignToken} DesignToken */
+/** @typedef {ReturnType<typeof setTimeout>} TimerHandle */
+
+/**
+ * @typedef {Object} PendingRename
+ * @property {string} from
+ * @property {string | null} queued
+ * @property {TimerHandle} timer
+ */
+
+/**
+ * @typedef {Object} PendingDeepLink
+ * @property {string} project
+ * @property {string} pageId
+ * @property {string} nodeId
+ */
+
+/**
+ * @typedef {Object} OpeningProject
+ * @property {string} name
+ * @property {string | null} templateKey
+ * @property {string | null} shaderId
+ * @property {TimerHandle} timer
+ */
+
+/**
+ * @typedef {Object} ProjectSnapshot
+ * @property {string} name
+ * @property {string} stateJSON
+ * @property {string} plainHTML
+ * @property {string} tokensCSS
+ * @property {string | null} [pageBg]
+ */
+
+/**
+ * @typedef {Object} UndoState
+ * @property {DesignToken[]} tokens
+ * @property {Page[]} pages
+ * @property {Record<string, string>} pageSnapshots
+ * @property {Record<string, string>} pageColors
+ * @property {string} extras
+ */
+
 class PaperApp {
   constructor() {
     document.body.dataset.theme = 'light';
-    this.stageEl = document.getElementById('canvasStage');
-    this.worldEl = document.getElementById('canvasWorld');
+    const stageEl = document.getElementById('canvasStage');
+    const worldEl = document.getElementById('canvasWorld');
+    if (!stageEl || !worldEl) throw new Error('Missing canvas stage or world');
+    /** @type {HTMLElement} */
+    this.stageEl = stageEl;
+    /** @type {HTMLElement} */
+    this.worldEl = worldEl;
+    /** @type {{ tx: number, ty: number, scale: number }} */
     this.camera = { tx: 24, ty: 20, scale: 0.92 };
     this.codeTab = 'tailwind';
     this.activePage = 'page1';
+    /** @type {Record<string, string>} */
     this.pageSnapshots = {};
+    /** @type {Record<string, string>} */
     this.pageColors = {}; // Page id -> background, only for pages that don't use the theme's
     this.nativeHz = 0;
     this.mcpEndpointUrl = 'http://127.0.0.1:4318/mcp';
@@ -46,19 +99,31 @@ class PaperApp {
     // Project lifecycle: every save goes to `_lastSavedDocName`, the project the canvas really belongs to (null = none).
     // It only changes once a rename or open is confirmed, so nothing can be written into another project.
     this._allowAutoSave = false;
+    /** @type {string | null} */
     this._lastSavedDocName = null;
+    /** @type {TimerHandle | null} */
     this._saveTimer = null;
     this._renamingDoc = false;
+    /** @type {PendingRename | null} */
     this._pendingRename = null;
+    /** @type {Array<() => void>} */
     this._renameWaiters = [];
+    /** @type {OpeningProject | null} */
     this._opening = null;
+    /** @type {PendingDeepLink | null} */
     this._pendingDeepLink = null;
+    /** @type {TimerHandle | null} */
+    this._toastTimer = null;
+    /** @type {number | null} */
+    this._goHomeTs = null;
     this._remixSeed = 0;
+    /** @type {HomeState} */
     this._home = { tab: 'recents', folder: null, query: '', resources: null };
     this.isNativeHost = Boolean(/** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative);
     // Pages, components and comment threads live here. Layers live in the DOM and tokens in the scene; syncDocument() copies them over.
     this.document = new PaperDocument({ pages: DEFAULT_PAGES });
     this.agent = new McpAdapter(this);
+    /** @type {WeakMap<Element, string>} */
     this.drawnThreads = new WeakMap(); // Comment pin -> the thread it currently shows, as JSON
 
     if (this.isNativeHost) {
@@ -68,15 +133,15 @@ class PaperApp {
     this.shaderEngine = new PaperShaderEngine();
     this.scene = new PaperScene(this.worldEl, this.shaderEngine, () => this.onSceneMutated());
     this.scene.captureState = () => this.#captureState();
-    this.scene.restoreState = (state) => this.#restoreState(state);
-    this.tools = new PencilTools(this);
+    this.scene.restoreState = (state) => this.#restoreState(/** @type {UndoState} */ (state));
+    this.tools = new PencilTools(/** @type {import('./tools/types.js').ToolApp} */ (/** @type {unknown} */ (this)));
     this.scene.beforeSerialize = () => this.tools.syncSteering();
     this.scene.viewCenter = () => {
       const { width, height } = this.stageEl.getBoundingClientRect();
       if (width < 120) return null;
       return { x: (width / 2 - this.camera.tx) / this.camera.scale, y: (height / 2 - this.camera.ty) / this.camera.scale };
     };
-    this.scene.beforeHistoryStep = (opts) => this.tools.interruptSteering(opts);
+    this.scene.beforeHistoryStep = (opts) => this.tools.interruptSteering(opts ?? undefined);
 
     this._homeCtl = createHome(this, {
       openProject: (name, opts) => this.#openProject(name, opts),
@@ -148,7 +213,7 @@ class PaperApp {
     });
 
     if (this.isNativeHost) {
-      /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'engineReady' });
+      /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'engineReady' });
     } else {
       this.#restoreLocalFallback();
       this._allowAutoSave = true;
@@ -156,10 +221,19 @@ class PaperApp {
     }
   }
 
-  /** Public target for paper:// deep links and ?project=…&page=…&node=… web links. */
+  /**
+   * Public target for paper:// deep links and ?project=…&page=…&node=… web links.
+   * @param {string | null} [projectName]
+   * @param {string | null} [pageId]
+   * @param {string | null} [nodeId]
+   * @returns {{ ok: boolean, project: string | null, page: string, selected: string | null, pending?: boolean }}
+   */
   openDeepLink(projectName = null, pageId = null, nodeId = null) {
+    /** @type {string | null} */
     let project = null;
+    /** @type {string | null} */
     let page = null;
+    /** @type {string | null} */
     let node = null;
     if (arguments.length >= 3) {
       project = projectName;
@@ -183,11 +257,14 @@ class PaperApp {
         return { ok: true, project: this._lastSavedDocName, page: this.activePage, selected: null, pending: true };
       }
       try {
-        const candidates = [
-          localStorage.getItem(`paperpad.project:${projectKey(projectText)}`),
-          localStorage.getItem('paperpad.lastProject')
-        ].filter(Boolean);
+        /** @type {string[]} */
+        const candidates = [];
+        const stored = localStorage.getItem(`paperpad.project:${projectKey(projectText)}`);
+        if (stored) candidates.push(stored);
+        const lastProject = localStorage.getItem('paperpad.lastProject');
+        if (lastProject) candidates.push(lastProject);
         for (const raw of candidates) {
+          /** @type {Record<string, unknown> | null} */
           let data = null;
           try { data = JSON.parse(raw); } catch {}
           if (data && projectKey(data.name ?? data.fileName ?? '') === projectKey(projectText) && this.restoreProjectState(raw, projectText)) break;
@@ -197,7 +274,12 @@ class PaperApp {
     return this.#focusDeepLink(pageText, nodeText);
   }
 
-  /** Switches to the linked page, selects the linked layer, and brings it into view. */
+  /**
+   * Switches to the linked page, selects the linked layer, and brings it into view.
+   * @param {string | null} [pageId]
+   * @param {string | null} [nodeId]
+   * @returns {{ ok: boolean, project: string | null, page: string, selected: string | null }}
+   */
   #focusDeepLink(pageId = null, nodeId = null) {
     this.#showEditor();
     const page = typeof pageId === 'string' ? pageId.trim() : '';
@@ -205,6 +287,7 @@ class PaperApp {
       const targetPage = this.document.getPage(page);
       if (targetPage && !targetPage.divider && targetPage.id !== this.activePage) this.switchPage(targetPage.id);
     }
+    /** @type {Element | null} */
     let target = null;
     const node = typeof nodeId === 'string' ? nodeId.trim() : '';
     if (node) {
@@ -223,7 +306,8 @@ class PaperApp {
       }
     }
     this.tools.renderOverlay();
-    return { ok: true, project: this._lastSavedDocName, page: this.activePage, selected: target?.dataset?.nodeId || null };
+    const selected = target instanceof HTMLElement || target instanceof SVGElement ? target.dataset.nodeId || null : null;
+    return { ok: true, project: this._lastSavedDocName, page: this.activePage, selected };
   }
 
   #applyPendingDeepLink() {
@@ -255,7 +339,7 @@ class PaperApp {
   /** Debounced save. Also runs on Projects Home, because agents can keep editing the last open project from there. */
   #scheduleAutoSave() {
     if (!this.#canSave()) return;
-    clearTimeout(this._saveTimer);
+    clearTimeout(this._saveTimer ?? undefined);
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
       this.#saveCurrentProjectNow({ withThumbnail: true });
@@ -263,7 +347,7 @@ class PaperApp {
   }
 
   #cancelPendingSave() {
-    clearTimeout(this._saveTimer);
+    clearTimeout(this._saveTimer ?? undefined);
     this._saveTimer = null;
   }
 
@@ -272,9 +356,11 @@ class PaperApp {
     if (this._saveTimer) this.#saveCurrentProjectNow();
   }
 
+  /** @returns {ProjectSnapshot | null} */
   #buildSnapshot() {
     if (!this.#canSave()) return null;
     const name = this._lastSavedDocName;
+    if (!name) return null;
     this.#recordOverrides();
     const plainHTML = this.scene.serialize();
     this.pageSnapshots[this.activePage] = plainHTML;
@@ -301,12 +387,16 @@ class PaperApp {
     try { this.agent.recordOverrides(); } catch (err) { console.error('recordOverrides', err); }
   }
 
-  /** What a project holds besides pages and tokens, in the form it is saved in. Empty for a project that uses none of it. */
+  /**
+   * What a project holds besides pages and tokens, in the form it is saved in. Empty for a project that uses none of it.
+   * @returns {Record<string, unknown>}
+   */
   #documentExtras() {
     const { components, componentOverrides, commentThreads } = this.document.toJSON();
     return { ...(components && { components }), ...(componentOverrides && { componentOverrides }), ...(commentThreads && { commentThreads }) };
   }
 
+  /** @param {Record<string, unknown>} extras @returns {void} */
   #loadExtras(extras) {
     const loaded = PaperDocument.fromJSON({ pages: {}, ...extras });
     const doc = this.document;
@@ -316,7 +406,10 @@ class PaperApp {
     doc._messageSeq = Math.max(doc._messageSeq, loaded._messageSeq);
   }
 
-  /** What an undo step remembers besides the page on screen */
+  /**
+   * What an undo step remembers besides the page on screen
+   * @returns {UndoState}
+   */
   #captureState() {
     return {
       tokens: this.scene.tokens.map((t) => ({ ...t })),
@@ -327,9 +420,14 @@ class PaperApp {
     };
   }
 
-  /** The page on screen keeps its color, because changing that isn't an undo step */
+  /**
+   * The page on screen keeps its color, because changing that isn't an undo step
+   * @param {UndoState} state
+   * @returns {void}
+   */
   #restoreState(state) {
     const here = this.activePage;
+    /** @param {Record<string, string>} now @param {Record<string, string>} then @returns {Record<string, string>} */
     const keepHere = (now, then) => {
       const next = { ...then };
       if (here in now) next[here] = now[here];
@@ -359,13 +457,18 @@ class PaperApp {
     doc.tokens = this.scene.tokens.map((t) => ({ description: '', aliasOf: null, ...t }));
   }
 
-  /** Any page's HTML. The Shader Kit page isn't stored until someone opens or edits it. */
+  /**
+   * Any page's HTML. The Shader Kit page isn't stored until someone opens or edits it.
+   * @param {string} id
+   * @returns {string}
+   */
   pageHtml(id) {
     if (id === this.activePage) return this.scene.serialize();
     if (typeof this.pageSnapshots[id] === 'string') return this.pageSnapshots[id];
     if (id !== 'page2') return '';
-    /** @type {{ _shaderKitHtml?: string }} */ (this)._shaderKitHtml ||= this.scene.shaderKitHtml();
-    return /** @type {{ _shaderKitHtml?: string }} */ (this)._shaderKitHtml;
+    const self = /** @type {{ _shaderKitHtml?: string }} */ (/** @type {unknown} */ (this));
+    self._shaderKitHtml ||= this.scene.shaderKitHtml();
+    return self._shaderKitHtml ?? '';
   }
 
   pagesChanged() {
@@ -373,21 +476,30 @@ class PaperApp {
     this.#showPageColor();
   }
 
+  /** @param {string[]} lines @returns {void} */
   showAgentTrace(lines) {
     const card = document.getElementById('mcpTraceCard');
-    card.querySelector('.mcp-trace-head span').textContent = 'PAPER MCP · LIVE STREAM';
+    if (!card) return;
+    const head = card.querySelector('.mcp-trace-head span');
+    if (head) head.textContent = 'PAPER MCP · LIVE STREAM';
     card.classList.remove('hidden');
-    document.getElementById('mcpTraceLines').innerHTML = lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('');
+    const traceLines = document.getElementById('mcpTraceLines');
+    if (traceLines) traceLines.innerHTML = lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('');
     this.syncNativeExclusions();
   }
 
-  /** Returns the saved snapshot, or null when there is no project to save or a rename is still in flight. */
+  /**
+   * Returns the saved snapshot, or null when there is no project to save or a rename is still in flight.
+   * @param {{ withThumbnail?: boolean }} [options]
+   * @returns {ProjectSnapshot | null}
+   */
   #saveCurrentProjectNow({ withThumbnail = false } = {}) {
     if (!this.#canSave()) return null;
     this.#cancelPendingSave();
     // The folder is being moved: saving under the old name would recreate it. #settleRename() saves instead.
     if (this._pendingRename) return null;
     const snap = this.#buildSnapshot();
+    if (!snap) return null;
     try {
       localStorage.setItem('paperpad.lastProject', snap.stateJSON);
       localStorage.setItem(`paperpad.project:${projectKey(snap.name)}`, snap.stateJSON);
@@ -399,11 +511,13 @@ class PaperApp {
     return snap;
   }
 
+  /** @param {string} name @returns {void} */
   #setDocTitle(name) {
     const el = document.getElementById('docName');
     if (el && !this._renamingDoc) el.textContent = name;
   }
 
+  /** @param {string} next @returns {void} */
   #requestRename(next) {
     // One rename at a time: a newer title replaces whatever was queued behind the one in flight
     if (this._pendingRename) {
@@ -432,9 +546,14 @@ class PaperApp {
         if (this._pendingRename) this.#settleRename(from, 'Rename timed out, so the old name was kept');
       }, RENAME_TIMEOUT_MS)
     };
-    /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'renameProject', oldName: from, newName: next });
+    /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'renameProject', oldName: from, newName: next });
   }
 
+  /**
+   * @param {string} name
+   * @param {string | null} [err]
+   * @returns {void}
+   */
   #settleRename(name, err = null) {
     const rename = this._pendingRename;
     if (!rename) return; // Late or unsolicited reply: the canvas has already moved on
@@ -453,7 +572,11 @@ class PaperApp {
     waiters.forEach((fn) => fn());
   }
 
-  /** Commits a half-typed title, then runs `fn` once the project's final name is known. */
+  /**
+   * Commits a half-typed title, then runs `fn` once the project's final name is known.
+   * @param {() => void} fn
+   * @returns {void}
+   */
   #afterTitleCommitted(fn) {
     const titleEl = document.getElementById('docName');
     if (titleEl && document.activeElement === titleEl) titleEl.blur();
@@ -462,15 +585,15 @@ class PaperApp {
   }
 
   #showEditor() {
-    document.getElementById('projectsHome').classList.add('hidden');
-    document.getElementById('paperEditor').classList.remove('hidden');
+    document.getElementById('projectsHome')?.classList.add('hidden');
+    document.getElementById('paperEditor')?.classList.remove('hidden');
   }
 
   #showHome() {
     this._goHomeTs = null;
     this.stageEl.classList.remove('capturing-thumb');
-    document.getElementById('paperEditor').classList.add('hidden');
-    document.getElementById('projectsHome').classList.remove('hidden');
+    document.getElementById('paperEditor')?.classList.add('hidden');
+    document.getElementById('projectsHome')?.classList.remove('hidden');
     if (!this.isNativeHost) this.renderSavedProjectsList(JSON.stringify(this._homeCtl.webProjects()));
   }
 
@@ -491,16 +614,21 @@ class PaperApp {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       // Built now, not on tap: an agent may have edited the canvas in between. Without a snapshot, native only navigates.
       const snap = this._pendingRename ? null : this.#buildSnapshot();
-      /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({
+      /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({
         type: 'captureThumbnailAndGoHome',
         name: '',
-        ...snap,
+        ...(snap ?? {}),
         rect: { x: sr.left, y: sr.top, w: sr.width, h: sr.height }
       });
     }));
   }
 
-  /** Points the app at a project whose content the caller is about to put on the canvas. */
+  /**
+   * Points the app at a project whose content the caller is about to put on the canvas.
+   * @param {string} name
+   * @param {string} [activePage]
+   * @returns {void}
+   */
   #beginProject(name, activePage = 'page1') {
     this.#cancelPendingSave();
     clearTimeout(this._pendingRename?.timer);
@@ -523,7 +651,12 @@ class PaperApp {
     this.pagesChanged();
   }
 
-  /** Opens a saved project, or creates it from its template. An existing project is never re-seeded. */
+  /**
+   * Opens a saved project, or creates it from its template. An existing project is never re-seeded.
+   * @param {string} name
+   * @param {{ templateKey?: string | null, shaderId?: string | null }} [options]
+   * @returns {void}
+   */
   #openProject(name, { templateKey = null, shaderId = null } = {}) {
     if (this._opening) return;
     this.#flushPendingSave(); // Must reach disk before native reads the project back
@@ -543,9 +676,10 @@ class PaperApp {
       shaderId,
       timer: setTimeout(() => this.#openFailed(`Could not open "${name}"`), OPEN_TIMEOUT_MS)
     };
-    /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'openProject', name });
+    /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'openProject', name });
   }
 
+  /** @returns {OpeningProject | null} */
   #finishOpening() {
     const opening = this._opening;
     if (opening) clearTimeout(opening.timer);
@@ -553,7 +687,11 @@ class PaperApp {
     return opening;
   }
 
-  /** Nothing was loaded, so whatever project the canvas already held stays current and the user goes back to Home. */
+  /**
+   * Nothing was loaded, so whatever project the canvas already held stays current and the user goes back to Home.
+   * @param {string} message
+   * @returns {void}
+   */
   #openFailed(message) {
     this.#finishOpening();
     this._pendingDeepLink = null;
@@ -565,6 +703,12 @@ class PaperApp {
     this.showToast(message);
   }
 
+  /**
+   * @param {string} name
+   * @param {string | null | undefined} templateKey
+   * @param {string | null} [shaderId]
+   * @returns {void}
+   */
   #seedProject(name, templateKey, shaderId = null) {
     if (shaderId) {
       this.#beginProject(name, 'page2');
@@ -598,11 +742,16 @@ class PaperApp {
     this.showToast(`Created "${name}"`);
   }
 
-  /** Selects a shader from the Home gallery, switching page if that is where it lives. */
+  /**
+   * Selects a shader from the Home gallery, switching page if that is where it lives.
+   * @param {string | null} [shaderId]
+   * @returns {void}
+   */
   #focusShader(shaderId) {
     if (!shaderId) return;
     const selector = `[data-shader="${CSS.escape(shaderId)}"]`;
     if (!this.worldEl.querySelector(selector)) {
+      /** @param {string} id @param {string} wanted @returns {boolean} */
       const holds = (id, wanted) => {
         const tpl = document.createElement('template');
         tpl.innerHTML = this.pageSnapshots[id] || '';
@@ -625,7 +774,10 @@ class PaperApp {
     this.tools.setTool('shader');
   }
 
-  /** Why an agent edit can't be kept right now, or null when it is safe to apply. */
+  /**
+   * Why an agent edit can't be kept right now, or null when it is safe to apply.
+   * @returns {string | null}
+   */
   agentEditBlocker() {
     if (this._opening) return 'A project is still opening on the iPad. Try again in a moment.';
     if (!this._allowAutoSave) return 'The canvas is still loading. Try again in a moment.';
@@ -642,7 +794,11 @@ class PaperApp {
     /** @type {HTMLInputElement} */ (document.getElementById('inpPageBgHex')).value = hex.replace('#', '').toUpperCase();
   }
 
-  /** Switches pages (Page 1 <-> Shader Kit gallery <-> added pages) */
+  /**
+   * Switches pages (Page 1 <-> Shader Kit gallery <-> added pages)
+   * @param {string} pageId
+   * @returns {void}
+   */
   switchPage(pageId) {
     if (pageId === this.activePage) return;
     this.tools.finishSteering();
@@ -679,7 +835,9 @@ class PaperApp {
 
   #rebuildPagesList() {
     const pageIcon = '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="2" y="2.2" width="10" height="9.6" rx="1.6" stroke="currentColor" stroke-width="1.2" /></svg>';
-    document.getElementById('pagesList').innerHTML = this.document.pages.map((p) => (p.divider ? `
+    const list = document.getElementById('pagesList');
+    if (!list) return;
+    list.innerHTML = this.document.pages.map((p) => (p.divider ? `
       <div class="page-divider" role="separator">${escapeHtml(p.title)}</div>
     ` : `
       <button class="page-row ${p.id === this.activePage ? 'active' : ''}" data-page="${escapeHtml(p.id)}">
@@ -696,17 +854,23 @@ class PaperApp {
    * Loads a saved project onto the canvas. `diskName` is the folder it came from and wins over the name stored
    * inside the file, so a folder copied or renamed in Apple Files never saves over the original.
    * Returns false, leaving the current project untouched, when the file isn't a readable project.
+   * @param {string} stateJSON
+   * @param {string | null} [diskName]
+   * @returns {boolean}
    */
   restoreProjectState(stateJSON, diskName = null) {
+    /** @type {Record<string, any>} */
     let data;
     try { data = JSON.parse(stateJSON); } catch { return false; }
+    /** @param {unknown} v @returns {v is Record<string, any>} */
     const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
     if (!isObject(data) || !isObject(data.pages)) return false;
     const name = String(diskName || data.name || '').trim();
     if (!name) return false;
+    /** @type {Record<string, string | null>} */
     const pages = Object.fromEntries(Object.entries(data.pages)
       .filter(([, html]) => typeof html === 'string')
-      .map(([id, html]) => [id, this.scene.sanitizeSavedHtml(html)]));
+      .map(([id, html]) => /** @type {[string, string | null]} */ ([id, this.scene.sanitizeSavedHtml(html)])));
     if (Object.values(pages).includes(null)) return false;
 
     const prevAllow = this._allowAutoSave;
@@ -717,14 +881,17 @@ class PaperApp {
         ? Object.fromEntries(Object.entries(data.pageColors).filter(([, hex]) => /^#[0-9a-f]{6}$/i.test(hex)))
         : {};
       this.#showPageColor();
-      const tokens = Array.isArray(data.tokens)
-        ? data.tokens.filter((t) => isObject(t) && ['group', 'name', 'type', 'value'].every((k) => typeof t[k] === 'string') && /^--[\w-]+$/.test(t.cssVar) && !isAppVariable(t.cssVar))
-          .map((t) => ({ ...t, value: t.value.replace(/\s+/g, ' ') })).filter((t) => !t.value.trim() || !tokenSafetyProblem(t.value))
-        : [];
+      /** @param {unknown} t @returns {t is { group: string, name: string, type: string, value: string, cssVar: string }} */
+      const isToken = (t) => isObject(t) && ['group', 'name', 'type', 'value'].every((k) => typeof t[k] === 'string')
+        && typeof t.cssVar === 'string' && /^--[\w-]+$/.test(t.cssVar) && !isAppVariable(t.cssVar);
+      const rawTokens = Array.isArray(data.tokens) ? /** @type {unknown[]} */ (data.tokens) : [];
+      const tokens = rawTokens.filter(isToken)
+        .map((t) => ({ ...t, value: t.value.replace(/\s+/g, ' ') }))
+        .filter((t) => !t.value.trim() || !tokenSafetyProblem(t.value));
       if (tokens.length) this.scene.setTokens(tokens);
       else if (data.tokensCleared === true) this.scene.replaceTokens([]);
       this.renderThemeTokens();
-      this.pageSnapshots = pages;
+      this.pageSnapshots = /** @type {Record<string, string>} */ (/** @type {unknown} */ (pages));
       this.#loadDocument(name, data);
       // Explicitly allow empty-string pages AND clear stale DOM if activePage key is missing
       if (typeof this.pageSnapshots[this.activePage] !== 'string') this.pageSnapshots[this.activePage] = '';
@@ -745,8 +912,14 @@ class PaperApp {
     }
   }
 
-  /** Pages, components and comments of a saved project whose page HTML is already in `pageSnapshots` */
+  /**
+   * Pages, components and comments of a saved project whose page HTML is already in `pageSnapshots`
+   * @param {string} name
+   * @param {Record<string, any>} data
+   * @returns {void}
+   */
   #loadDocument(name, data) {
+    /** @type {Array<Record<string, any>>} */
     const pageMeta = Array.isArray(data.pageMeta) && data.pageMeta.length ? data.pageMeta : DEFAULT_PAGES;
     this.document = PaperDocument.fromJSON({
       name,
@@ -755,7 +928,8 @@ class PaperApp {
       activePage: this.activePage
     });
     this.#loadExtras({ components: data.components, componentOverrides: data.componentOverrides, commentThreads: data.commentThreads });
-    this.document.getPage(this.activePage).divider = false; // The page on screen has to be a real one
+    const active = this.document.getPage(this.activePage);
+    if (active) active.divider = false; // The page on screen has to be a real one
     for (const [id, html] of Object.entries(this.pageSnapshots)) {
       if (!html.includes('comment-pin')) continue;
       const tpl = document.createElement('template');
@@ -770,7 +944,11 @@ class PaperApp {
     this._comments?.syncCommentPins();
   }
 
-  /** Fits all artboards cleanly into the visible canvas viewport on launch or ⌘0 */
+  /**
+   * Fits all artboards cleanly into the visible canvas viewport on launch or ⌘0
+   * @param {Element[]} [abs]
+   * @returns {void}
+   */
   fitWorkspace(abs = [...this.worldEl.querySelectorAll('.paper-artboard')]) {
     const sr = this.stageEl.getBoundingClientRect();
     if (!abs.length || sr.width < 120) {
@@ -799,15 +977,17 @@ class PaperApp {
     this.applyCamera();
   }
 
+  /** @param {string} msg @returns {void} */
   showToast(msg) {
     const el = document.getElementById('paperToast');
     if (!el) return;
     el.textContent = msg;
     el.classList.add('visible');
-    clearTimeout(this._toastTimer);
+    clearTimeout(this._toastTimer ?? undefined);
     this._toastTimer = setTimeout(() => el.classList.remove('visible'), 2100);
   }
 
+  /** @param {string} listJSON @returns {void} */
   renderSavedProjectsList(listJSON) {
     this._homeCtl?.renderSavedProjectsList(listJSON);
   }
@@ -824,6 +1004,7 @@ class PaperApp {
       '#mcpTraceCard:not(.hidden)', '#addTokenPopover:not(.hidden)',
       '.sel-action-bar', '.comment-pin', '.comment-card:not(.hidden)'
     ];
+    /** @type {Array<{ x: number, y: number, w: number, h: number }>} */
     const rects = [];
     for (const s of selectors) {
       document.querySelectorAll(s).forEach((el) => {
@@ -833,17 +1014,22 @@ class PaperApp {
         }
       });
     }
-    /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'floatingRects', rects });
+    /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'floatingRects', rects });
   }
 
   applyCamera() {
     const { tx, ty, scale } = this.camera;
     this.worldEl.style.transform = `matrix(${scale}, 0, 0, ${scale}, ${tx}, ${ty})`;
-    document.getElementById('btnZoomReset').textContent = `${Math.round(scale * 100)}%`;
+    const zoomReset = document.getElementById('btnZoomReset');
+    if (zoomReset) zoomReset.textContent = `${Math.round(scale * 100)}%`;
     this.tools.renderOverlay();
   }
 
-  /** Ultra-fast 120fps update path during live resize/drag — updates only overlay + 4 numeric inputs (no Layers/OKLCH/Code DOM thrash!) */
+  /**
+   * Ultra-fast 120fps update path during live resize/drag — updates only overlay + 4 numeric inputs (no Layers/OKLCH/Code DOM thrash!)
+   * @param {HTMLElement | SVGElement | null} [el]
+   * @returns {void}
+   */
   onFastGeometryMove(el) {
     if (el) {
       const inpX = /** @type {HTMLInputElement} */ (document.getElementById('inpX'));
@@ -869,6 +1055,7 @@ class PaperApp {
     this.#scheduleAutoSave();
   }
 
+  /** @param {string} tab @returns {void} */
   setLeftTab(tab) {
     this._library?.setLeftTab(tab);
   }
@@ -895,39 +1082,40 @@ class PaperApp {
 
   renderCodeDrawer() {
     const drawer = document.getElementById('codeDrawer');
-    if (drawer.classList.contains('hidden')) return;
-    document.getElementById('codeOutput').textContent = serializeCode(this.scene.selectedEl, this.codeTab);
+    if (!drawer || drawer.classList.contains('hidden')) return;
+    const output = document.getElementById('codeOutput');
+    if (output) output.textContent = serializeCode(this.scene.selectedEl, this.codeTab);
   }
 
   #bindKeyboard() {
     window.addEventListener('keydown', (e) => {
-      if (/** @type {Element} */ (e.target).matches('input, textarea, select, button, a, [role="button"], [contenteditable="true"]')) return;
+      if (e.target instanceof Element && e.target.matches('input, textarea, select, button, a, [role="button"], [contenteditable="true"]')) return;
       if (this.tools.penKey(e)) {
         e.preventDefault();
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key === '.') {
         e.preventDefault();
-        document.getElementById('btnCollapsePanels').click();
+        document.getElementById('btnCollapsePanels')?.click();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) this.scene.redo(); else this.scene.undo();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
-        document.getElementById('btnRailCode').click();
+        document.getElementById('btnRailCode')?.click();
       } else if ((e.metaKey || e.ctrlKey) && e.key === '0') {
         e.preventDefault();
         this.fitWorkspace();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l' && !this.isNativeHost) {
         e.preventDefault();
-        document.getElementById('btnCopyLink').click();
+        document.getElementById('btnCopyLink')?.click();
       } else if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyC') { // Option+C types "ç", so look at the key itself
         e.preventDefault();
-        if (this.scene.selectedEl) document.getElementById('inpClip').click();
+        if (this.scene.selectedEl) document.getElementById('inpClip')?.click();
       } else if (e.metaKey || e.ctrlKey || e.altKey) {
         return;
       } else if (e.key === 'Backspace' || e.key === 'Delete') {
-        if (this.tools.multiSelected.length > 1) { e.preventDefault(); document.getElementById('btnMultiDelete').click(); }
+        if (this.tools.multiSelected.length > 1) { e.preventDefault(); document.getElementById('btnMultiDelete')?.click(); }
         else if (this.scene.deleteSelected()) { e.preventDefault(); this.tools.emitAudio('snap'); }
       } else if (e.key === 'v') this.tools.setTool('select');
       else if (e.key === 'h') this.tools.setTool('hand');
@@ -943,6 +1131,7 @@ class PaperApp {
     let frameAvg = 8.3;
     let tickCount = 0;
 
+    /** @param {number} now @returns {void} */
     const frame = (now) => {
       const dt = Math.min(50, now - lastTs);
       lastTs = now;
@@ -952,8 +1141,10 @@ class PaperApp {
       tickCount += 1;
       if (tickCount % 15 === 0) {
         const displayHz = this.nativeHz > 0 ? Math.round(this.nativeHz) : Math.min(120, Math.round(1000 / Math.max(4, frameAvg)));
-        document.getElementById('hudHz').textContent = `${displayHz}Hz`;
-        document.getElementById('hudMs').textContent = `${glMs.toFixed(1)}ms`;
+        const hudHz = document.getElementById('hudHz');
+        const hudMs = document.getElementById('hudMs');
+        if (hudHz) hudHz.textContent = `${displayHz}Hz`;
+        if (hudMs) hudMs.textContent = `${glMs.toFixed(1)}ms`;
       }
       requestAnimationFrame(frame);
     };

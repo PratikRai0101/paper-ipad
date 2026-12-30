@@ -6,10 +6,67 @@
 import { escapeHtml, serializeCode } from '../codegen.js';
 import { rasterize } from '../exporter.js';
 
-/** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
+/** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } } } WebkitWindow */
+/**
+ * @typedef {import('../scene.js').PaperScene} PaperScene
+ * @typedef {import('../mcp-adapter.js').McpAdapter} McpAdapter
+ * @typedef {import('../tools.js').PencilTools} PencilTools
+ */
 
+/**
+ * @typedef {Object} ProjectSnapshot
+ * @property {string} name
+ * @property {string} stateJSON
+ * @property {string} plainHTML
+ * @property {string} tokensCSS
+ * @property {string | null} [pageBg]
+ */
+
+/**
+ * @typedef {Object} ExportApp
+ * @property {HTMLElement} stageEl
+ * @property {HTMLElement} worldEl
+ * @property {boolean} isNativeHost
+ * @property {string | null} _lastSavedDocName
+ * @property {PaperScene} scene
+ * @property {McpAdapter} agent
+ * @property {PencilTools} tools
+ * @property {() => void} syncNativeExclusions
+ * @property {(message: string) => void} showToast
+ */
+
+/**
+ * @typedef {Object} ExportHooks
+ * @property {(fn: () => void) => void} afterTitleCommitted
+ * @property {(opts?: { withThumbnail?: boolean }) => ProjectSnapshot | null} saveCurrentProjectNow
+ */
+
+/**
+ * @param {Element | null | undefined} el
+ * @returns {HTMLElement | null}
+ */
+const asHTMLElement = (el) => (el instanceof HTMLElement ? el : null);
+
+/**
+ * @param {unknown} err
+ * @returns {string}
+ */
+const errorMessage = (err) => {
+  const message = err && typeof err === 'object' && 'message' in err ? /** @type {{ message?: unknown }} */ (err).message : null;
+  return String(message ?? err);
+};
+
+/**
+ * @param {ExportApp} app
+ * @param {ExportHooks} hooks
+ */
 export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }) {
-  /** Opens the browser's print dialog, where "Save as PDF" is, with one artboard per page and nothing else */
+  /**
+   * Opens the browser's print dialog, where "Save as PDF" is, with one artboard per page and nothing else
+   * @param {HTMLElement[]} boards
+   * @param {string} name
+   * @returns {void}
+   */
   const printBoards = (boards, name) => {
     try {
       const sheets = boards.map((el) => app.agent.layerSvg(el));
@@ -19,14 +76,16 @@ export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }
       document.getElementById('printFrame')?.remove();
       document.body.appendChild(frame);
       const doc = frame.contentDocument;
+      const win = frame.contentWindow;
+      if (!doc || !win) return;
       doc.title = name;
       doc.head.innerHTML = `<style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0}section{break-after:page;overflow:hidden}section:last-child{break-after:auto}svg{display:block}
         ${sheets.map(({ width, height }, i) => `@page sheet${i}{size:${width}px ${height}px;margin:0}section:nth-child(${i + 1}){page:sheet${i};width:${width}px;height:${height}px}`).join('')}</style>`;
       doc.body.innerHTML = sheets.map(({ svg }) => `<section>${svg}</section>`).join('');
-      frame.contentWindow.addEventListener('afterprint', () => setTimeout(() => frame.remove(), 0));
-      Promise.all([...doc.images].map((img) => img.decode().catch(() => {}))).then(() => frame.contentWindow.print());
+      win.addEventListener('afterprint', () => setTimeout(() => frame.remove(), 0));
+      Promise.all([...doc.images].map((img) => img.decode().catch(() => {}))).then(() => win.print());
     } catch (err) {
-      app.showToast(`Could not export PDF: ${err.message}`);
+      app.showToast(`Could not export PDF: ${errorMessage(err)}`);
     }
   };
 
@@ -34,17 +93,20 @@ export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }
     // Export & Native iPadOS Share Sheet Popover
     const exportPop = document.getElementById('exportPopover');
     const closeExport = () => {
-      exportPop.classList.add('hidden');
+      exportPop?.classList.add('hidden');
       app.syncNativeExclusions();
     };
     document.getElementById('btnOpenExport')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      exportPop.classList.toggle('hidden');
+      exportPop?.classList.toggle('hidden');
       app.syncNativeExclusions();
     });
     document.getElementById('btnCloseExport')?.addEventListener('click', closeExport);
-    const postNative = (message) => /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage(message);
+    /** @param {unknown} message @returns {void} */
+    const postNative = (message) => { /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage(message); };
+    /** @param {HTMLElement | null | undefined} el @returns {string} */
     const exportName = (el) => (el?.dataset.label || app._lastSavedDocName || 'Paper').replace(/[^\w .-]+/g, '-').trim() || 'Paper';
+    /** @param {Blob} blob @param {string} filename @returns {void} */
     const download = (blob, filename) => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -55,10 +117,11 @@ export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }
     };
     /** The selected artboard, or the first one */
     const exportTarget = () => {
-      const board = app.scene.selectedEl?.closest('.paper-artboard') || app.worldEl.querySelector('.paper-artboard');
+      const board = asHTMLElement(app.scene.selectedEl?.closest('.paper-artboard')) || asHTMLElement(app.worldEl.querySelector('.paper-artboard'));
       if (!board) app.showToast('There is nothing on this page to export');
       return board;
     };
+    /** @param {'png' | 'jpg'} format @returns {Promise<void>} */
     const shareImage = async (format) => {
       closeExport();
       if (!app.isNativeHost) {
@@ -68,13 +131,13 @@ export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }
           const { data, mimeType } = await rasterize(app.agent.layerSvg(board), format, '2x');
           download(await (await fetch(`data:${mimeType};base64,${data}`)).blob(), `${exportName(board)}.${format}`);
         } catch (err) {
-          app.showToast(`Could not export ${format.toUpperCase()}: ${err.message}`);
+          app.showToast(`Could not export ${format.toUpperCase()}: ${errorMessage(err)}`);
         }
         return;
       }
       // Hide all transient UI chrome (selection handles, 120Hz pill, thumb rail, popovers) for a pure export!
       app.stageEl.classList.add('capturing-thumb');
-      const selAb = app.scene.selectedEl?.closest('.paper-artboard');
+      const selAb = asHTMLElement(app.scene.selectedEl?.closest('.paper-artboard'));
       const sr = app.stageEl.getBoundingClientRect();
       let targetRect = { x: sr.left, y: sr.top, w: sr.width, h: sr.height };
       if (selAb) {
@@ -92,8 +155,8 @@ export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }
       }));
     };
     document.getElementById('btnSharePng')?.addEventListener('click', () => shareImage('png'));
-    document.getElementById('btnExportJpg').addEventListener('click', () => shareImage('jpg'));
-    document.getElementById('btnExportSvg').addEventListener('click', () => {
+    document.getElementById('btnExportJpg')?.addEventListener('click', () => shareImage('jpg'));
+    document.getElementById('btnExportSvg')?.addEventListener('click', () => {
       closeExport();
       const board = exportTarget();
       if (!board) return;
@@ -109,13 +172,13 @@ export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }
         for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         postNative({ type: 'shareFile', name, mimeType: 'image/svg+xml', base64: btoa(binary) });
       } catch (err) {
-        app.showToast(`Could not export SVG: ${err.message}`);
+        app.showToast(`Could not export SVG: ${errorMessage(err)}`);
       }
     });
-    document.getElementById('btnExportPdf').addEventListener('click', () => {
+    document.getElementById('btnExportPdf')?.addEventListener('click', () => {
       closeExport();
-      const selAb = app.scene.selectedEl?.closest('.paper-artboard');
-      const boards = selAb ? [selAb] : [...app.worldEl.querySelectorAll('.paper-artboard')];
+      const selAb = asHTMLElement(app.scene.selectedEl?.closest('.paper-artboard'));
+      const boards = selAb ? [selAb] : [...app.worldEl.querySelectorAll('.paper-artboard')].filter((el) => el instanceof HTMLElement);
       if (!boards.length) {
         app.showToast('There is nothing on this page to export');
         return;
@@ -133,7 +196,7 @@ export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }
           return;
         }
         if (app.isNativeHost) {
-          /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'shareHTML', ...snap });
+          /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'shareHTML', ...snap });
           return;
         }
         const bg = snap.pageBg || '#EEEEEE';

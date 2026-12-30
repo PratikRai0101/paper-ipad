@@ -12,6 +12,66 @@ import { getServerConfig, validateToolCall } from '../mcp-registry.js';
 import { SHADER_TYPES } from '../shaders/gl-engine.js';
 import { renderMcpSnippet } from './shared.js';
 
+/** @typedef {import('../scene.js').PaperScene} PaperScene */
+
+/**
+ * @param {Element} el
+ * @returns {DOMStringMap}
+ */
+const datasetOf = (el) => (el instanceof HTMLElement || el instanceof SVGElement ? el.dataset : {});
+/** @typedef {import('../tools.js').PencilTools} PencilTools */
+/** @typedef {import('../mcp-adapter.js').McpAdapter} McpAdapter */
+
+/**
+ * @typedef {Object} OpeningProject
+ * @property {string} name
+ * @property {string | null} templateKey
+ * @property {string | null} shaderId
+ * @property {ReturnType<typeof setTimeout>} timer
+ */
+
+/**
+ * @typedef {Object} BridgeApp
+ * @property {number} nativeHz
+ * @property {string} mcpSessionToken
+ * @property {string} mcpEndpointUrl
+ * @property {HTMLElement} stageEl
+ * @property {HTMLElement} worldEl
+ * @property {{ tx: number, ty: number, scale: number }} camera
+ * @property {string} activePage
+ * @property {boolean} _allowAutoSave
+ * @property {PaperScene} scene
+ * @property {PencilTools} tools
+ * @property {McpAdapter} agent
+ * @property {() => void} [ _cancelPendingDrags]
+ * @property {(listJSON: string) => void} renderSavedProjectsList
+ * @property {() => void} applyCamera
+ * @property {(stateJSON: string, diskName?: string | null) => boolean} restoreProjectState
+ * @property {(message: string) => void} showToast
+ * @property {() => string | null} agentEditBlocker
+ * @property {(lines: string[]) => void} showAgentTrace
+ * @property {(...args: any[]) => unknown} openDeepLink
+ */
+
+/**
+ * @typedef {Object} BridgeHooks
+ * @property {(json: string | Record<string, unknown>) => void} receiveHomeResources
+ * @property {() => void} showHome
+ * @property {(name: string, err?: string | null) => void} settleRename
+ * @property {() => OpeningProject | null} finishOpening
+ * @property {(name: string, templateKey?: string | null, shaderId?: string | null) => void} seedProject
+ * @property {(shaderId?: string | null) => void} focusShader
+ * @property {(opts?: { withThumbnail?: boolean }) => unknown} saveCurrentProjectNow
+ * @property {() => void} applyPendingDeepLink
+ * @property {(message: string) => void} openFailed
+ * @property {() => boolean} isEditorVisible
+ * @property {() => void} flushPendingSave
+ */
+
+/**
+ * @param {BridgeApp} app
+ * @param {BridgeHooks} hooks
+ */
 export function createBridge(app, hooks) {
   const {
     receiveHomeResources, showHome, settleRename, finishOpening, seedProject,
@@ -24,12 +84,14 @@ export function createBridge(app, hooks) {
     /** @type {Window & { __paperBridge?: Record<string, (...args: any[]) => unknown> }} */ (window).__paperBridge = {
       setNativeMetrics: (hz, mcpUrl, mcpToken, mcpLive = true) => {
         app.nativeHz = hz;
-        document.getElementById('hudHz').textContent = `${Math.round(hz)}Hz`;
+        const hudHz = document.getElementById('hudHz');
+        if (hudHz) hudHz.textContent = `${Math.round(hz)}Hz`;
         if (mcpToken) app.mcpSessionToken = mcpToken;
         if (mcpUrl) {
           app.mcpEndpointUrl = mcpUrl;
           renderMcpSnippet(app);
-          document.getElementById('mcpFootLabel').textContent = mcpLive ? 'MCP live' : 'MCP offline';
+          const footLabel = document.getElementById('mcpFootLabel');
+          if (footLabel) footLabel.textContent = mcpLive ? 'MCP live' : 'MCP offline';
         }
       },
       receiveProjectsList: (listJSON) => app.renderSavedProjectsList(listJSON),
@@ -131,7 +193,7 @@ export function createBridge(app, hooks) {
         app.scene.snapshot();
         applyStyles(el, styles);
         app.scene.select(el);
-        app.showAgentTrace([`✓ mcp.update_styles("${el.dataset.label || nodeId}")`, `✓ keys: ${Object.keys(styles).join(', ')}`]);
+        app.showAgentTrace([`✓ mcp.update_styles("${datasetOf(el).label || nodeId}")`, `✓ keys: ${Object.keys(styles).join(', ')}`]);
         return true;
       },
       mcpApplyShader: (nodeId, shader, angle = 132, tilt = 58) => {
@@ -158,7 +220,10 @@ export function createBridge(app, hooks) {
         try {
           return validateToolCall(String(name), args);
         } catch (err) {
-          return err?.message || String(err);
+          const message = err && typeof err === 'object' && 'message' in err
+            ? /** @type {{ message?: unknown }} */ (err).message
+            : null;
+          return message ? String(message) : String(err);
         }
       },
       /** `argsJSON` is a JSON string or an object. Returns an MCP result, or a Promise of one when an image has to be drawn. */
@@ -190,7 +255,7 @@ export function createBridge(app, hooks) {
             tag: n.el.tagName.toLowerCase(),
             isArtboard: n.isArtboard,
             isComponent: n.isComponent,
-            shader: n.el.dataset.shader || null,
+            shader: datasetOf(n.el).shader || null,
             width: Math.round(r.width / app.camera.scale),
             height: Math.round(r.height / app.camera.scale)
           };
@@ -200,6 +265,7 @@ export function createBridge(app, hooks) {
       mcpGetSelection: () => {
         const sel = app.scene.selectedEl;
         const hv = app.tools.hoverState;
+        /** @param {HTMLElement | null} el */
         const describe = (el) => {
           if (!el || !el.isConnected) return null;
           const r = el.getBoundingClientRect();

@@ -3,6 +3,17 @@
  * and the Apple Pencil button click guarantee.
  * Public API: createChrome(app) -> { bindDraggableThumbRail, bindPencilButtonGuarantee }.
  */
+/**
+ * @typedef {Object} ChromeApp
+ * @property {HTMLElement} stageEl
+ * @property {{ emitAudio: (kind: string, step?: number) => void }} tools
+ * @property {(message: string) => void} showToast
+ * @property {() => void} syncNativeExclusions
+ */
+
+/**
+ * @param {ChromeApp} app
+ */
 export function createChrome(app) {
   const bindDraggableThumbRail = () => {
     const rail = document.getElementById('thumbRail');
@@ -75,6 +86,7 @@ export function createChrome(app) {
 
   /** Guarantees Apple Pencil taps fire click on every UI button (prevents iPadOS WebKit hover-swallow). */
   const bindPencilButtonGuarantee = () => {
+    /** @type {HTMLButtonElement | null} */
     let penDownBtn = null;
     let penDownX = 0, penDownY = 0;
     let lastNativeClickTs = 0;

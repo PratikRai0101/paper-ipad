@@ -7,14 +7,41 @@
 import { renderCommentPin } from '../scene.js';
 import { nodeSelector } from '../components.js';
 
+/** @typedef {import('../document.js').PaperDocument} PaperDocument */
+/** @typedef {import('../scene.js').PaperScene} PaperScene */
+/** @typedef {import('../tools.js').PencilTools} PencilTools */
+/** @typedef {import('../document/comments.js').CommentThread} CommentThread */
+
+/**
+ * @typedef {Object} CommentsApp
+ * @property {PaperDocument} document
+ * @property {string} activePage
+ * @property {HTMLElement} worldEl
+ * @property {WeakMap<Element, string>} drawnThreads
+ * @property {PaperScene} scene
+ * @property {PencilTools} tools
+ * @property {() => void} onSceneMutated
+ * @property {() => void} syncNativeExclusions
+ * @property {(message: string) => void} showToast
+ */
+
+/**
+ * @param {CommentsApp} app
+ */
 export function createComments(app) {
+  /** @param {HTMLElement} pin @returns {{ nodeId: string | null, x: number, y: number }} */
   const pinPlace = (pin) => ({
     nodeId: pin.dataset.targetNodeId || null,
     x: parseFloat(pin.style.left) || 0,
     y: parseFloat(pin.style.top) || 0
   });
 
-  /** Adds a message to a pin's thread, which starts with the first one */
+  /**
+   * Adds a message to a pin's thread, which starts with the first one
+   * @param {HTMLElement} pin
+   * @param {string} text
+   * @returns {void}
+   */
   const addComment = (pin, text) => {
     const doc = app.document;
     const thread = doc.getThread(pin.dataset.threadId);
@@ -25,8 +52,13 @@ export function createComments(app) {
 
   /** Makes the pins on screen match the comment threads of this page */
   const syncCommentPins = () => {
-    const pins = [...app.worldEl.querySelectorAll('.comment-pin')];
+    const pins = [...app.worldEl.querySelectorAll('.comment-pin')].filter((el) => el instanceof HTMLElement);
     let last = Math.max(0, ...pins.map((pin) => Number(pin.dataset.commentPin) || 0));
+    /**
+     * @param {HTMLElement} pin
+     * @param {CommentThread | null} thread
+     * @returns {void}
+     */
     const draw = (pin, thread) => {
       const shown = JSON.stringify(thread);
       if (app.drawnThreads.get(pin) === shown) return;
@@ -48,19 +80,25 @@ export function createComments(app) {
       pin.style.left = `${thread.x}px`;
       pin.style.top = `${thread.y}px`;
       draw(pin, thread);
-      pin.querySelector('.comment-card').classList.add('hidden');
+      pin.querySelector('.comment-card')?.classList.add('hidden');
       app.worldEl.appendChild(pin);
     }
   };
 
-  /** Comments saved before threads existed only had their text in the pin. Returns whether any were turned into threads. */
+  /**
+   * Comments saved before threads existed only had their text in the pin. Returns whether any were turned into threads.
+   * @param {ParentNode} root
+   * @param {string} pageId
+   * @returns {boolean}
+   */
   const adoptPins = (root, pageId) => {
     let adopted = false;
     root.querySelectorAll('.comment-pin').forEach((pin) => {
+      if (!(pin instanceof HTMLElement)) return;
       if (app.document.getThread(pin.dataset.threadId)) return;
       const messages = [...pin.querySelectorAll('.comment-entry')].map((el) => {
         el.querySelector('small')?.remove();
-        return { text: el.textContent.trim() };
+        return { text: (el.textContent || '').trim() };
       }).filter((msg) => msg.text);
       delete pin.dataset.threadId;
       if (messages.length) pin.dataset.threadId = app.document.addThread({ ...pinPlace(pin), pageId, messages }).id;
@@ -72,18 +110,19 @@ export function createComments(app) {
   /** Delegated Comment Pin interactions — works for all new AND auto-saved/restored comments! */
   const bindCommentDelegation = () => {
     app.worldEl.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.comment-pin')) e.stopPropagation();
+      if (e.target instanceof Element && e.target.closest('.comment-pin')) e.stopPropagation();
     });
 
     app.worldEl.addEventListener('click', (e) => {
-      const pin = e.target.closest('.comment-pin');
-      if (!pin) return;
+      const target = e.target instanceof Element ? e.target : null;
+      const pin = target?.closest('.comment-pin');
+      if (!target || !(pin instanceof HTMLElement)) return;
       e.stopPropagation();
 
       const card = pin.querySelector('.comment-card');
       const ta = pin.querySelector('textarea');
 
-      if (e.target.closest('[data-toggle-comment]') || e.target === pin) {
+      if (target.closest('[data-toggle-comment]') || target === pin) {
         // Close other open comment cards so canvas stays clean
         app.worldEl.querySelectorAll('.comment-card').forEach((c) => {
           if (c !== card) c.classList.add('hidden');
@@ -96,15 +135,15 @@ export function createComments(app) {
         return;
       }
 
-      if (e.target.closest('[data-close-comment]')) {
+      if (target.closest('[data-close-comment]')) {
         card?.classList.add('hidden');
         app.syncNativeExclusions();
         return;
       }
 
-      if (e.target.closest('[data-del-comment]')) {
+      if (target.closest('[data-del-comment]')) {
         app.scene.snapshot();
-        app.document.commentThreads.delete(pin.dataset.threadId);
+        if (pin.dataset.threadId) app.document.commentThreads.delete(pin.dataset.threadId);
         pin.remove();
         app.onSceneMutated();
         app.syncNativeExclusions();
@@ -112,8 +151,8 @@ export function createComments(app) {
         return;
       }
 
-      const status = e.target.closest('[data-thread-status]');
-      if (status) {
+      const status = target.closest('[data-thread-status]');
+      if (status instanceof HTMLElement) {
         app.scene.snapshot();
         const next = status.dataset.threadStatus === 'open' ? 'resolved' : 'open';
         app.document.setThreadStatus(pin.dataset.threadId, next);
@@ -123,16 +162,16 @@ export function createComments(app) {
         return;
       }
 
-      const chip = e.target.closest('[data-chip]');
-      if (chip && ta) {
-        ta.value = chip.dataset.chip;
+      const chip = target.closest('[data-chip]');
+      if (chip instanceof HTMLElement && ta) {
+        ta.value = chip.dataset.chip ?? '';
         ta.focus();
         return;
       }
 
-      if (e.target.closest('[data-save-comment]')) {
+      if (target.closest('[data-save-comment]')) {
         const note = ta?.value.trim() || '';
-        if (note) {
+        if (note && ta) {
           app.scene.snapshot();
           pin.dataset.note = note;
           pin.dataset.tip = `Comment #${pin.dataset.commentPin}: ${note.slice(0, 48)}`;
@@ -147,15 +186,16 @@ export function createComments(app) {
         return;
       }
 
-      if (e.target.closest('[data-apply-comment]')) {
+      if (target.closest('[data-apply-comment]')) {
         const prompt = ta?.value.trim() || pin.dataset.note;
         if (!prompt) { app.showToast('Write what to change first'); return; }
         pin.dataset.note = prompt;
         pin.dataset.tip = `Comment #${pin.dataset.commentPin}: ${prompt.slice(0, 48)}`;
         if (ta) ta.value = '';
-        const targetNode = (pin.dataset.targetNodeId && app.worldEl.querySelector(nodeSelector(pin.dataset.targetNodeId)))
+        const foundNode = (pin.dataset.targetNodeId && app.worldEl.querySelector(nodeSelector(pin.dataset.targetNodeId)))
           || app.scene.selectedEl
           || app.worldEl.querySelector('.paper-artboard');
+        const targetNode = foundNode instanceof HTMLElement || foundNode instanceof SVGElement ? foundNode : null;
         app.tools.lassoTarget = targetNode;
         const applied = app.tools.runAgentPrompt(prompt); // Adds its own undo step when it changes something
         if (!applied) {
