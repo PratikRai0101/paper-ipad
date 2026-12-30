@@ -87,6 +87,16 @@ test('parity doc records explicit nodeIds ordering for export_combined_pdf', () 
   assert.match(parity, /sorting applies only when `nodeIds` is omitted/);
 });
 
+test('tsconfig keeps strict JS checking and WebEngine carries no TypeScript suppressions', () => {
+  const tsconfig = JSON.parse(read('tsconfig.json'));
+  assert.equal(tsconfig.compilerOptions.strict, true, 'tsconfig.json must keep strict: true');
+  assert.equal(tsconfig.compilerOptions.checkJs, true, 'tsconfig.json must keep checkJs: true');
+  assert.equal(tsconfig.compilerOptions.noEmit, true, 'tsconfig.json must keep noEmit: true');
+  for (const file of filesUnder('WebEngine/src', ['.js', '.d.ts'])) {
+    assert.doesNotMatch(read(file), /@ts-(?:ignore|nocheck)/, `${file} must not use @ts-ignore or @ts-nocheck`);
+  }
+});
+
 test('CI workflow runs lint, typecheck and MCP type checks without a stale flat syntax glob', () => {
   const workflow = read('.github/workflows/deploy-pages.yml');
   assert.ok(workflow.includes('node scripts/lint.mjs'));

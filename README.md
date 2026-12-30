@@ -178,6 +178,8 @@ Apple Pencil 2 / Touch / Wi-Fi LAN
 | Offline canvas engine | `WKWebView` + `WKURLSchemeHandler` (`paper-app://`), vanilla ES modules, zero npm packages |
 | Storage | Local files in `Documents/PaperProjects/<Project>/` (`index.html`, `project.paper.json`, `thumbnail.jpg`) |
 
+The web engine is split into focused ES modules under `WebEngine/src/{app,document,jsx,kits,mcp,scene,remix,tools,shaders}/`; the native host is split into Swift extensions under `Sources/App`, `Sources/MCP` and `Sources/Storage`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full source map.
+
 ## Documentation
 
 This is an independent, zero-dependency implementation. It matches Paper Desktop's public MCP contract and domain concepts, not Paper's private source tree or runtime stack.
@@ -187,7 +189,7 @@ This is an independent, zero-dependency implementation. It matches Paper Desktop
 - [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) — zero-dependency rules, formatting, security/undo invariants, test matrix and PR checklist
 - [TESTING.md](TESTING.md) — physical iPad and Apple Pencil 2 walkthrough
 
-`tests/docs.test.mjs` runs in CI and fails if a source file is missing from the architecture map or a canonical/legacy tool is missing from the parity matrix.
+`tests/docs.test.mjs` runs in CI and fails if a source file is missing from the architecture map, a canonical/legacy tool is missing from the parity matrix, `tsconfig.json` loses `strict: true`/`checkJs: true`, or `WebEngine/src/` gains a `@ts-ignore`/`@ts-nocheck` suppression.
 
 ## Build and run
 
@@ -215,7 +217,7 @@ python3 -m http.server 8080 --directory WebEngine
 
 ## Tests
 
-CI runs lint, type checks, unit tests, browser suites and Swift tests on every push and pull request (Node 22 on Ubuntu and Swift on `macos-26`). The app runtime stays zero-dependency; `typescript` is a dev-only dependency used for JSDoc/type checking and never ships with the app.
+CI runs lint, strict type checks, unit tests, browser suites and Swift tests on every push and pull request (Node 22 on Ubuntu and Swift on `macos-26`). The app runtime stays zero-dependency; `typescript` is a dev-only dependency used for strict JSDoc/type checking (`strict: true` + `checkJs`, zero `@ts-ignore`/`@ts-nocheck` suppressions) and never ships with the app. The suite covers 137 Node tests across six suites, 135 headless Chrome flows across four suites and 9 Swift test groups.
 
 ```bash
 # Install the dev-only TypeScript compiler (used by typecheck, not by the app)
@@ -224,29 +226,29 @@ npm ci --ignore-scripts
 # Lint/format: recursive JS/MJS syntax, shell syntax, .editorconfig hygiene and MCP type drift
 npm run lint
 
-# Dev-only typecheck of JSDoc-annotated JS and generated MCP types
+# Strict dev-only typecheck of JSDoc-annotated JS and generated MCP types
 npm run typecheck
 npm run types:mcp:check
 npm run types:mcp          # regenerate WebEngine/src/mcp/types.d.ts after schema changes
 
-# Node unit suites + docs guard (codegen, sanitizer, shaders, MCP registry, vector, filters, tokens, docs)
+# Node unit suites + docs guard (137 tests: engine, shaders, mcp-parity, roadmap-core, roadmap-effects, docs)
 npm run test:unit
-npm run test:docs
+npm run test:docs          # docs guard only (7 tests)
 
-# End-to-end save, rename, agent-edit, shader, and SVG flows in headless Chrome
+# End-to-end save, rename, agent-edit, shader, and SVG flows in headless Chrome (39 flows)
 node --test tests/project-flow.test.mjs
 
-# Inspector, tokens, paste, shortcuts, gestures, and code export in headless Chrome
+# Inspector, tokens, paste, shortcuts, gestures, and code export in headless Chrome (26 flows)
 node --test tests/editor-flow.test.mjs
 
-# Every MCP tool family and the parity inspector controls in headless Chrome
+# Every MCP tool family and the parity inspector controls in headless Chrome (48 flows)
 node --test tests/parity-e2e.test.mjs
 
-# Grid, pen, particles, adjustments, tokens, UI kit, icons, Remix, and Projects Home in headless Chrome
+# Grid, pen, particles, adjustments, tokens, UI kit, icons, Remix, and Projects Home in headless Chrome (22 flows)
 node --test tests/roadmap-e2e.test.mjs
 
-# Native ProjectStore and live LocalMCPServer HTTP/1.1 tests (macOS)
-swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests
+# Native ProjectStore and live LocalMCPServer HTTP/1.1 tests (macOS, 9 test groups)
+swiftc -parse-as-library Sources/Storage/*.swift Sources/MCP/*.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests
 /tmp/paperpad-swift-tests
 ```
 

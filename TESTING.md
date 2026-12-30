@@ -98,27 +98,31 @@ Walkthrough for testing Paper for iPad on an iPad Pro 12.9" (M2) with Apple Penc
    - tap **Undo** after each edit to verify one call is one undo step
 
 ## 10. Automated tests (run in CI on every push)
+
+CI runs 137 Node tests across six suites, 135 headless Chrome flows across four suites and 9 Swift test groups.
+
 ```bash
 # Install dev-only tooling (TypeScript for typecheck; the app runtime stays zero-dependency)
 npm ci --ignore-scripts
 
 # Static checks
 npm run lint              # recursive JS/MJS + shell syntax, .editorconfig hygiene, MCP type drift
-npm run typecheck         # dev-only tsc over JSDoc-checked WebEngine JS + generated types
+npm run typecheck         # strict dev-only tsc over JSDoc-checked WebEngine JS + generated types
 npm run types:mcp:check   # verify generated WebEngine/src/mcp/types.d.ts is current
 npm run types:mcp         # regenerate WebEngine/src/mcp/types.d.ts after MCP schema changes
 
-# Unit + docs guard suites
-npm run test:unit         # engine, shaders, mcp-parity, roadmap-core, roadmap-effects, docs
-npm run test:docs
+# Unit + docs guard suites (137 tests total)
+npm run test:unit         # engine (15), shaders (13), mcp-parity (55), roadmap-core (20), roadmap-effects (27), docs (7)
+npm run test:docs         # docs guard only (7 tests)
 
-# Headless Chrome end-to-end
-node --test tests/project-flow.test.mjs    # save, rename, Home, agent edits, shaders, SVG paste
-node --test tests/editor-flow.test.mjs     # inspector, tokens, paste, shortcuts, gestures, export
-node --test tests/parity-e2e.test.mjs      # MCP tools, components, comments, exports
-node --test tests/roadmap-e2e.test.mjs     # grid, pen, particles, adjustments, tokens, kits, Remix, Home
+# Headless Chrome end-to-end (135 flows total)
+node --test tests/project-flow.test.mjs    # 39 flows: save, rename, Home, agent edits, shaders, SVG paste
+node --test tests/editor-flow.test.mjs     # 26 flows: inspector, tokens, paste, shortcuts, gestures, export
+node --test tests/parity-e2e.test.mjs      # 48 flows: MCP tools, components, comments, exports
+node --test tests/roadmap-e2e.test.mjs     # 22 flows: grid, pen, particles, adjustments, tokens, kits, Remix, Home
 
-# Native Swift (macOS)
-swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests && /tmp/paperpad-swift-tests
+# Native Swift (macOS, 9 test groups)
+swiftc -parse-as-library Sources/Storage/*.swift Sources/MCP/*.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests && /tmp/paperpad-swift-tests
 ```
-Chrome tests require Node 22+ and Google Chrome (or `CHROME_PATH`). `typescript` is a devDependency only; the app and tests remain zero-runtime-dependency. Real Pencil hover and tilt still need a check on hardware.
+
+`tsconfig.json` runs `strict: true` + `checkJs` with zero `@ts-ignore`/`@ts-nocheck` suppressions in `WebEngine/src/`. Chrome tests require Node 22+ and Google Chrome (or `CHROME_PATH`). `typescript` is a devDependency only; the app and tests remain zero-runtime-dependency. Real Pencil hover and tilt still need a check on hardware.
