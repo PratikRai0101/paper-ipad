@@ -5,6 +5,10 @@
 
 import { NAMED_ENTITIES } from './constants.js';
 
+/**
+ * @param {string} str
+ * @returns {string}
+ */
 export function decodeEntities(str) {
   return String(str).replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]+);/g, (match, entity) => {
     if (entity[0] === '#') {
@@ -18,6 +22,10 @@ export function decodeEntities(str) {
   });
 }
 
+/**
+ * @param {string} raw
+ * @returns {string}
+ */
 export function cleanJsxText(raw) {
   const decoded = decodeEntities(raw);
   if (!/[\r\n]/.test(decoded)) return decoded;
@@ -34,6 +42,10 @@ export function cleanJsxText(raw) {
   return out;
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function escapeSingleQuotedAttr(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -42,6 +54,10 @@ export function escapeSingleQuotedAttr(value) {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function slugify(value) {
   return String(value ?? '')
     .trim()
@@ -54,9 +70,14 @@ export function slugify(value) {
 /** Paper Desktop writes `import Card from 'paper:components/card'` above JSX. Those lines are not layers. */
 const LEADING_JS_TRIVIA = /^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
 
+/**
+ * @param {string | null | undefined} source
+ * @returns {{ source: string, aliases: Record<string, string> }}
+ */
 export function stripPaperComponentImports(source) {
   const original = String(source ?? '');
   let rest = original;
+  /** @type {Record<string, string>} */
   const aliases = {};
   let found = false;
   for (;;) {

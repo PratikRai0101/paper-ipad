@@ -6,12 +6,22 @@
 
 import { VOID_TAGS } from './constants.js';
 
+/**
+ * @param {string} src
+ * @param {number} i
+ * @returns {number}
+ */
 export function skipWs(src, i) {
   let j = i;
   while (j < src.length && /\s/.test(src[j])) j += 1;
   return j;
 }
 
+/**
+ * @param {string} src
+ * @param {number} index
+ * @returns {number}
+ */
 function skipTemplateLiteral(src, index) {
   for (let i = index + 1; i < src.length; i += 1) {
     if (src[i] === '\\') { i += 1; continue; }
@@ -25,6 +35,12 @@ function skipTemplateLiteral(src, index) {
   return src.length;
 }
 
+/**
+ * @param {string} src
+ * @param {number} index
+ * @param {string} quote
+ * @returns {number}
+ */
 export function skipQuoted(src, index, quote) {
   if (quote === '`') return skipTemplateLiteral(src, index);
   for (let i = index + 1; i < src.length; i += 1) {
@@ -34,6 +50,13 @@ export function skipQuoted(src, index, quote) {
   return src.length;
 }
 
+/**
+ * @param {string} src
+ * @param {number} openIndex
+ * @param {string} openChar
+ * @param {string} closeChar
+ * @returns {number}
+ */
 export function findMatchingDelimiter(src, openIndex, openChar, closeChar) {
   if (src[openIndex] !== openChar) return -1;
   let depth = 0;
@@ -64,6 +87,11 @@ export function findMatchingDelimiter(src, openIndex, openChar, closeChar) {
   return -1;
 }
 
+/**
+ * @param {string} src
+ * @param {number} i
+ * @returns {{ name: string, end: number } | null}
+ */
 export function readName(src, i) {
   if (!/[A-Za-z_$]/.test(src[i] || '')) return null;
   let j = i + 1;
@@ -71,6 +99,11 @@ export function readName(src, i) {
   return { name: src.slice(i, j), end: j };
 }
 
+/**
+ * @param {string} src
+ * @param {number} i
+ * @returns {{ name: string, end: number } | null}
+ */
 export function readAttrName(src, i) {
   let j = i;
   while (j < src.length && !/[\s=/>]/.test(src[j]) && src[j] !== '{') j += 1;
@@ -78,6 +111,11 @@ export function readAttrName(src, i) {
   return { name: src.slice(i, j), end: j };
 }
 
+/**
+ * @param {string} src
+ * @param {number} start
+ * @returns {number}
+ */
 export function findTagEnd(src, start) {
   for (let i = start; i < src.length; i += 1) {
     const ch = src[i];
@@ -87,6 +125,12 @@ export function findTagEnd(src, start) {
   return -1;
 }
 
+/**
+ * @param {string} src
+ * @param {number} start
+ * @param {string} lower
+ * @returns {number}
+ */
 export function skipBlockedElement(src, start, lower) {
   let depth = 1;
   let i = start;
@@ -112,11 +156,20 @@ export function skipBlockedElement(src, start, lower) {
   return src.length;
 }
 
+/**
+ * @param {string | null | undefined} name
+ * @returns {boolean}
+ */
 export function isVoidHtmlTag(name) {
   const lower = String(name ?? '').toLowerCase();
   return name === lower && VOID_TAGS.has(lower);
 }
 
+/**
+ * @param {string} src
+ * @param {number} lt
+ * @returns {{ end: number, name: string | null, selfClosing: boolean, fragment: boolean } | null}
+ */
 export function scanJsxTagEnd(src, lt) {
   if (src[lt] !== '<') return null;
   let i = lt + 1;
@@ -150,9 +203,15 @@ export function scanJsxTagEnd(src, lt) {
   return null;
 }
 
-/** Finds the end of the JSX element or fragment starting at `start`, or -1. */
+/**
+ * Finds the end of the JSX element or fragment starting at `start`, or -1.
+ * @param {string} src
+ * @param {number} start
+ * @returns {number}
+ */
 export function readJsxRange(src, start) {
   if (src[start] !== '<') return -1;
+  /** @type {string[]} */
   const stack = [];
   let i = start;
   if (src.startsWith('<>', i)) {
@@ -228,6 +287,11 @@ export function readJsxRange(src, start) {
   return stack.length ? -1 : i;
 }
 
+/**
+ * @param {string} source
+ * @param {number} start
+ * @returns {number}
+ */
 export function scanArrowExpressionEnd(source, start) {
   let paren = 0;
   let bracket = 0;
@@ -274,7 +338,13 @@ export function scanArrowExpressionEnd(source, start) {
   return source.length;
 }
 
+/**
+ * @param {string} src
+ * @param {string} [delimiter]
+ * @returns {string[]}
+ */
 export function splitTopLevel(src, delimiter = ',') {
+  /** @type {string[]} */
   const parts = [];
   let start = 0;
   let brace = 0;
@@ -313,6 +383,11 @@ export function splitTopLevel(src, delimiter = ',') {
   return parts;
 }
 
+/**
+ * @param {string} src
+ * @param {string} target
+ * @returns {number}
+ */
 export function findTopLevelChar(src, target) {
   let brace = 0;
   let paren = 0;
@@ -334,6 +409,10 @@ export function findTopLevelChar(src, target) {
   return -1;
 }
 
+/**
+ * @param {string | null | undefined} text
+ * @returns {string}
+ */
 export function stripOuterParens(text) {
   let out = String(text ?? '').trim();
   while (out.endsWith(';')) out = out.slice(0, -1).trim();
@@ -349,6 +428,11 @@ export function stripOuterParens(text) {
   return out;
 }
 
+/**
+ * @param {string} src
+ * @param {number} start
+ * @returns {string}
+ */
 export function readExpressionUntilEnd(src, start) {
   let brace = 0;
   let paren = 0;
@@ -387,6 +471,10 @@ export function readExpressionUntilEnd(src, start) {
   return src.slice(start, i);
 }
 
+/**
+ * @param {string} body
+ * @returns {{ expr: string, returnIndex: number } | null}
+ */
 export function extractTopLevelReturnInfo(body) {
   let brace = 0;
   let paren = 0;
@@ -428,6 +516,10 @@ export function extractTopLevelReturnInfo(body) {
   return null;
 }
 
+/**
+ * @param {string} body
+ * @returns {string | null}
+ */
 export function extractTopLevelReturn(body) {
   const info = extractTopLevelReturnInfo(body);
   return info ? info.expr : null;

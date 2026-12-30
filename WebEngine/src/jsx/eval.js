@@ -19,16 +19,41 @@ import {
   extractTopLevelReturn
 } from './scan.js';
 
+/**
+ * Dynamic value produced or consumed by the safe expression evaluator.
+ * @typedef {any} JsxValue
+ */
+
+/**
+ * Context available to static evaluation and JSX lambdas.
+ * @typedef {{
+ *   props?: Record<string, JsxValue>,
+ *   locals?: Record<string, JsxValue>,
+ *   vars?: Record<string, JsxValue>,
+ *   lenient?: boolean,
+ *   renderJsx?: ((ast: any, extraLocals?: Record<string, JsxValue>) => string) | null,
+ *   parseJsx?: ((source: string, options?: any) => any) | null,
+ *   depth?: number
+ * }} EvalContext
+ */
+
 export class SafeHtmlValue {
+  /** @param {unknown} html */
   constructor(html) {
     this.html = String(html ?? '');
   }
   toString() { return this.html; }
 }
 
+/** @type {(value: unknown) => value is SafeHtmlValue} */
 export const isSafeHtmlValue = (value) => value instanceof SafeHtmlValue;
 
 export class JsxLambdaValue {
+  /**
+   * @param {string[]} params
+   * @param {string} body
+   * @param {EvalContext} closure
+   */
   constructor(params, body, closure) {
     this.params = params;
     this.body = body;
@@ -76,6 +101,7 @@ const SAFE_GLOBALS = Object.freeze(Object.assign(Object.create(null), {
   Boolean
 }));
 
+/** @type {WeakSet<Function>} */
 const SAFE_FUNCTIONS = new WeakSet();
 for (const value of Object.values(SAFE_MATH)) {
   if (typeof value === 'function') SAFE_FUNCTIONS.add(value);
@@ -93,7 +119,12 @@ const STRING_METHODS = new Set([
 const MAX_ARRAY_ITERATIONS = 200;
 const MAX_LAMBDA_DEPTH = 32;
 
+/**
+ * @param {string | null | undefined} [text]
+ * @returns {string[]}
+ */
 export function parseLambdaParams(text) {
+  /** @type {string[]} */
   const params = [];
   const raw = String(text ?? '').trim();
   if (!raw) return params;
@@ -110,6 +141,12 @@ export function parseLambdaParams(text) {
   return params;
 }
 
+/**
+ * @param {JsxLambdaValue} lambda
+ * @param {JsxValue[]} args
+ * @param {number} [currentDepth]
+ * @returns {JsxValue}
+ */
 function invokeJsxLambda(lambda, args, currentDepth = 0) {
   if (!(lambda instanceof JsxLambdaValue)) return UNRESOLVED;
   const closure = lambda.closure || {};
@@ -130,11 +167,19 @@ function invokeJsxLambda(lambda, args, currentDepth = 0) {
   });
 }
 
+/**
+ * @param {JsxValue[]} array
+ * @param {string} method
+ * @param {JsxValue[]} args
+ * @param {number} depth
+ * @returns {JsxValue}
+ */
 function runArrayMethod(array, method, args, depth) {
   if (method === 'map' || method === 'filter') {
     const callback = args[0];
     if (!(callback instanceof JsxLambdaValue)) return UNRESOLVED;
     const limit = Math.min(array.length, MAX_ARRAY_ITERATIONS);
+    /** @type {JsxValue[]} */
     const out = [];
     for (let idx = 0; idx < limit; idx += 1) {
       const result = invokeJsxLambda(callback, [array[idx], idx, array], depth);
@@ -151,6 +196,7 @@ function runArrayMethod(array, method, args, depth) {
   }
   if (method === 'join') {
     const separator = args.length && args[0] !== undefined ? String(args[0]) : ',';
+    /** @type {(value: JsxValue) => string} */
     const formatPlain = (value) => {
       if (value === null || value === undefined) return '';
       if (typeof value === 'object') return JSON.stringify(value);
@@ -176,6 +222,12 @@ function runArrayMethod(array, method, args, depth) {
   return UNRESOLVED;
 }
 
+/**
+ * @param {string} str
+ * @param {string} method
+ * @param {JsxValue[]} args
+ * @returns {JsxValue}
+ */
 function runStringMethod(str, method, args) {
   const first = args[0];
   switch (method) {
@@ -188,7 +240,8 @@ function runStringMethod(str, method, args) {
     case 'substring': {
       const nums = args.map((value) => Number(value));
       if (nums.some((value) => !Number.isFinite(value))) return UNRESOLVED;
-      return method === 'slice' ? str.slice(...nums) : str.substring(...nums);
+      const limits = /** @type {[number, number?]} */ (nums);
+      return method === 'slice' ? str.slice(...limits) : str.substring(...limits);
     }
     case 'startsWith': return str.startsWith(String(first ?? ''));
     case 'endsWith': return str.endsWith(String(first ?? ''));
@@ -226,6 +279,11 @@ function runStringMethod(str, method, args) {
   }
 }
 
+/**
+ * @param {unknown} value
+ * @param {unknown} key
+ * @returns {boolean}
+ */
 function safePropertyHas(value, key) {
   if (value === null || value === undefined) return false;
   if (DANGEROUS_PROPERTY_KEYS.has(String(key))) return false;
@@ -234,9 +292,14 @@ function safePropertyHas(value, key) {
     const numeric = Number(key);
     return Number.isInteger(numeric) && numeric >= 0 && numeric < value.length;
   }
-  return Object.prototype.hasOwnProperty.call(Object(value), key);
+  return Object.prototype.hasOwnProperty.call(Object(value), /** @type {PropertyKey} */ (key));
 }
 
+/**
+ * @param {string | null | undefined} raw
+ * @param {EvalContext} [context]
+ * @returns {JsxValue}
+ */
 export function evaluateStatic(raw, context = {}) {
   const src = String(raw ?? '');
   const ctx = context || {};
@@ -251,6 +314,7 @@ export function evaluateStatic(raw, context = {}) {
 
   const skip = () => { while (i < src.length && /\s/.test(src[i])) i += 1; };
 
+  /** @returns {string} */
   function parseEscape() {
     if (i >= src.length) return '';
     const e = src[i];
@@ -293,6 +357,7 @@ export function evaluateStatic(raw, context = {}) {
     }
   }
 
+  /** @param {string} quote @returns {JsxValue} */
   function parseString(quote) {
     i += 1;
     let out = '';
@@ -306,6 +371,7 @@ export function evaluateStatic(raw, context = {}) {
     return UNRESOLVED;
   }
 
+  /** @returns {JsxValue} */
   function parseTemplate() {
     i += 1; // `
     let out = '';
@@ -331,6 +397,7 @@ export function evaluateStatic(raw, context = {}) {
     return UNRESOLVED;
   }
 
+  /** @returns {JsxValue} */
   function parseNumber() {
     const start = i;
     if (src[i] === '-' || src[i] === '+') i += 1;
@@ -352,6 +419,7 @@ export function evaluateStatic(raw, context = {}) {
     return Number(text);
   }
 
+  /** @param {string} name @returns {JsxValue} */
   function lookupIdentifier(name) {
     if (name === 'props') return props;
     if (Object.prototype.hasOwnProperty.call(locals, name)) return locals[name];
@@ -364,10 +432,12 @@ export function evaluateStatic(raw, context = {}) {
     return UNRESOLVED;
   }
 
+  /** @returns {{ args: JsxValue[] } | null} */
   function parseCallArguments() {
     if (src[i] !== '(') return null;
     i += 1;
     skip();
+    /** @type {JsxValue[]} */
     const args = [];
     if (src[i] === ')') { i += 1; return { args }; }
     while (i < src.length) {
@@ -388,8 +458,10 @@ export function evaluateStatic(raw, context = {}) {
     return null;
   }
 
+  /** @returns {JsxValue} */
   function parseArray() {
     i += 1; // [
+    /** @type {JsxValue[]} */
     const arr = [];
     skip();
     if (src[i] === ']') { i += 1; return arr; }
@@ -408,8 +480,10 @@ export function evaluateStatic(raw, context = {}) {
     return UNRESOLVED;
   }
 
+  /** @returns {JsxValue} */
   function parseObject() {
     i += 1; // {
+    /** @type {Record<string, JsxValue>} */
     const obj = {};
     skip();
     if (src[i] === '}') { i += 1; return obj; }
@@ -465,6 +539,7 @@ export function evaluateStatic(raw, context = {}) {
     return UNRESOLVED;
   }
 
+  /** @param {string[]} params @returns {JsxValue} */
   function parseLambdaBody(params) {
     skip();
     if (i >= src.length) return UNRESOLVED;
@@ -489,6 +564,7 @@ export function evaluateStatic(raw, context = {}) {
     });
   }
 
+  /** @returns {JsxValue} */
   function parseIdentifierPrimary() {
     const start = i;
     while (i < src.length && /[A-Za-z0-9_$]/.test(src[i])) i += 1;
@@ -510,6 +586,7 @@ export function evaluateStatic(raw, context = {}) {
     return value;
   }
 
+  /** @returns {JsxValue} */
   function parsePrimary() {
     skip();
     if (i >= src.length) return UNRESOLVED;
@@ -544,6 +621,7 @@ export function evaluateStatic(raw, context = {}) {
       const rawJsx = src.slice(i, end);
       i = end;
       if (!renderJsx || !parseJsx) return UNRESOLVED;
+      /** @type {any} */
       let ast;
       try { ast = parseJsx(rawJsx); } catch { return UNRESOLVED; }
       try { return new SafeHtmlValue(renderJsx(ast, locals)); } catch { return UNRESOLVED; }
@@ -553,6 +631,7 @@ export function evaluateStatic(raw, context = {}) {
     return UNRESOLVED;
   }
 
+  /** @returns {JsxValue} */
   function parsePostfix() {
     let value = parsePrimary();
     if (value === UNRESOLVED) return UNRESOLVED;
@@ -654,6 +733,7 @@ export function evaluateStatic(raw, context = {}) {
     return value;
   }
 
+  /** @returns {JsxValue} */
   function parseUnary() {
     skip();
     if (src[i] === '!') {
@@ -674,6 +754,7 @@ export function evaluateStatic(raw, context = {}) {
     return parsePostfix();
   }
 
+  /** @returns {JsxValue} */
   function parseMultiplicative() {
     let left = parseUnary();
     if (left === UNRESOLVED) return UNRESOLVED;
@@ -693,6 +774,7 @@ export function evaluateStatic(raw, context = {}) {
     return left;
   }
 
+  /** @returns {JsxValue} */
   function parseAdditive() {
     let left = parseMultiplicative();
     if (left === UNRESOLVED) return UNRESOLVED;
@@ -715,11 +797,13 @@ export function evaluateStatic(raw, context = {}) {
     return left;
   }
 
+  /** @returns {JsxValue} */
   function parseRelational() {
     let left = parseAdditive();
     if (left === UNRESOLVED) return UNRESOLVED;
     while (true) {
       skip();
+      /** @type {string | null} */
       let op = null;
       if (src.startsWith('<=', i) || src.startsWith('>=', i)) {
         op = src.slice(i, i + 2);
@@ -739,11 +823,13 @@ export function evaluateStatic(raw, context = {}) {
     return left;
   }
 
+  /** @returns {JsxValue} */
   function parseEquality() {
     let left = parseRelational();
     if (left === UNRESOLVED) return UNRESOLVED;
     while (true) {
       skip();
+      /** @type {string | null} */
       let op = null;
       for (const candidate of ['===', '!==', '==', '!=']) {
         if (src.startsWith(candidate, i)) { op = candidate; break; }
@@ -764,6 +850,10 @@ export function evaluateStatic(raw, context = {}) {
    * Skips an untaken branch at the current `i` without evaluating it, stopping
    * before a top-level operator boundary, closing delimiter, comma or semicolon.
    * `trackTernary` leaves `i` at the matching `:` for an untaken consequent.
+   */
+  /**
+   * @param {{ stops?: string[], trackTernary?: boolean }} options
+   * @returns {boolean}
    */
   function skipExpressionPart({ stops = [], trackTernary = false }) {
     const start = i;
@@ -823,6 +913,7 @@ export function evaluateStatic(raw, context = {}) {
     return i > start;
   }
 
+  /** @returns {JsxValue} */
   function parseLogicalAnd() {
     let left = parseEquality();
     if (left === UNRESOLVED) return UNRESOLVED;
@@ -842,11 +933,13 @@ export function evaluateStatic(raw, context = {}) {
     return left;
   }
 
+  /** @returns {JsxValue} */
   function parseLogicalOr() {
     let left = parseLogicalAnd();
     if (left === UNRESOLVED) return UNRESOLVED;
     while (true) {
       skip();
+      /** @type {string | null} */
       let op = null;
       if (src.startsWith('||', i)) op = '||';
       else if (src.startsWith('??', i)) op = '??';
@@ -865,6 +958,7 @@ export function evaluateStatic(raw, context = {}) {
     return left;
   }
 
+  /** @returns {JsxValue} */
   function parseConditional() {
     const test = parseLogicalOr();
     if (test === UNRESOLVED) return UNRESOLVED;
@@ -891,6 +985,7 @@ export function evaluateStatic(raw, context = {}) {
     return alternate;
   }
 
+  /** @returns {JsxValue} */
   function parseExpression() {
     return parseConditional();
   }

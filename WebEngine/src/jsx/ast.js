@@ -16,12 +16,30 @@ import {
 } from './scan.js';
 import { evaluateStatic } from './eval.js';
 
+/**
+ * @typedef {Object} ParseOptions
+ * @property {Record<string, unknown>} [imports]
+ * @property {(source: string, options?: ParseOptions) => { type: 'root', children: Array<object>, imports?: Record<string, unknown> }} [parseJsx]
+ * @property {boolean} [lenient]
+ * @property {any} [props]
+ * @property {any} [locals]
+ * @property {any} [vars]
+ * @property {(ast: any, extraLocals?: Record<string, unknown>) => string} [renderJsx]
+ * @property {number} [depth]
+ */
+
+/**
+ * @param {string} src
+ * @param {number} start
+ * @returns {{ name: string, attributes: Array<Record<string, unknown>>, selfClosing: boolean, end: number }}
+ */
 function parseOpeningTag(src, start) {
   let i = start + 1;
   const nameInfo = readName(src, i);
   if (!nameInfo) throw new JsxParseError('Expected a tag name after "<"', start);
   const name = nameInfo.name;
   i = nameInfo.end;
+  /** @type {Array<Record<string, unknown>>} */
   const attributes = [];
 
   while (i < src.length) {
@@ -99,7 +117,7 @@ function parseOpeningTag(src, start) {
 
 /**
  * @param {string} source
- * @param {object} [options]
+ * @param {ParseOptions} [options]
  * @returns {{ type: 'root', children: Array<object>, imports?: Record<string, unknown> }}
  */
 function parseNodesInternal(source, options = {}) {
@@ -108,8 +126,10 @@ function parseNodesInternal(source, options = {}) {
   /** @type {{ type: 'root', children: Array<object>, imports?: Record<string, unknown> }} */
   const root = { type: 'root', children: [] };
   /** @type {Array<{ node: any, children: Array<object>, tag: string | null, fragment: boolean }>} */
+  /** @type {Array<{ node: object, children: Array<object>, tag: string | null, fragment: boolean }>} */
   const stack = [{ node: root, children: root.children, tag: null, fragment: true }];
   const top = () => stack[stack.length - 1];
+  /** @param {object} node */
   const append = (node) => { top().children.push(node); };
 
   while (state.i < src.length) {
@@ -150,7 +170,7 @@ function parseNodesInternal(source, options = {}) {
         state.i = j + 1;
         const frame = stack[stack.length - 1];
         if (stack.length <= 1) throw new JsxParseError(`Unexpected closing tag </${nameInfo.name}>`, state.i);
-        if (frame.fragment || frame.tag.toLowerCase() !== nameInfo.name.toLowerCase()) {
+        if (frame.fragment || String(frame.tag ?? '').toLowerCase() !== nameInfo.name.toLowerCase()) {
           throw new JsxParseError(
             `Mismatched closing tag </${nameInfo.name}> (expected </${frame.tag ?? ''}>)`,
             state.i
@@ -234,6 +254,8 @@ function parseNodesInternal(source, options = {}) {
 
 /**
  * Parses JSX/HTML source into a plain-object AST.
+ * @param {string} source
+ * @param {ParseOptions} [options]
  * @returns {{ type: 'root', children: Array<object>, imports?: Record<string, unknown> }}
  */
 export function parseJsxToAst(source, options = {}) {

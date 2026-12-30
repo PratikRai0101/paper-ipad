@@ -9,6 +9,10 @@ import { UNITLESS_CSS } from './constants.js';
 
 const CSS_PROPERTY_RE = /^(--[A-Za-z0-9_-]+|-?[A-Za-z][A-Za-z0-9-]*)$/;
 
+/**
+ * @param {string} value
+ * @returns {string}
+ */
 function decodeCssEscapes(value) {
   return String(value)
     .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_m, hex) => {
@@ -18,6 +22,10 @@ function decodeCssEscapes(value) {
     .replace(/\\(.)/g, '$1');
 }
 
+/**
+ * @param {string} value
+ * @returns {boolean}
+ */
 function isUnsafeCssValue(value) {
   const decoded = decodeCssEscapes(String(value));
   const compact = decoded.replace(/[\u0000-\u0020\u007f]+/g, '').toLowerCase();
@@ -31,6 +39,10 @@ function isUnsafeCssValue(value) {
   return false;
 }
 
+/**
+ * @param {string} key
+ * @returns {string}
+ */
 function cssPropertyName(key) {
   const raw = String(key).trim();
   if (!raw) return '';
@@ -42,6 +54,11 @@ function cssPropertyName(key) {
   return kebab;
 }
 
+/**
+ * @param {string} prop
+ * @param {unknown} value
+ * @returns {string}
+ */
 function cssPropertyValue(prop, value) {
   if (value == null || value === false) return '';
   if (typeof value === 'number') {
@@ -54,11 +71,17 @@ function cssPropertyValue(prop, value) {
   return str;
 }
 
+/**
+ * @param {string} input
+ * @returns {string[]}
+ */
 function splitCssDeclarations(input) {
   const src = String(input);
+  /** @type {string[]} */
   const parts = [];
   let start = 0;
   let depth = 0;
+  /** @type {string | null} */
   let quote = null;
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
@@ -79,7 +102,12 @@ function splitCssDeclarations(input) {
   return parts;
 }
 
+/**
+ * @param {unknown} styleValue
+ * @returns {Array<[string, string]>}
+ */
 export function resolveStyleEntries(styleValue) {
+  /** @type {Array<[string, string]>} */
   const entries = [];
   if (styleValue == null || styleValue === false) return entries;
   if (typeof styleValue === 'string') {
@@ -110,11 +138,19 @@ export function resolveStyleEntries(styleValue) {
   return entries;
 }
 
+/**
+ * @param {Array<[string, string]>} entries
+ * @returns {string}
+ */
 export function styleEntriesToCss(entries) {
   if (!entries.length) return '';
   return `${entries.map(([prop, value]) => `${prop}: ${value}`).join('; ')};`;
 }
 
+/**
+ * @param {unknown} styleValue
+ * @returns {string}
+ */
 export function styleEntriesForShader(styleValue) {
   const map = new Map([
     ['position', 'relative'],

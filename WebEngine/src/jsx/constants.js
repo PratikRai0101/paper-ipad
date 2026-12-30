@@ -7,6 +7,10 @@
 import { SHADER_CATALOG } from '../shaders/catalog.js';
 
 export class JsxParseError extends Error {
+  /**
+   * @param {string} message
+   * @param {number | null} [index]
+   */
   constructor(message, index = null) {
     super(message);
     this.name = 'JsxParseError';
@@ -69,6 +73,7 @@ export const SVG_KEEP_CASE = new Set([
   'calcMode', 'keyTimes', 'keySplines', 'repeatCount', 'repeatDur'
 ]);
 
+/** @type {Readonly<Record<string, string>>} */
 export const NAMED_ENTITIES = Object.freeze({
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0',
   copy: '\u00a9', reg: '\u00ae', trade: '\u2122', hellip: '\u2026',

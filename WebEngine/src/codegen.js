@@ -5,6 +5,19 @@
 
 import { filterToTailwind, isTailwindFilter, parseFilterCss } from './filters.js';
 
+/**
+ * @typedef {Element & ElementCSSInlineStyle & HTMLOrSVGElement & {
+ *   offsetWidth: number,
+ *   offsetHeight: number
+ * }} StyledElement
+ */
+
+/** @typedef {{ includeRootPositioning?: boolean }} StyleOptions */
+
+/**
+ * @param {unknown} [str]
+ * @returns {string}
+ */
 export function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -14,14 +27,23 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * @param {unknown} [str]
+ * @returns {string}
+ */
 export function escapeJsxText(str) {
   return escapeHtml(str).replace(/[{}]/g, (ch) => (ch === '{' ? "{'{'}" : "{'}'}"));
 }
 
 /** Whether every candidate of a `srcset` is a safe URL */
+/**
+ * @param {unknown} [value]
+ * @returns {boolean}
+ */
 export function isSafeSrcset(value) {
   const text = String(value ?? '').trim();
   if (!text) return true;
+  /** @param {string} url @returns {boolean} */
   const everyPartSafe = (url) => url.split(/,(?=\s*[a-z][a-z0-9+.-]*:)/i).every((part) => isSafeUrl(part));
   let i = 0;
   while (i < text.length) {
@@ -53,8 +75,13 @@ export function isSafeSrcset(value) {
  * Decodes numeric HTML entities and strips all ASCII control characters & whitespace
  * so bypasses like `java&#9;script:alert(1)` or `java\nscript:` are rejected.
  */
+/**
+ * @param {unknown} [rawVal]
+ * @returns {boolean}
+ */
 export function isSafeUrl(rawVal) {
   if (rawVal == null) return true;
+  /** @param {number} cp @returns {string} */
   const safeFromCodePoint = (cp) => (Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '');
   const decoded = String(rawVal)
     .replace(/&#x([0-9a-fA-F]+);?/g, (_, hex) => safeFromCodePoint(parseInt(hex, 16)))
@@ -75,7 +102,13 @@ export function isSafeUrl(rawVal) {
 }
 
 /** Splits CSS on a separator, leaving alone the ones inside parentheses and quotes */
+/**
+ * @param {unknown} [css]
+ * @param {string} [separator]
+ * @returns {string[]}
+ */
 export function splitTopLevel(css, separator = ',') {
+  /** @type {string[]} */
   const parts = [];
   let depth = 0;
   let quote = '';
@@ -95,20 +128,35 @@ export function splitTopLevel(css, separator = ',') {
 }
 
 /** Reads a numeric data attribute. Unlike `Number(x) || fallback`, a stored 0 stays 0. */
+/**
+ * @template T
+ * @param {unknown} raw
+ * @param {T} fallback
+ * @returns {number | T}
+ */
 export function roundedOr(raw, fallback) {
   const n = raw == null || raw === '' ? NaN : Number(raw);
   return Number.isFinite(n) ? Math.round(n) : fallback;
 }
 
+/**
+ * @param {string | null | undefined} rgbStr
+ * @returns {string | null}
+ */
 export function rgbToHex(rgbStr) {
   if (!rgbStr || rgbStr === 'transparent' || rgbStr === 'rgba(0, 0, 0, 0)') return null;
   const m = rgbStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
   if (!m) return null;
+  /** @param {string} n @returns {string} */
   const toH = (n) => Number(n).toString(16).padStart(2, '0').toUpperCase();
   return `#${toH(m[1])}${toH(m[2])}${toH(m[3])}`;
 }
 
 /** Hex including alpha (#RRGGBBAA) when see-through, null when invisible. Formats hex can't hold, like oklch(), pass through. */
+/**
+ * @param {string | null | undefined} color
+ * @returns {string | null}
+ */
 export function cssColor(color) {
   if (!color || color === 'transparent') return null;
   const alpha = String(color).match(/^rgba\(.*,\s*([\d.]+)\)$/);
@@ -119,11 +167,21 @@ export function cssColor(color) {
   return a < 1 ? `${hex}${Math.round(a * 255).toString(16).padStart(2, '0').toUpperCase()}` : hex;
 }
 
+/**
+ * @param {number} c
+ * @returns {number}
+ */
 function srgbToLinear(c) {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
 /** Exact CSS Color 4 / Björn Ottosson sRGB -> OKLCH conversion */
+/**
+ * @param {number} r255
+ * @param {number} g255
+ * @param {number} b255
+ * @returns {{ L: number, C: number, H: number }}
+ */
 export function rgbToOklch(r255, g255, b255) {
   const lr = srgbToLinear(r255 / 255);
   const lg = srgbToLinear(g255 / 255);
@@ -143,26 +201,40 @@ export function rgbToOklch(r255, g255, b255) {
   return { L: Math.max(0, Math.min(1, L)), C, H };
 }
 
+/**
+ * @param {string | null | undefined} rgbStr
+ * @returns {string}
+ */
 export function rgbToOklchLabel(rgbStr) {
-  const m = rgbStr && rgbStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  const m = rgbStr ? rgbStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/) : null;
   if (!m) return '0.0% 0.000 0.0°';
   const { L, C, H } = rgbToOklch(Number(m[1]), Number(m[2]), Number(m[3]));
   return `${(L * 100).toFixed(1)}% ${C.toFixed(3)} ${H.toFixed(1)}°`;
 }
 
 /** Colors a layer paints itself: fill, text it holds directly, border, and SVG fill and stroke */
+/**
+ * @param {Element} el
+ * @param {CSSStyleDeclaration} cs
+ * @returns {string[]}
+ */
 function paintedColors(el, cs) {
   if (el.namespaceURI === SVG_NS && el.localName !== 'svg') {
     return /^(path|rect|circle|ellipse|line|polyline|polygon|text|tspan|use)$/.test(el.localName) ? [cs.fill, cs.stroke] : [];
   }
   const colors = [cs.backgroundColor];
-  if ([...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) colors.push(cs.color);
+  if ([...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? '').trim())) colors.push(cs.color);
   if (parseFloat(cs.borderTopWidth) > 0) colors.push(cs.borderTopColor);
   return colors;
 }
 
+/**
+ * @param {Element | null | undefined} rootEl
+ * @returns {Array<{ hex: string, rgb: string, count: number, oklch: string }>}
+ */
 export function extractSelectionColors(rootEl) {
   if (!rootEl) return [];
+  /** @type {Map<string, { hex: string, rgb: string, count: number }>} */
   const counts = new Map();
   const nodes = [rootEl, ...rootEl.querySelectorAll('*')];
   for (const n of nodes) {
@@ -191,12 +263,18 @@ const AUTHORED = ['width', 'height', 'min-width', 'min-height', 'max-width', 'ma
 /** Read from computed style below, so the pass over leftover inline styles skips them */
 const COVERED = new RegExp(`^(${AUTHORED.join('|')}|grid-(column|row)(-(start|end))?|position|z-index|display|flex-(direction|wrap)|align-items|justify-content|(row-|column-)?gap|(padding|margin)(-.*)?|border(-(top|right|bottom|left))?(-(width|style|color))?|border-(top|bottom)-(left|right)-radius|border-image.*|background-(color|image)|box-shadow|opacity|mix-blend-mode|(-webkit-)?backdrop-filter|filter|overflow(-[xy])?|rotate|color|font-(family|size|weight|style)|line-height|letter-spacing|text-(align|transform)|white-space.*|text-wrap.*)$`);
 
+/** @param {Element} el @returns {boolean} */
 const hasContent = (el) => Boolean((el.textContent || '').trim() || el.querySelector?.('svg'));
 
 /** Recent Chrome reports flex-start as flow-start, which other browsers don't accept */
+/** @param {string | null | undefined} value @returns {string | undefined} */
 const flexKeyword = (value) => value?.replace(/^flow-/, 'flex-');
 
 /** One value when all four sides agree, otherwise the shortest CSS shorthand */
+/**
+ * @param {string[]} values
+ * @returns {string}
+ */
 function shorthand(values) {
   const [t, r, b, l] = values;
   if (t === r && t === b && t === l) return t;
@@ -207,6 +285,12 @@ function shorthand(values) {
  * Everything needed to redraw a layer, as [CSS property, value] pairs. Shared by the Tailwind, CSS and MCP output so they agree.
  * Text styles are only listed where they differ from the parent, because children inherit them.
  */
+/**
+ * @param {StyledElement} el
+ * @param {boolean | StyleOptions} [isRoot]
+ * @param {StyleOptions} [options]
+ * @returns {Array<[string, string]>}
+ */
 export function styleDeclarations(el, isRoot, options = {}) {
   if (isRoot && typeof isRoot === 'object') {
     options = isRoot;
@@ -214,9 +298,19 @@ export function styleDeclarations(el, isRoot, options = {}) {
   }
   const { includeRootPositioning = false } = options || {};
   const cs = getComputedStyle(el);
+  /** @type {Record<string, string | undefined>} */
+  const computed = /** @type {Record<string, string | undefined>} */ (/** @type {unknown} */ (cs));
   const inline = el.style;
+  /** @param {string} prop @returns {string} */
   const authored = (prop) => inline?.getPropertyValue?.(prop) || '';
+  /** @type {Array<[string, string]>} */
   const out = [];
+  /**
+   * @param {string} prop
+   * @param {string | null | undefined} value
+   * @param {...string} defaults
+   * @returns {void}
+   */
   const add = (prop, value, ...defaults) => {
     if (value != null && value !== '' && !defaults.includes(value)) out.push([prop, value]);
   };
@@ -256,17 +350,17 @@ export function styleDeclarations(el, isRoot, options = {}) {
   }
   for (const prop of AUTHORED.slice(0, 6)) add(prop, authored(prop), 'auto', 'none');
 
-  const padding = SIDES.map((side) => cs[`padding${side}`] || '0px');
+  const padding = SIDES.map((side) => computed[`padding${side}`] || '0px');
   if (cs.paddingRight === undefined) { padding[1] = padding[3]; padding[2] = padding[0]; }
   add('padding', shorthand(padding), '0px');
-  add('margin', shorthand(SIDES.map((side) => (authored(`margin-${side.toLowerCase()}`) === 'auto' ? 'auto' : cs[`margin${side}`] || '0px'))), '0px');
+  add('margin', shorthand(SIDES.map((side) => (authored(`margin-${side.toLowerCase()}`) === 'auto' ? 'auto' : computed[`margin${side}`] || '0px'))), '0px');
 
-  const radii = CORNERS.map((corner) => cs[`border${corner}Radius`] ?? cs.borderRadius ?? '0px');
+  const radii = CORNERS.map((corner) => computed[`border${corner}Radius`] ?? cs.borderRadius ?? '0px');
   add('border-radius', shorthand(radii), '0px');
   const borders = SIDES.map((side) => {
-    const width = cs[`border${side}Width`] || '0px';
-    const color = cssColor(cs[`border${side}Color`]);
-    return width === '0px' || !color ? 'none' : `${width} ${cs[`border${side}Style`]} ${color}`;
+    const width = computed[`border${side}Width`] || '0px';
+    const color = cssColor(computed[`border${side}Color`]);
+    return width === '0px' || !color ? 'none' : `${width} ${computed[`border${side}Style`]} ${color}`;
   });
   if (new Set(borders).size === 1) add('border', borders[0], 'none');
   else SIDES.forEach((side, i) => add(`border-${side.toLowerCase()}`, borders[i], 'none'));
@@ -282,7 +376,15 @@ export function styleDeclarations(el, isRoot, options = {}) {
   add('rotate', cs.rotate, 'none');
 
   if (hasContent(el)) {
+    /** @type {Partial<CSSStyleDeclaration>} */
     const parent = !isRoot && el.parentElement ? getComputedStyle(el.parentElement) : {};
+    /**
+     * @param {string} prop
+     * @param {string | null | undefined} value
+     * @param {string | null | undefined} inherited
+     * @param {...string} defaults
+     * @returns {void}
+     */
     const text = (prop, value, inherited, ...defaults) => {
       if (value !== inherited) add(prop, value, ...(isRoot ? defaults : []));
     };
@@ -307,6 +409,7 @@ export function styleDeclarations(el, isRoot, options = {}) {
   return out;
 }
 
+/** @type {Record<string, string>} */
 const TW_KEYWORDS = {
   'display:none': 'hidden', 'flex-direction:row': 'flex-row', 'flex-direction:column': 'flex-col',
   'flex-direction:row-reverse': 'flex-row-reverse', 'flex-direction:column-reverse': 'flex-col-reverse',
@@ -316,10 +419,12 @@ const TW_KEYWORDS = {
   'justify-content:space-between': 'justify-between', 'justify-content:space-around': 'justify-around', 'justify-content:space-evenly': 'justify-evenly',
   'text-transform:none': 'normal-case', 'font-style:italic': 'italic', 'font-style:normal': 'not-italic'
 };
+/** @type {Record<string, string>} */
 const TW_PLAIN = {
   position: '', display: '', 'text-transform': '', 'align-items': 'items-', 'justify-content': 'justify-', 'text-align': 'text-',
   'white-space': 'whitespace-', overflow: 'overflow-', 'mix-blend-mode': 'mix-blend-'
 };
+/** @type {Record<string, string>} */
 const TW_VALUE = {
   width: 'w', height: 'h', 'min-width': 'min-w', 'min-height': 'min-h', 'max-width': 'max-w', 'max-height': 'max-h',
   left: 'left', top: 'top', right: 'right', bottom: 'bottom', 'z-index': 'z',
@@ -328,9 +433,17 @@ const TW_VALUE = {
 };
 
 /** Tailwind reads "_" as a space inside [...], and class names can't hold double quotes */
+/** @param {unknown} value @returns {string} */
 const twValue = (value) => String(value).replace(/_/g, '\\_').replace(/\s+/g, '_').replace(/"/g, "'");
 
 /** Box shorthand to classes, e.g. padding "1px 2px" -> py-[1px] px-[2px] */
+/**
+ * @param {unknown} value
+ * @param {string} all
+ * @param {string[] | null} pairs
+ * @param {string[]} each
+ * @returns {string[]}
+ */
 function twSides(value, all, pairs, each) {
   const parts = String(value).split(' ');
   if (parts.length === 1) return [`${all}-[${value}]`];
@@ -339,6 +452,10 @@ function twSides(value, all, pairs, each) {
   return names.filter(([, v]) => v !== '0px').map(([name, v]) => `${name}-[${v}]`);
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function twSpacingToken(value) {
   const text = String(value ?? '').trim().toLowerCase();
   let px = null;
@@ -353,6 +470,11 @@ function twSpacingToken(value) {
   return `[${twValue(value)}]`;
 }
 
+/**
+ * @param {string} prefix
+ * @param {unknown} value
+ * @returns {string}
+ */
 function twGridTrack(prefix, value) {
   const text = String(value ?? '').trim();
   const repeat = /^repeat\(\s*(\d+)\s*,\s*([\s\S]+)\)$/i.exec(text);
@@ -367,6 +489,11 @@ function twGridTrack(prefix, value) {
   return `${prefix}-[${twValue(value)}]`;
 }
 
+/**
+ * @param {string} prefix
+ * @param {unknown} value
+ * @returns {string}
+ */
 function twGridSpan(prefix, value) {
   const text = String(value ?? '').trim();
   const span = /^span\s+(\d+)(?:\s*\/\s*(?:span\s+)?(\d+))?$/i.exec(text);
@@ -376,6 +503,10 @@ function twGridSpan(prefix, value) {
   return `[${property}:${twValue(value)}]`;
 }
 
+/**
+ * @param {[string, string]} declaration
+ * @returns {string[]}
+ */
 function tailwindClasses([prop, value]) {
   const keyword = TW_KEYWORDS[`${prop}:${value}`];
   if (keyword) return [keyword];
@@ -402,7 +533,8 @@ function tailwindClasses([prop, value]) {
   const border = prop.match(/^border(?:-(top|right|bottom|left))?$/);
   if (border) {
     const name = border[1] ? `border-${border[1][0]}` : 'border';
-    const [, width, line, color] = value.match(/^(\S+) (\S+) (.+)$/);
+    const borderParts = /** @type {RegExpMatchArray} */ (value.match(/^(\S+) (\S+) (.+)$/));
+    const [, width, line, color] = borderParts;
     return [`${name}-[${width}]`, ...(line === 'solid' ? [] : [`border-${line}`]), `${name}-[${twValue(color)}]`];
   }
   if (prop in TW_PLAIN && /^[a-z-]+$/.test(value)) return [`${TW_PLAIN[prop]}${value}`];
@@ -412,16 +544,26 @@ function tailwindClasses([prop, value]) {
   return [`[${prop}:${twValue(value)}]`];
 }
 
+/** @param {string} prop @returns {string} */
 export const camel = (prop) => prop.replace(/^-/, '').replace(/[-:]([a-z])/g, (_, c) => c.toUpperCase());
 
 /** Image URLs are too long and too fragile for class names, so they go in the style prop with anything else that can't be one */
+/**
+ * @param {StyledElement} el
+ * @param {boolean} isRoot
+ * @param {StyleOptions} [options]
+ * @returns {string[]}
+ */
 function jsxStyling(el, isRoot, options = {}) {
+  /** @type {string[]} */
   const classes = [];
+  /** @type {string[]} */
   const style = [];
   for (const decl of styleDeclarations(el, isRoot, options)) {
     if (/url\(|[<>`{}]/.test(decl[1])) style.push(`${camel(decl[0])}: ${JSON.stringify(decl[1])}`);
     else classes.push(...tailwindClasses(decl));
   }
+  /** @type {string[]} */
   const attrs = [];
   if (classes.length) attrs.push(`className="${classes.join(' ').replace(/&/g, '&amp;')}"`);
   if (style.length) attrs.push(`style={{ ${style.join(', ')} }}`);
@@ -431,7 +573,12 @@ function jsxStyling(el, isRoot, options = {}) {
 const HTML_ATTRS = { alt: 'alt', title: 'title', type: 'type', placeholder: 'placeholder', value: 'defaultValue', for: 'htmlFor', target: 'target', rel: 'rel', colspan: 'colSpan', rowspan: 'rowSpan', role: 'role' };
 
 /** SVG is described by its attributes, so all of them are kept under their JSX names */
+/**
+ * @param {StyledElement} el
+ * @returns {string[]}
+ */
 function svgAttributes(el) {
+  /** @type {string[]} */
   const attrs = [];
   for (const { name, value } of el.attributes || []) {
     if (/^(on|data-|xmlns)|^(style|class)$/i.test(name)) continue;
@@ -443,7 +590,12 @@ function svgAttributes(el) {
   return attrs;
 }
 
+/**
+ * @param {StyledElement} el
+ * @returns {string[]}
+ */
 function htmlAttributes(el) {
+  /** @type {string[]} */
   const attrs = [];
   for (const name of ['href', 'src']) {
     const value = el.getAttribute?.(name);
@@ -458,6 +610,12 @@ function htmlAttributes(el) {
 
 const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'meta', 'link', 'source', 'area', 'base', 'col', 'embed', 'param', 'track', 'wbr']);
 
+/**
+ * @param {StyledElement} el
+ * @param {number} [depth]
+ * @param {StyleOptions} [options]
+ * @returns {string}
+ */
 function serializeJsxNode(el, depth = 0, options = {}) {
   const pad = '  '.repeat(depth);
   const isSvg = el.namespaceURI === SVG_NS;
@@ -477,13 +635,15 @@ function serializeJsxNode(el, depth = 0, options = {}) {
     ? `${pad}  <PaperShader type="${escapeHtml(el.dataset.shader)}" angle={${safeAng}} tilt={${safeTilt}}${extras} />`
     : '';
 
+  /** @type {string[]} */
   const parts = [];
   if (shaderLine) parts.push(shaderLine);
   const childNodes = [...(el.childNodes || [])];
   const meaningful = childNodes.filter((node) => {
     if (node.nodeType === 3) return Boolean((node.textContent || '').trim());
     if (node.nodeType === 1) {
-      return !(node.classList?.contains('ab-label') || node.tagName === 'CANVAS' || node.dataset?.shaderChip);
+      const element = /** @type {StyledElement} */ (node);
+      return !(element.classList?.contains('ab-label') || element.tagName === 'CANVAS' || element.dataset?.shaderChip);
     }
     return false;
   });
@@ -500,7 +660,7 @@ function serializeJsxNode(el, depth = 0, options = {}) {
         parts.push(`${pad}  ${prefix}${escapeJsxText(core)}${suffix}`);
       }
     } else if (node.nodeType === 1) {
-      parts.push(serializeJsxNode(node, depth + 1, options));
+      parts.push(serializeJsxNode(/** @type {StyledElement} */ (node), depth + 1, options));
     }
   }
 
@@ -513,6 +673,12 @@ function serializeJsxNode(el, depth = 0, options = {}) {
   return `${pad}<${tag}${attrStr}>\n${parts.join('\n')}\n${pad}</${tag}>`;
 }
 
+/**
+ * @param {StyledElement | null | undefined} el
+ * @param {string} [mode]
+ * @param {StyleOptions} [options]
+ * @returns {string}
+ */
 export function serializeCode(el, mode = 'tailwind', options = {}) {
   if (!el) return '// Select any frame, component, or shader on the canvas.';
   const cs = getComputedStyle(el);
@@ -542,12 +708,12 @@ export function serializeCode(el, mode = 'tailwind', options = {}) {
   }
 
   if (mode === 'html') {
-    const clone = el.cloneNode(true);
+    const clone = /** @type {StyledElement} */ (el.cloneNode(true));
     clone.querySelectorAll('.ab-label, canvas.paper-gl-canvas').forEach((n) => n.remove());
     [clone, ...clone.querySelectorAll('.mcp-working')].forEach((n) => n.classList?.remove('mcp-working'));
     const fallbackGrad = 'linear-gradient(135deg, #243b6b 0%, #81ACEC 48%, #e6a17a 100%)';
     clone.querySelectorAll('[data-shader]').forEach((n) => {
-      n.style.background = fallbackGrad;
+      /** @type {StyledElement} */ (n).style.background = fallbackGrad;
     });
     if (clone.dataset?.shader) {
       clone.style.background = fallbackGrad;

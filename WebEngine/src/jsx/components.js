@@ -9,8 +9,66 @@ import { parseJsxToAst } from './ast.js';
 import { JsxLambdaValue, evaluateStatic } from './eval.js';
 import { parseJsxComponentModule } from './module-meta.js';
 
+/**
+ * @typedef {{
+ *   id?: string,
+ *   name?: string,
+ *   jsx?: unknown,
+ *   template?: unknown,
+ *   source?: unknown,
+ *   componentId?: string,
+ *   defaults?: unknown,
+ *   props?: unknown,
+ *   declarations?: unknown,
+ *   [key: string]: unknown
+ * }} ComponentDef
+ */
+
+/**
+ * @typedef {{
+ *   type: string,
+ *   children: Array<object>,
+ *   imports?: Record<string, unknown>
+ * }} ComponentAst
+ */
+
+/**
+ * @typedef {{
+ *   name: string,
+ *   kind: string,
+ *   expression?: string,
+ *   params?: string[]
+ * }} ComponentDeclaration
+ */
+
+/**
+ * @typedef {{
+ *   ast: ComponentAst,
+ *   defaults: Record<string, unknown>,
+ *   declarations: ComponentDeclaration[]
+ * }} ComponentTemplate
+ */
+
+/**
+ * @typedef {{
+ *   props?: Record<string, unknown>,
+ *   locals?: Record<string, unknown>,
+ *   vars?: Record<string, unknown>,
+ *   lenient?: boolean,
+ *   renderJsx?: (ast: any, extraLocals?: Record<string, unknown>) => string,
+ *   parseJsx?: (source: string, options?: any) => any,
+ *   depth?: number
+ * }} ComponentEvalContext
+ */
+
+/** @type {Map<string, ComponentTemplate>} */
 const templateCache = new Map();
 
+/**
+ * @param {Map<string, ComponentDef> | null | undefined} components
+ * @param {Record<string, unknown> | null | undefined} aliases
+ * @returns {Map<string, ComponentDef> | null | undefined}
+ */
 export function applyPaperComponentImports(components, aliases) {
   if (!components || !aliases) return components;
   const defs = [...new Set(components.values())];
@@ -28,21 +86,31 @@ export function applyPaperComponentImports(components, aliases) {
   return components;
 }
 
+/**
+ * @param {unknown} source
+ * @returns {boolean}
+ */
 function looksLikeComponentModule(source) {
   const trimmed = String(source ?? '').replace(/^\s*\/\*[\s\S]*?\*\/\s*/, '').replace(/^\s*(?:\/\/[^\n]*\n\s*)+/, '').trim();
   return /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(/.test(trimmed)
     || /^(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=/.test(trimmed);
 }
 
+/**
+ * @param {unknown} key
+ * @param {unknown} raw
+ * @returns {ComponentDef | null}
+ */
 function normalizeComponentDef(key, raw) {
   if (raw == null) return null;
+  /** @type {ComponentDef} */
   let def;
   if (typeof raw === 'function') {
     def = { jsx: String(raw) };
   } else if (typeof raw === 'string') {
     def = { jsx: raw };
   } else if (typeof raw === 'object') {
-    def = { ...raw };
+    def = /** @type {ComponentDef} */ ({ ...raw });
   } else {
     return null;
   }
@@ -52,13 +120,19 @@ function normalizeComponentDef(key, raw) {
   return def;
 }
 
+/**
+ * @param {unknown} input
+ * @returns {Map<string, ComponentDef>}
+ */
 export function normalizeComponentsCollection(input) {
+  /** @type {Map<string, ComponentDef>} */
   const lookup = new Map();
   if (!input) return lookup;
+  /** @param {unknown} key @param {unknown} raw */
   const add = (key, raw) => {
     const def = normalizeComponentDef(key, raw);
     if (!def) return;
-    const names = [def.name, def.id, key].filter((v) => typeof v === 'string' && v);
+    const names = /** @type {string[]} */ ([def.name, def.id, key].filter((v) => typeof v === 'string' && v));
     for (const name of names) {
       if (!lookup.has(name)) lookup.set(name, def);
       const lower = name.toLowerCase();
@@ -77,12 +151,22 @@ export function normalizeComponentsCollection(input) {
   return lookup;
 }
 
+/**
+ * @param {Map<string, ComponentDef> | null | undefined} components
+ * @param {string | null | undefined} name
+ * @returns {ComponentDef | null}
+ */
 export function lookupComponent(components, name) {
   if (!components || !name) return null;
   return components.get(name) || components.get(name.toLowerCase()) || null;
 }
 
+/**
+ * @param {unknown} raw
+ * @returns {Record<string, unknown>}
+ */
 export function normalizeDefaults(raw) {
+  /** @type {Record<string, unknown>} */
   const out = {};
   if (!raw) return out;
   if (Array.isArray(raw)) {
@@ -106,11 +190,17 @@ export function normalizeDefaults(raw) {
   return out;
 }
 
+/**
+ * @param {ComponentDef} def
+ * @returns {ComponentTemplate}
+ */
 export function getComponentTemplate(def) {
   const source = String(def.jsx ?? def.template ?? def.source ?? '').trim();
-  if (templateCache.has(source)) return templateCache.get(source);
+  if (templateCache.has(source)) return /** @type {ComponentTemplate} */ (templateCache.get(source));
   let jsx = source;
+  /** @type {Record<string, unknown>} */
   let defaults = {};
+  /** @type {ComponentDeclaration[]} */
   let declarations = [];
   if (looksLikeComponentModule(source)) {
     try {
@@ -122,6 +212,7 @@ export function getComponentTemplate(def) {
       // Fall through to parsing the source as direct JSX; invalid markup will throw below.
     }
   }
+  /** @type {ComponentAst} */
   const ast = jsx ? parseJsxToAst(jsx) : { type: 'root', children: [] };
   const entry = { ast, defaults, declarations };
   if (templateCache.size > 200) templateCache.clear();
@@ -130,6 +221,11 @@ export function getComponentTemplate(def) {
 }
 
 /** Evaluates a component module's local `const` bindings and pure helper functions in order. */
+/**
+ * @param {ComponentDeclaration[] | null | undefined} declarations
+ * @param {ComponentEvalContext} [context]
+ * @returns {Record<string, unknown>}
+ */
 export function evaluateComponentDeclarations(declarations, context = {}) {
   const locals = { ...(context.locals || {}) };
   if (!Array.isArray(declarations) || !declarations.length) return locals;
@@ -144,6 +240,7 @@ export function evaluateComponentDeclarations(declarations, context = {}) {
   };
   for (const decl of declarations) {
     if (!decl || typeof decl.name !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(decl.name)) continue;
+    /** @type {unknown} */
     let value;
     if (decl.kind === 'function') {
       value = new JsxLambdaValue(Array.isArray(decl.params) ? decl.params : [], String(decl.expression ?? ''), {

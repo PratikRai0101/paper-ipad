@@ -29,6 +29,75 @@ import {
   evaluateComponentDeclarations
 } from './components.js';
 
+/**
+ * @typedef {{
+ *   name?: string,
+ *   value?: unknown,
+ *   raw?: string,
+ *   expression?: boolean,
+ *   spread?: boolean,
+ *   boolean?: boolean,
+ *   singleQuote?: boolean
+ * }} Attribute
+ */
+
+/**
+ * @typedef {{
+ *   type?: string,
+ *   name?: string | null,
+ *   tagName?: string | null,
+ *   tag?: string | null,
+ *   attributes?: Attribute[] | null,
+ *   children?: JsxNode[] | null,
+ *   value?: unknown,
+ *   text?: string,
+ *   raw?: string,
+ *   [key: string]: unknown
+ * }} JsxNode
+ */
+
+/** @typedef {{ name: string, value: unknown, singleQuote?: boolean }} ResolvedAttr */
+
+/**
+ * @typedef {{
+ *   inSvg?: boolean,
+ *   omitSlotAttr?: boolean,
+ *   extraAttrs?: ResolvedAttr[]
+ * }} RenderAttrsOptions
+ */
+
+/** @typedef {ReturnType<typeof normalizeComponentsCollection>} ComponentMap */
+
+/**
+ * @typedef {{
+ *   type: string,
+ *   children: Array<object>,
+ *   imports?: Record<string, unknown>
+ * }} ParsedRoot
+ */
+
+/**
+ * @typedef {{
+ *   components?: ComponentMap | null | undefined,
+ *   props?: Record<string, unknown>,
+ *   locals?: Record<string, unknown>,
+ *   vars?: Record<string, unknown>,
+ *   slotHtml?: Record<string, string>,
+ *   propSlots?: Record<string, unknown>,
+ *   depth?: number,
+ *   stack?: string[],
+ *   inSvg?: boolean,
+ *   omitSlotAttr?: boolean,
+ *   slotMarkers?: boolean,
+ *   lenient?: boolean
+ * }} RenderContext
+ */
+
+/**
+ * @param {JsxNode} el
+ * @param {string} name
+ * @returns {Attribute | null}
+ */
 function findAttribute(el, name) {
   const lower = String(name).toLowerCase();
   for (const attr of el.attributes || []) {
@@ -37,6 +106,11 @@ function findAttribute(el, name) {
   return null;
 }
 
+/**
+ * @param {Attribute | null | undefined} attr
+ * @param {RenderContext} ctx
+ * @returns {unknown}
+ */
 function resolveAttr(attr, ctx) {
   if (!attr) return undefined;
   if (attr.expression) {
@@ -55,9 +129,16 @@ function resolveAttr(attr, ctx) {
 }
 
 /** Names from a spread can be any string, so one with a space or quote in it could become a different attribute once parsed */
+/** @param {string} name @returns {boolean} */
 const isAttrName = (name) => /^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(name);
+/** @param {string} lower @returns {boolean} */
 const isBlockedAttr = (lower) => lower.startsWith('on') || lower === 'srcdoc' || lower === 'dangerouslysetinnerhtml';
 
+/**
+ * @param {string} name
+ * @param {boolean} inSvg
+ * @returns {string}
+ */
 function mapAttrName(name, inSvg) {
   if (inSvg) {
     if (name === 'className') return 'class';
@@ -74,13 +155,22 @@ function mapAttrName(name, inSvg) {
   return name.toLowerCase();
 }
 
+/**
+ * @param {JsxNode} el
+ * @param {RenderContext} ctx
+ * @param {RenderAttrsOptions} [opts]
+ * @returns {ResolvedAttr[]}
+ */
 function collectStandardAttrs(el, ctx, opts = {}) {
   const inSvg = Boolean(opts.inSvg);
   const omitSlotAttr = Boolean(opts.omitSlotAttr || ctx.omitSlotAttr);
+  /** @type {ResolvedAttr[]} */
   const out = [];
   let className = '';
+  /** @type {Array<[string, string]>} */
   const styleParts = [];
 
+  /** @param {string} rawName @param {unknown} value */
   const addSimple = (rawName, value) => {
     if (!isAttrName(rawName) || value === undefined || value === null) return;
     const lowerRaw = rawName.toLowerCase();
@@ -131,6 +221,7 @@ function collectStandardAttrs(el, ctx, opts = {}) {
       continue;
     }
     const rawName = String(attr.name || '');
+    /** @type {unknown} */
     let value;
     if (attr.expression) {
       const raw = String(attr.raw ?? '').trim();
@@ -164,6 +255,10 @@ function collectStandardAttrs(el, ctx, opts = {}) {
   return out;
 }
 
+/**
+ * @param {ResolvedAttr[] | null | undefined} attrs
+ * @returns {string}
+ */
 function formatAttrs(attrs) {
   if (!attrs || !attrs.length) return '';
   return attrs.map((attr) => {
@@ -173,10 +268,20 @@ function formatAttrs(attrs) {
   }).join('');
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function normalizeSlotKey(value) {
   return String(value ?? '').trim().toLowerCase();
 }
 
+/**
+ * @template T
+ * @param {Record<string, T> | null | undefined} slots
+ * @param {string} key
+ * @returns {{ value: T } | null}
+ */
 function findSlotEntry(slots, key) {
   if (!slots) return null;
   if (Object.prototype.hasOwnProperty.call(slots, key)) return { value: slots[key] };
@@ -186,6 +291,11 @@ function findSlotEntry(slots, key) {
   return null;
 }
 
+/**
+ * @param {RenderContext} ctx
+ * @param {string} key
+ * @returns {{ found: true, html: string } | { found: false, html: null }}
+ */
 function resolveSlotContent(ctx, key) {
   const htmlEntry = findSlotEntry(ctx.slotHtml, key);
   if (htmlEntry) return { found: true, html: htmlEntry.value };
@@ -196,6 +306,11 @@ function resolveSlotContent(ctx, key) {
   return { found: false, html: null };
 }
 
+/**
+ * @param {JsxNode} el
+ * @param {RenderContext} ctx
+ * @returns {string | null}
+ */
 function getSlotOverride(el, ctx) {
   const slotAttr = findAttribute(el, 'data-slot');
   if (!slotAttr) return null;
@@ -211,11 +326,22 @@ function getSlotOverride(el, ctx) {
 }
 
 /** With `slotMarkers`, slot content keeps a layout-neutral wrapper so an editor can tell it from the component's fixed parts. */
+/**
+ * @param {string} key
+ * @param {string} html
+ * @param {RenderContext} ctx
+ * @returns {string}
+ */
 function markSlot(key, html, ctx) {
   if (!ctx.slotMarkers || ctx.inSvg) return html;
   return `<div data-slot="${escapeHtml(key)}" style="display: contents;">${html}</div>`;
 }
 
+/**
+ * @param {JsxNode} el
+ * @param {RenderContext} ctx
+ * @returns {string}
+ */
 function renderSlotPlaceholder(el, ctx) {
   const nameAttr = findAttribute(el, 'name');
   const rawName = nameAttr ? resolveAttr(nameAttr, ctx) : 'default';
@@ -225,6 +351,10 @@ function renderSlotPlaceholder(el, ctx) {
   return markSlot(key, renderNodes(el.children || [], ctx, {}), ctx);
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function renderExpressionValue(value) {
   if (value === UNRESOLVED || value === undefined || value === null || typeof value === 'boolean') return '';
   if (isSafeHtmlValue(value)) return value.html;
@@ -233,6 +363,11 @@ function renderExpressionValue(value) {
   return escapeHtml(String(value));
 }
 
+/**
+ * @param {JsxNode} node
+ * @param {RenderContext} ctx
+ * @returns {string}
+ */
 function renderExpressionNode(node, ctx) {
   const raw = String(node.raw ?? '').trim();
   if (!raw) return '';
@@ -249,6 +384,7 @@ function renderExpressionNode(node, ctx) {
       return '';
     }
   }
+  /** @param {any} ast @param {Record<string, unknown>} [extraLocals] @returns {string} */
   const renderJsx = (ast, extraLocals) => renderNodes(ast.children || [], {
     ...ctx,
     locals: { ...(ctx.locals || {}), ...(extraLocals || {}) }
@@ -265,13 +401,24 @@ function renderExpressionNode(node, ctx) {
   return renderExpressionValue(value);
 }
 
+/**
+ * @param {JsxNode} el
+ * @param {string} shaderId
+ * @param {RenderContext} ctx
+ * @param {RenderAttrsOptions} [opts]
+ * @returns {string}
+ */
 function renderShaderElement(el, shaderId, ctx, opts = {}) {
+  /** @type {ResolvedAttr[]} */
   const resolved = [];
   const extra = opts.extraAttrs || [];
   const extraNames = new Set(extra.map((a) => a.name));
   let className = '';
+  /** @type {unknown} */
   let styleValue = null;
+  /** @type {unknown} */
   let id = null;
+  /** @type {ResolvedAttr[]} */
   const passthrough = [];
 
   for (const attr of el.attributes || []) {
@@ -301,10 +448,17 @@ function renderShaderElement(el, shaderId, ctx, opts = {}) {
     }
   }
 
+  /** @param {string} name @returns {unknown} */
   const getProp = (name) => {
     const attr = findAttribute(el, name);
     return attr ? resolveAttr(attr, ctx) : undefined;
   };
+  /**
+   * @template T
+   * @param {unknown} value
+   * @param {T} fallback
+   * @returns {number | T}
+   */
   const numberOr = (value, fallback) => {
     const n = typeof value === 'number' ? value : Number(value);
     return Number.isFinite(n) ? n : fallback;
@@ -340,6 +494,13 @@ function renderShaderElement(el, shaderId, ctx, opts = {}) {
   return `<div${formatAttrs(finalAttrs)}><canvas class="paper-gl-canvas" style="width: 100%; height: 100%; display: block;"></canvas>${childrenHtml}</div>`;
 }
 
+/**
+ * @param {JsxNode} el
+ * @param {NonNullable<ReturnType<typeof lookupComponent>>} def
+ * @param {RenderContext} ctx
+ * @param {RenderAttrsOptions} [opts]
+ * @returns {string}
+ */
 function renderComponentInstance(el, def, ctx, opts = {}) {
   const componentId = String(def.id || def.name || 'component');
   if ((ctx.stack || []).includes(componentId)) {
@@ -349,7 +510,9 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
     throw new Error('Component expansion depth exceeded');
   }
 
+  /** @type {Record<string, unknown>} */
   const props = {};
+  /** @type {Record<string, ParsedRoot>} */
   const slotPropAsts = {};
   for (const attr of el.attributes || []) {
     if (!attr) continue;
@@ -398,14 +561,18 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
   }
 
   const template = getComponentTemplate(def);
+  /** @type {Record<string, unknown>} */
   const defaults = {
     ...template.defaults,
     ...normalizeDefaults(def.defaults),
     ...normalizeDefaults(def.props)
   };
+  /** @type {Record<string, unknown>} */
   const mergedProps = { ...defaults, ...props };
 
+  /** @type {Map<string, JsxNode[]>} */
   const slotNodes = new Map();
+  /** @type {JsxNode[]} */
   const defaultChildren = [];
   for (const child of el.children || []) {
     if (child.type === 'text' && !String(child.value ?? '').trim()) continue;
@@ -415,8 +582,9 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
         const rawSlot = resolveAttr(slotAttr, ctx);
         if (rawSlot !== undefined && rawSlot !== null && String(rawSlot).trim()) {
           const key = normalizeSlotKey(rawSlot);
-          if (!slotNodes.has(key)) slotNodes.set(key, []);
-          slotNodes.get(key).push(child);
+          const keyNodes = slotNodes.get(key);
+          if (keyNodes) keyNodes.push(child);
+          else slotNodes.set(key, [child]);
           continue;
         }
       }
@@ -424,6 +592,7 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
     defaultChildren.push(child);
   }
 
+  /** @type {Record<string, string>} */
   const slotHtml = {};
   if (defaultChildren.length) {
     slotHtml.default = renderNodes(defaultChildren, ctx, { omitSlotAttr: true });
@@ -440,6 +609,7 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
 
   const propsJson = JSON.stringify(mergedProps);
   const ownPropsJson = JSON.stringify(props); // Without the defaults, so a changed default never replaces a prop that was passed
+  /** @type {ResolvedAttr[]} */
   const componentExtra = [
     { name: 'data-component-ref', value: componentId },
     { name: 'data-props', value: propsJson, singleQuote: true },
@@ -452,6 +622,7 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
   const templateComponents = template.ast?.imports && Object.keys(template.ast.imports).length
     ? applyPaperComponentImports(new Map(ctx.components || []), template.ast.imports)
     : ctx.components;
+  /** @type {Record<string, unknown>} */
   const propSlots = {};
   for (const [propName, value] of Object.entries(mergedProps)) {
     propSlots[normalizeSlotKey(propName)] = value;
@@ -469,6 +640,7 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
     inSvg: false,
     lenient: true
   };
+  /** @param {any} ast @param {Record<string, unknown>} [extraLocals] @returns {string} */
   const renderJsxForComponent = (ast, extraLocals) => {
     const innerCtx = {
       ...templateCtx,
@@ -485,7 +657,7 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
   });
   templateCtx.locals = moduleLocals;
 
-  const children = template.ast.children || [];
+  const children = /** @type {JsxNode[]} */ (template.ast.children || []);
   const meaningful = children.filter((node) => !(node.type === 'text' && !String(node.value ?? '').trim()));
 
   if (meaningful.length === 1 && meaningful[0].type === 'element') {
@@ -504,6 +676,12 @@ function renderComponentInstance(el, def, ctx, opts = {}) {
   return `<div data-component-ref="${escapeHtml(componentId)}" data-props='${escapeSingleQuotedAttr(propsJson)}' data-own-props='${escapeSingleQuotedAttr(ownPropsJson)}'>${renderNodes(children, templateCtx, {})}</div>`;
 }
 
+/**
+ * @param {JsxNode} el
+ * @param {RenderContext} ctx
+ * @param {RenderAttrsOptions} [opts]
+ * @returns {string}
+ */
 function renderElementNode(el, ctx, opts = {}) {
   const name = el.name || el.tagName || el.tag || '';
   if (!name) return renderNodes(el.children || [], ctx, opts);
@@ -573,17 +751,30 @@ function renderElementNode(el, ctx, opts = {}) {
   return `<${tagOut}${attrs}>${childrenHtml}</${tagOut}>`;
 }
 
+/**
+ * @param {unknown} node
+ * @param {RenderContext} ctx
+ * @param {RenderAttrsOptions} [opts]
+ * @returns {string}
+ */
 function renderNode(node, ctx, opts = {}) {
   if (!node) return '';
   if (typeof node === 'string') return escapeHtml(node);
-  if (node.type === 'root') return renderNodes(node.children || [], ctx, opts);
-  if (node.type === 'fragment') return renderNodes(node.children || [], ctx, opts);
-  if (node.type === 'text') return escapeHtml(node.value ?? node.text ?? '');
-  if (node.type === 'expression') return renderExpressionNode(node, ctx);
-  if (node.type === 'element') return renderElementNode(node, ctx, opts);
+  const n = /** @type {JsxNode} */ (node);
+  if (n.type === 'root') return renderNodes(/** @type {JsxNode[]} */ (n.children || []), ctx, opts);
+  if (n.type === 'fragment') return renderNodes(/** @type {JsxNode[]} */ (n.children || []), ctx, opts);
+  if (n.type === 'text') return escapeHtml(n.value ?? n.text ?? '');
+  if (n.type === 'expression') return renderExpressionNode(n, ctx);
+  if (n.type === 'element') return renderElementNode(n, ctx, opts);
   return '';
 }
 
+/**
+ * @param {unknown[] | null | undefined} nodes
+ * @param {RenderContext} ctx
+ * @param {RenderAttrsOptions} [opts]
+ * @returns {string}
+ */
 function renderNodes(nodes, ctx, opts = {}) {
   if (!Array.isArray(nodes)) return '';
   let out = '';
@@ -593,15 +784,15 @@ function renderNodes(nodes, ctx, opts = {}) {
 
 /**
  * Convert JSX (or HTML-like JSX) source or a parsed AST into sanitized HTML.
- * @param {string | { type?: string, children?: Array<object>, imports?: object }} input JSX source or a parsed AST from `parseJsxToAst`.
+ * @param {string | { type?: string, children?: Array<object>, imports?: Record<string, unknown> }} input JSX source or a parsed AST from `parseJsxToAst`.
  * @param {{
- *   components?: object|Array|Map,
- *   imports?: object,
- *   props?: object,
- *   locals?: object,
- *   vars?: object,
- *   slotHtml?: object,
- *   propSlots?: object,
+ *   components?: unknown,
+ *   imports?: Record<string, unknown>,
+ *   props?: Record<string, unknown>,
+ *   locals?: Record<string, unknown>,
+ *   vars?: Record<string, unknown>,
+ *   slotHtml?: Record<string, string>,
+ *   propSlots?: Record<string, unknown>,
  *   slotMarkers?: boolean
  * }} [options]
  * @returns {string}
@@ -612,6 +803,7 @@ export function jsxToSafeHtml(input, options = {}) {
   const components = normalizeComponentsCollection(options.components);
   const imports = { ...(options.imports && typeof options.imports === 'object' ? options.imports : {}), ...(ast.imports && typeof ast.imports === 'object' ? ast.imports : {}) };
   if (Object.keys(imports).length) applyPaperComponentImports(components, imports);
+  /** @type {RenderContext} */
   const ctx = {
     components,
     props: options.props && typeof options.props === 'object' ? options.props : {},

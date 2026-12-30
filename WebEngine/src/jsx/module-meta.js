@@ -18,6 +18,51 @@ import {
   extractTopLevelReturnInfo
 } from './scan.js';
 
+/**
+ * @typedef {{ name: string, kind: 'expression' | 'function', expression: string, params?: string[] }} ComponentDeclaration
+ * @typedef {{ name: string, hasDefault: boolean, defaultValue: unknown }} PropDef
+ * @typedef {{
+ *   type: string | null,
+ *   options: Array<string | number | boolean>,
+ *   control: string | null,
+ *   min: number | null,
+ *   max: number | null,
+ *   step: number | null,
+ *   description: string,
+ *   hasDefault: boolean,
+ *   defaultValue: unknown
+ * }} PropEntry
+ * @typedef {PropEntry & { name: string }} DocEntry
+ * @typedef {{
+ *   type: string,
+ *   defaultValue: unknown,
+ *   control: string | null,
+ *   options: Array<string | number | boolean>,
+ *   min: number | null,
+ *   max: number | null,
+ *   step: number | null,
+ *   description: string
+ * }} PropMeta
+ * @typedef {{ type?: string, options?: Array<string | number | boolean> }} TypeDescriptor
+ * @typedef {{
+ *   name: string,
+ *   props: string[],
+ *   propNames: string[],
+ *   defaults: Record<string, unknown>,
+ *   propDefs: PropDef[],
+ *   propMeta: Record<string, PropMeta>,
+ *   declarations: ComponentDeclaration[],
+ *   slots: string[],
+ *   jsx: string,
+ *   source: string
+ * }} ComponentModule
+ */
+
+/**
+ * @param {string} src
+ * @param {number} start
+ * @returns {string}
+ */
 function readLocalStatement(src, start) {
   let brace = 0;
   let paren = 0;
@@ -65,6 +110,10 @@ function readLocalStatement(src, start) {
   return src.slice(start);
 }
 
+/**
+ * @param {string} text
+ * @returns {number}
+ */
 function findAssignmentIndex(text) {
   let brace = 0;
   let paren = 0;
@@ -90,7 +139,12 @@ function findAssignmentIndex(text) {
   return -1;
 }
 
+/**
+ * @param {string | null | undefined} [prelude]
+ * @returns {ComponentDeclaration[]}
+ */
 function parseLocalDeclarations(prelude) {
+  /** @type {ComponentDeclaration[]} */
   const declarations = [];
   const src = String(prelude ?? '');
   let i = 0;
@@ -166,6 +220,10 @@ function parseLocalDeclarations(prelude) {
   return declarations;
 }
 
+/**
+ * @param {string | null | undefined} [paramText]
+ * @returns {string | null}
+ */
 function extractParamTypeText(paramText) {
   const params = String(paramText ?? '').trim();
   if (!params) return null;
@@ -189,11 +247,16 @@ function extractParamTypeText(paramText) {
   return typeText || null;
 }
 
+/**
+ * @param {string | null | undefined} [typeText]
+ * @returns {TypeDescriptor}
+ */
 function parseTypeDescriptor(typeText) {
   const raw = String(typeText ?? '').trim();
   if (!raw) return {};
   const parts = splitTopLevel(raw, '|').map((part) => part.trim()).filter(Boolean);
   if (parts.length > 1) {
+    /** @type {Array<string | number | boolean>} */
     const literals = [];
     let allLiterals = true;
     for (const part of parts) {
@@ -235,6 +298,10 @@ function parseTypeDescriptor(typeText) {
   return { type: text.slice(0, 40) };
 }
 
+/**
+ * @param {string | null | undefined} [text]
+ * @returns {string}
+ */
 function stripOuterComments(text) {
   let out = String(text ?? '').trim();
   let changed = true;
@@ -253,7 +320,12 @@ function stripOuterComments(text) {
   return out;
 }
 
+/**
+ * @param {string} inner
+ * @returns {string[]}
+ */
 function splitTypeMembers(inner) {
+  /** @type {string[]} */
   const parts = [];
   let start = 0;
   let brace = 0;
@@ -306,11 +378,16 @@ function splitTypeMembers(inner) {
   return parts;
 }
 
+/**
+ * @param {string | null | undefined} [typeText]
+ * @returns {Array<{ name: string } & TypeDescriptor>}
+ */
 function parseInlineTypeFields(typeText) {
   const text = String(typeText ?? '').trim();
   if (!text.startsWith('{')) return [];
   const close = findMatchingDelimiter(text, 0, '{', '}');
   const inner = close === -1 ? text.slice(1) : text.slice(1, close);
+  /** @type {Array<{ name: string } & TypeDescriptor>} */
   const fields = [];
   for (const rawPart of splitTypeMembers(inner)) {
     let part = stripOuterComments(rawPart);
@@ -327,9 +404,16 @@ function parseInlineTypeFields(typeText) {
   return fields;
 }
 
+/**
+ * @param {string | null | undefined} [paramText]
+ * @param {string | null | undefined} [bodyText]
+ * @returns {{ propDefs: PropDef[], defaults: Record<string, unknown> }}
+ */
 function parseDestructuredProps(paramText, bodyText) {
+  /** @type {PropDef[]} */
   const propDefs = [];
   const seen = new Set();
+  /** @param {string} name @param {boolean} hasDefault @param {unknown} defaultValue */
   const pushDef = (name, hasDefault, defaultValue) => {
     if (!name || seen.has(name)) return;
     seen.add(name);
@@ -353,6 +437,7 @@ function parseDestructuredProps(paramText, bodyText) {
       }
       if (!/^[A-Za-z_$][\w$]*$/.test(left)) continue;
       const hasDefault = defaultRaw !== null;
+      /** @type {unknown} */
       let defaultValue;
       if (hasDefault) {
         const evaluated = evaluateStatic(defaultRaw, {});
@@ -364,6 +449,7 @@ function parseDestructuredProps(paramText, bodyText) {
   // `props.foo` / `props['foo']` references (useful when the function takes `props`)
   const body = String(bodyText ?? '');
   const dotRe = /\bprops\.([A-Za-z_$][\w$]*)/g;
+  /** @type {RegExpExecArray | null} */
   let m;
   while ((m = dotRe.exec(body))) {
     if (!seen.has(m[1])) pushDef(m[1], false, undefined);
@@ -372,6 +458,7 @@ function parseDestructuredProps(paramText, bodyText) {
   while ((m = bracketRe.exec(body))) {
     if (!seen.has(m[2])) pushDef(m[2], false, undefined);
   }
+  /** @type {Record<string, unknown>} */
   const defaults = {};
   for (const def of propDefs) {
     if (def.hasDefault) defaults[def.name] = def.defaultValue;
@@ -379,8 +466,14 @@ function parseDestructuredProps(paramText, bodyText) {
   return { propDefs, defaults };
 }
 
+/**
+ * @param {string | null | undefined} [jsx]
+ * @returns {string[]}
+ */
 function extractSlotsFromJsxSource(jsx) {
+  /** @type {string[]} */
   const found = [];
+  /** @param {string | null | undefined} name */
   const add = (name) => {
     const s = String(name ?? '').trim();
     if (!s || s === 'true' || found.includes(s)) return;
@@ -399,6 +492,10 @@ function extractSlotsFromJsxSource(jsx) {
 
 /* ── JSDoc prop metadata ── */
 
+/**
+ * @param {unknown} value
+ * @returns {string | null}
+ */
 function normalizeControlValue(value) {
   const raw = String(value ?? '').trim().replace(/^[{["'<]+|[{["'>]+$/g, '').toLowerCase();
   if (!raw) return null;
@@ -408,14 +505,20 @@ function normalizeControlValue(value) {
   return raw;
 }
 
+/**
+ * @param {string | null | undefined} [text]
+ * @returns {string[]}
+ */
 function parseOptionValues(text) {
   let s = String(text ?? '').trim();
   if (!s) return [];
   if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
     s = s.slice(1, -1).trim();
   }
+  /** @type {string[]} */
   const tokens = [];
   let current = '';
+  /** @type {string | null} */
   let quote = null;
   for (let i = 0; i < s.length; i += 1) {
     const ch = s[i];
@@ -437,16 +540,23 @@ function parseOptionValues(text) {
   return tokens;
 }
 
+/**
+ * @param {string | null | undefined} [text]
+ * @returns {{ description: string, tags: Array<{ tag: string, value: string }> }}
+ */
 function splitInlineJSDocTags(text) {
   const input = String(text ?? '');
   const tagRe = /(?:^|\s)@(control|option|min|max|step)\b/g;
+  /** @type {Array<{ tag: string, start: number, end: number }>} */
   const matches = [];
+  /** @type {RegExpExecArray | null} */
   let match;
   while ((match = tagRe.exec(input))) {
     matches.push({ tag: match[1], start: match.index, end: match.index + match[0].length });
   }
   if (!matches.length) return { description: input.trim().replace(/^-\s*/, ''), tags: [] };
   const description = input.slice(0, matches[0].start).trim().replace(/^-\s*/, '');
+  /** @type {Array<{ tag: string, value: string }>} */
   const tags = [];
   for (let idx = 0; idx < matches.length; idx += 1) {
     const start = matches[idx].end;
@@ -456,6 +566,12 @@ function splitInlineJSDocTags(text) {
   return { description, tags };
 }
 
+/**
+ * @param {PropEntry} entry
+ * @param {string} tag
+ * @param {unknown} [value]
+ * @returns {void}
+ */
 function applyJSDocTag(entry, tag, value) {
   const rawValue = String(value ?? '').trim();
   if (tag === 'control') {
@@ -475,12 +591,21 @@ function applyJSDocTag(entry, tag, value) {
   }
 }
 
+/**
+ * @param {PropEntry} entry
+ * @param {string} line
+ * @returns {void}
+ */
 function applyJSDocTagLine(entry, line) {
   const m = /^@(control|option|min|max|step)\b\s*([\s\S]*)$/.exec(line);
   if (!m) return;
   applyJSDocTag(entry, m[1], m[2].trim());
 }
 
+/**
+ * @param {string} line
+ * @returns {DocEntry | null}
+ */
 function parseJSDocParamLine(line) {
   let rest = line.replace(/^@(?:param|prop|property)\s+/, '');
   let typeText = null;
@@ -528,6 +653,7 @@ function parseJSDocParamLine(line) {
   name = name.replace(/^\[|\]$/g, '').trim();
   if (!/^[A-Za-z_$][\w$]*$/.test(name)) return null;
 
+  /** @type {DocEntry} */
   const entry = {
     name,
     type: null,
@@ -556,9 +682,15 @@ function parseJSDocParamLine(line) {
   return entry;
 }
 
+/**
+ * @param {string} source
+ * @returns {DocEntry[]}
+ */
 function parseJSDocPropEntries(source) {
+  /** @type {DocEntry[]} */
   const entries = [];
   const re = /\/\*\*([\s\S]*?)\*\//g;
+  /** @type {RegExpExecArray | null} */
   let match;
   while ((match = re.exec(source))) {
     const afterPos = match.index + match[0].length;
@@ -568,6 +700,7 @@ function parseJSDocPropEntries(source) {
       .filter(Boolean);
     const hasParam = lines.some((line) => /^@(?:param|prop|property)\b/.test(line));
     if (hasParam) {
+      /** @type {DocEntry | null} */
       let current = null;
       for (const line of lines) {
         if (/^@(?:param|prop|property)\b/.test(line)) {
@@ -587,11 +720,13 @@ function parseJSDocPropEntries(source) {
       continue;
     }
     if (!lines.some((line) => /^@(?:control|option|min|max|step)\b/.test(line))) continue;
+    /** @type {string | null} */
     let name = null;
     const rest = source.slice(afterPos);
     const nm = /^\s*(?:\.\.\.)?([A-Za-z_$][\w$]*)/.exec(rest);
     if (nm && !/^(?:function|export|const|let|var|default|return|class|interface|type)$/.test(nm[1])) name = nm[1];
     if (!name) continue;
+    /** @type {DocEntry} */
     const entry = {
       name,
       type: null,
@@ -615,8 +750,16 @@ function parseJSDocPropEntries(source) {
   return entries;
 }
 
+/**
+ * @param {string} originalSource
+ * @param {string} paramText
+ * @param {PropDef[]} propDefs
+ * @returns {Record<string, PropMeta>}
+ */
 function buildPropMeta(originalSource, paramText, propDefs) {
+  /** @type {Map<string, PropEntry>} */
   const entries = new Map();
+  /** @param {string} name @returns {PropEntry} */
   const ensure = (name) => {
     if (!entries.has(name)) {
       entries.set(name, {
@@ -631,7 +774,7 @@ function buildPropMeta(originalSource, paramText, propDefs) {
         description: ''
       });
     }
-    return entries.get(name);
+    return /** @type {PropEntry} */ (entries.get(name));
   };
   for (const def of propDefs) {
     const entry = ensure(def.name);
@@ -653,7 +796,9 @@ function buildPropMeta(originalSource, paramText, propDefs) {
     if (docEntry.type) entry.type = docEntry.type;
     if (docEntry.options.length) entry.options = [...new Set([...entry.options, ...docEntry.options])];
     if (docEntry.control) entry.control = docEntry.control;
-    for (const key of ['min', 'max', 'step']) {
+    /** @type {Array<'min' | 'max' | 'step'>} */
+    const numericKeys = ['min', 'max', 'step'];
+    for (const key of numericKeys) {
       if (docEntry[key] != null) entry[key] = docEntry[key];
     }
     if (docEntry.description) entry.description = docEntry.description;
@@ -678,6 +823,7 @@ function buildPropMeta(originalSource, paramText, propDefs) {
     }
   }
 
+  /** @type {Record<string, PropMeta>} */
   const propMeta = {};
   for (const [name, entry] of entries) {
     let type = entry.type;
@@ -726,6 +872,10 @@ function buildPropMeta(originalSource, paramText, propDefs) {
  *
  * Never executes source. Throws JsxParseError / Error on unreadable modules.
  */
+/**
+ * @param {string} jsxSource
+ * @returns {ComponentModule}
+ */
 export function parseJsxComponentModule(jsxSource) {
   const original = String(jsxSource ?? '');
   const source = original
@@ -735,6 +885,7 @@ export function parseJsxComponentModule(jsxSource) {
     .trim();
   if (!source) throw new Error('Component source is empty.');
 
+  /** @type {string | null} */
   let name = null;
   let paramOpen = -1;
 
@@ -768,6 +919,7 @@ export function parseJsxComponentModule(jsxSource) {
 
   let jsx = '';
   let bodyForPropScan = '';
+  /** @type {ComponentDeclaration[]} */
   let declarations = [];
 
   if (source.startsWith('=>', afterParams)) {
