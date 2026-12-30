@@ -56,6 +56,7 @@ export function normalizeComponent(input, existing = null, saved = false) {
     || slugifyComponentName(name);
   if (!saved) checkId(id, 'component');
 
+  /** @type {Record<string, any>} */
   const props = {};
   if (existing) {
     Object.assign(props, normalizeComponentProps(existing.props || {}));
@@ -95,6 +96,7 @@ export function normalizeComponent(input, existing = null, saved = false) {
     declarations = cloneJson(input.declarations) || [];
   }
 
+  /** @type {ComponentRecord} */
   const comp = { id, name: String(name), jsx: jsxBody, props, slots, link };
   if (Object.keys(propMeta).length) comp.propMeta = propMeta;
   if (declarations.length) comp.declarations = declarations;

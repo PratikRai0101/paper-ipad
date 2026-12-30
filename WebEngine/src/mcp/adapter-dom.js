@@ -18,10 +18,12 @@ export const READ_ONLY = new Set([
 ]);
 export const PAGE_TOOLS = new Set(['create_page', 'update_pages', 'arrange_pages']);
 export const TOKEN_TOOLS = new Set(['create_tokens', 'set_tokens']);
+/** @type {Record<string, string>} */
 export const TOKEN_PROPERTY = {
   color: 'color', radius: 'border-radius', borderRadius: 'border-radius', spacing: 'padding', space: 'padding', fontSize: 'font-size', letterSpacing: 'letter-spacing',
   lineHeight: 'line-height', fontWeight: 'font-weight', fontFamily: 'font-family', shadow: 'box-shadow', boxShadow: 'box-shadow', opacity: 'opacity'
 };
+/** @type {Record<string, string[]>} */
 export const TEXT_EXPORTS = { html: ['html', 'text/html'], jsx: ['jsx', 'text/jsx'], tailwind: ['jsx', 'text/jsx'], css: ['css', 'text/css'], svg: ['svg', 'image/svg+xml'] };
 export const MAX_LISTED = 600;
 export const SYSTEM_FONTS = [
@@ -41,6 +43,7 @@ export const GOOGLE_FONTS = [
 export const GOOGLE_FONT_MAP = new Map(GOOGLE_FONTS.map((name) => [name.toLowerCase(), name]));
 export const LOADED_GOOGLE_FONTS = new Set();
 
+/** @param {unknown} val @returns {number} */
 export function parsePxNumber(val) {
   if (typeof val === 'number' && Number.isFinite(val)) return val;
   if (typeof val === 'string') {
@@ -79,6 +82,7 @@ export const SHORTHAND_EXPANSIONS = new Map(/** @type {Array<[string, string[]]>
   ['place-content', ['place-content', 'align-content', 'justify-content']]
 ]));
 
+/** @param {unknown} prop @returns {string[]} */
 export function expandShorthandProperties(prop) {
   const raw = String(prop ?? '').trim();
   if (!raw) return [];
@@ -87,6 +91,7 @@ export function expandShorthandProperties(prop) {
   return SHORTHAND_EXPANSIONS.get(lower) || [lower];
 }
 
+/** @param {unknown} rawProp @param {unknown} candidate @returns {boolean} */
 export function shorthandCovers(rawProp, candidate) {
   const raw = String(rawProp ?? '');
   const cand = String(candidate ?? '');
@@ -101,7 +106,12 @@ export function shorthandCovers(rawProp, candidate) {
   return false;
 }
 
+/**
+ * @param {HTMLElement} el
+ * @returns {Record<string, string>}
+ */
 export function authoredStyleMap(el) {
+  /** @type {Record<string, string>} */
   const map = {};
   const raw = (typeof el.getAttribute === 'function' ? el.getAttribute('style') : '') || el.style?.cssText || '';
   for (const decl of splitTopLevel(raw, ';')) {
@@ -115,6 +125,10 @@ export function authoredStyleMap(el) {
   return map;
 }
 
+/**
+ * @param {Element} el
+ * @returns {void}
+ */
 export function cleanRichTextStyle(el) {
   const raw = el.getAttribute('style');
   if (raw == null) return;
@@ -123,28 +137,42 @@ export function cleanRichTextStyle(el) {
   else el.removeAttribute('style');
 }
 
+/**
+ * @param {DocumentFragment} fragment
+ * @returns {void}
+ */
 export function cleanRichTextFragment(fragment) {
+  /** @param {Node} parent @returns {void} */
   const cleanChildren = (parent) => {
     for (const child of [...parent.childNodes]) {
       if (child.nodeType === 8) { child.remove(); continue; }
       if (child.nodeType !== 1) continue;
-      const tag = child.tagName.toLowerCase();
+      const el = /** @type {Element} */ (child);
+      const tag = el.tagName.toLowerCase();
       if (!RICH_TEXT_TAGS.has(tag)) {
-        if (RICH_TEXT_DROP.has(tag)) { child.remove(); continue; }
-        cleanChildren(child);
-        child.replaceWith(...[...child.childNodes]);
+        if (RICH_TEXT_DROP.has(tag)) { el.remove(); continue; }
+        cleanChildren(el);
+        el.replaceWith(...[...el.childNodes]);
         continue;
       }
-      cleanRichTextStyle(child);
-      cleanChildren(child);
+      cleanRichTextStyle(el);
+      cleanChildren(el);
     }
   };
   cleanChildren(fragment);
 }
 
-/** CSS variables the app draws itself with. A project's tokens may not replace them. */
+/**
+ * CSS variables the app draws itself with. A project's tokens may not replace them.
+ * @param {string} cssVar
+ * @returns {boolean}
+ */
 export const isAppVariable = (cssVar) => /^--(?:(?:c|paper)-|font-(?:sans|display|serif|mono)$)/.test(cssVar);
 
+/**
+ * @param {{ name: string, cssVar: string, type: string, value: unknown }} token
+ * @returns {string | null}
+ */
 export function tokenProblem({ name, cssVar, type, value }) {
   if (isAppVariable(cssVar)) return `"${cssVar}" is a variable the app itself uses. Choose another cssVar.`;
   const text = typeof value === 'string' ? value : value == null ? '' : String(value);
@@ -160,19 +188,34 @@ export function tokenProblem({ name, cssVar, type, value }) {
   return null;
 }
 
+/** @param {unknown} value @returns {boolean} */
 export const finite = (value) => value != null && value !== '' && Number.isFinite(Number(value));
+/** @param {unknown} value @returns {string} */
 export const px = (value) => `${Math.round(Number(value) * 100) / 100}px`;
+/** @param {Element} el @returns {boolean} */
 export const isArtboard = (el) => el.classList.contains('paper-artboard');
-export const layers = (el) => [...el.children].filter(isLayer);
+/** @param {Element} el @returns {HTMLElement[]} */
+export const layers = (el) => /** @type {HTMLElement[]} */ ([...el.children].filter(isLayer));
+/** @param {unknown} text @returns {string} */
 export const fileName = (text) => String(text || 'layer').replace(/[^\w .-]+/g, '-').trim().slice(0, 60) || 'layer';
 
-/** The part of a region that lies on a layer of this size */
+/**
+ * The part of a region that lies on a layer of this size
+ * @param {{ x: number, y: number, width: number, height: number }} region
+ * @param {{ width: number, height: number }} layer
+ * @returns {{ x: number, y: number, width: number, height: number }}
+ */
 export function regionInside({ x, y, width, height }, layer) {
   const inside = { x, y, width: Math.min(width, layer.width - x), height: Math.min(height, layer.height - y) };
   if (inside.width <= 0 || inside.height <= 0) throw new Error(`That region is outside the node, which is ${layer.width} × ${layer.height} px.`);
   return inside;
 }
 
+/**
+ * @param {{ svg: string, width: number, height: number }} drawing
+ * @param {{ x: number, y: number, width: number, height: number } | null | undefined} region
+ * @returns {{ svg: string, width: number, height: number }}
+ */
 export function cropSvg(drawing, region) {
   if (!region) return drawing;
   const { x, y, width, height } = region;

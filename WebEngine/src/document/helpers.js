@@ -30,17 +30,30 @@ export const isPlainObject = (value) =>
 
 export const RESERVED_IDS = new Set(['__proto__', 'constructor', 'prototype']);
 
-/** Ids become object keys in a saved project, where these names already mean something */
+/**
+ * Ids become object keys in a saved project, where these names already mean something
+ * @param {unknown} id
+ * @returns {boolean}
+ */
 export const isReservedId = (id) => typeof id === 'string' && RESERVED_IDS.has(id.trim());
 
+/**
+ * @param {string} id
+ * @param {string} kind
+ * @returns {string}
+ */
 export function checkId(id, kind) {
   if (isReservedId(id)) throw new Error(`"${id.trim()}" is a reserved name and can't be used as a ${kind} id.`);
   return id;
 }
 
+/**
+ * @param {unknown} type
+ * @returns {string}
+ */
 export function groupForType(type) {
   const key = String(type ?? '').trim();
-  if (Object.prototype.hasOwnProperty.call(TOKEN_TYPE_GROUPS, key)) return TOKEN_TYPE_GROUPS[key];
+  if (Object.prototype.hasOwnProperty.call(TOKEN_TYPE_GROUPS, key)) return TOKEN_TYPE_GROUPS[/** @type {keyof typeof TOKEN_TYPE_GROUPS} */ (key)];
   const lower = key.toLowerCase();
   for (const [k, group] of Object.entries(TOKEN_TYPE_GROUPS)) {
     if (k.toLowerCase() === lower) return group;
@@ -49,6 +62,10 @@ export function groupForType(type) {
   return key[0].toUpperCase() + key.slice(1);
 }
 
+/**
+ * @param {unknown} name
+ * @returns {string}
+ */
 export function tokenCssVarFromName(name) {
   const raw = String(name ?? '').trim();
   const body = raw.startsWith('--') ? raw.slice(2) : raw;
@@ -59,6 +76,10 @@ export function tokenCssVarFromName(name) {
   return `--${slug || 'token'}`;
 }
 
+/**
+ * @param {unknown} author
+ * @returns {string}
+ */
 export function slugifyUserId(author) {
   const slug = String(author ?? '')
     .trim()
@@ -79,6 +100,10 @@ export function authorUserIdFor(author, explicit) {
   return name === 'You' ? 'user-local' : slugifyUserId(name);
 }
 
+/**
+ * @param {unknown} value
+ * @returns {{ aliasOf: string } | null}
+ */
 export function inferAliasFromValue(value) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
@@ -90,10 +115,20 @@ export function inferAliasFromValue(value) {
   return null;
 }
 
-/** Whether a stored value may be written into a stylesheet. An unresolved alias has none yet, which is harmless. */
+/**
+ * Whether a stored value may be written into a stylesheet. An unresolved alias has none yet, which is harmless.
+ * @param {unknown} value
+ * @returns {boolean}
+ */
 export const isSafeTokenValue = (value) => !String(value ?? '').trim() || tokenSafetyProblem(String(value)) === null;
 
-/** Every value must be safe to put in a stylesheet. Derived expressions (color-mix/calc/min/max/clamp) must also be well formed. */
+/**
+ * Every value must be safe to put in a stylesheet. Derived expressions (color-mix/calc/min/max/clamp) must also be well formed.
+ * @param {unknown} type
+ * @param {unknown} value
+ * @param {string} name
+ * @returns {void}
+ */
 export function checkTokenValue(type, value, name) {
   const trimmed = String(value ?? '').trim();
   if (!trimmed) return;
@@ -105,17 +140,31 @@ export function checkTokenValue(type, value, name) {
   if (problem) throw new Error(`Invalid token expression for "${name}": ${problem}`);
 }
 
+/**
+ * @param {unknown} value
+ * @returns {any}
+ */
 export function cloneJson(value) {
   if (value === undefined) return null;
   try { return JSON.parse(JSON.stringify(value)); } catch { return null; }
 }
 
+/**
+ * @param {unknown} value
+ * @returns {Record<string, any>}
+ */
 export function clonePlain(value) {
   if (!isPlainObject(value)) return {};
   return JSON.parse(JSON.stringify(value));
 }
 
+/**
+ * @param {Record<string, any> | null | undefined} base
+ * @param {Record<string, any>} patch
+ * @returns {Record<string, any>}
+ */
 export function mergePatch(base, patch) {
+  /** @type {Record<string, any>} */
   const out = { ...(base || {}) };
   for (const [key, value] of Object.entries(patch)) {
     if (isPlainObject(value) && isPlainObject(out[key])) out[key] = mergePatch(out[key], value);
@@ -124,7 +173,12 @@ export function mergePatch(base, patch) {
   return out;
 }
 
+/**
+ * @param {import('./components.js').ComponentRecord} comp
+ * @returns {import('./components.js').ComponentRecord}
+ */
 export function cloneComponent(comp) {
+  /** @type {import('./components.js').ComponentRecord} */
   const out = {
     id: comp.id,
     name: comp.name,
@@ -138,14 +192,19 @@ export function cloneComponent(comp) {
   return out;
 }
 
+/**
+ * @param {Record<string, any>} msg
+ * @returns {import('./comments.js').CommentMessage}
+ */
 export function cloneMessage(msg) {
-  const out = {
+  /** @type {import('./comments.js').CommentMessage} */
+  const out = /** @type {any} */ ({
     id: msg.id,
     author: msg.author,
     authorUserId: msg.authorUserId || authorUserIdFor(msg.author),
     text: msg.text,
     createdAt: msg.createdAt
-  };
+  });
   if (Array.isArray(msg.reactions)) out.reactions = cloneJson(msg.reactions) || [];
   else out.reactions = [];
   if (Array.isArray(msg.attachments)) out.attachments = cloneJson(msg.attachments) || [];
@@ -153,6 +212,10 @@ export function cloneMessage(msg) {
   return out;
 }
 
+/**
+ * @param {import('./comments.js').CommentThread} thread
+ * @returns {import('./comments.js').CommentThread}
+ */
 export function cloneThread(thread) {
   return {
     id: thread.id,
@@ -169,6 +232,10 @@ export function cloneThread(thread) {
   };
 }
 
+/**
+ * @param {unknown} name
+ * @returns {string}
+ */
 export function slugifyComponentName(name) {
   const slug = String(name ?? '')
     .trim()
@@ -179,7 +246,12 @@ export function slugifyComponentName(name) {
   return isReservedId(slug) ? `${slug}-component` : slug;
 }
 
+/**
+ * @param {unknown} raw
+ * @returns {Record<string, any>}
+ */
 export function normalizeComponentProps(raw) {
+  /** @type {Record<string, any>} */
   const out = {};
   if (Array.isArray(raw)) {
     for (const item of raw) {
@@ -203,8 +275,14 @@ export function normalizeComponentProps(raw) {
   return out;
 }
 
+/**
+ * @param {unknown} raw
+ * @returns {string[]}
+ */
 export function normalizeSlotsInput(raw) {
+  /** @type {string[]} */
   const out = [];
+  /** @param {unknown} name */
   const add = (name) => {
     const s = String(name ?? '').trim();
     if (!s || s === 'true' || out.includes(s)) return;
@@ -223,13 +301,20 @@ export function normalizeSlotsInput(raw) {
   return out;
 }
 
+/**
+ * @param {unknown} jsx
+ * @returns {string[]}
+ */
 export function extractSlotsFromJsx(jsx) {
+  /** @type {string[]} */
   const found = [];
+  /** @param {unknown} name */
   const add = (name) => {
     const s = String(name ?? '').trim();
     if (!s || s === 'true' || found.includes(s)) return;
     found.push(s);
   };
+  /** @param {any} node */
   const visit = (node) => {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'element') {
@@ -253,6 +338,10 @@ export function extractSlotsFromJsx(jsx) {
   return found;
 }
 
+/**
+ * @param {unknown} pattern
+ * @returns {RegExp | null}
+ */
 export function buildNameMatcher(pattern) {
   if (pattern == null || pattern === '') return null;
   if (pattern instanceof RegExp) return pattern;

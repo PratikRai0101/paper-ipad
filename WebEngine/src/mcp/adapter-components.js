@@ -49,7 +49,8 @@ export function collectInstances(adapter) {
  * @returns {boolean}
  */
 export function writeJsxComponent(adapter, comp) {
-  drawInstance(adapter.app.scene, adapter.document, adapter.document.getComponent(comp.id), {}); // Throws now rather than on first use
+  const target = /** @type {import('../document/components.js').ComponentRecord} */ (adapter.document.getComponent(comp.id));
+  drawInstance(adapter.app.scene, adapter.document, target, {}); // Throws now rather than on first use
   for (const { id, props } of adapter.redraws || []) {
     const { el } = find(adapter, id);
     touch(adapter, redrawInstance(adapter.app.scene, adapter.document, el, /** @type {any} */ (props)));
@@ -75,7 +76,7 @@ function updatePropsOne(adapter, nodeId, props, resetProps = []) {
       if (!isShader) { merged[key] = null; continue; }
       if (key === 'tintHex' || key === 'tint' || key === 'color') merged.tintHex = 'default';
       else if (key === 'type' || key === 'shader' || key === 'componentName') merged.type = 'fluted-glass';
-      else if (['angle', 'tilt', 'speed', 'intensity', 'scale'].includes(key)) merged[key] = /** @type {Record<string, any>} */ (shaderDefaults(el.dataset.shader))[key];
+      else if (['angle', 'tilt', 'speed', 'intensity', 'scale'].includes(key)) merged[key] = /** @type {Record<string, any>} */ (shaderDefaults(/** @type {string} */ (el.dataset.shader)))[key];
       else merged[key] = null;
     }
   }
@@ -249,12 +250,12 @@ export function resetInstance(adapter, instance) {
 export function insertInstance(adapter, componentId, options = {}) {
   const { x, y } = options;
   const doc = adapter.document;
-  const comp = doc.getComponent(componentId);
+  const comp = /** @type {import('../document/components.js').ComponentRecord} */ (doc.getComponent(componentId));
   const el = /** @type {HTMLElement} */ (drawInstance(adapter.app.scene, doc, comp, {}));
   const holder = document.createElement('div');
   holder.append(el);
   ensureIds(holder, { label: true });
-  asArtboard(el, { name: comp.name, x, y });
+  asArtboard(el, { name: comp.name, x: /** @type {number} */ (x), y: /** @type {number} */ (y) });
   return el;
 }
 
@@ -272,7 +273,7 @@ export function componentFrom(adapter, el) {
   for (let n = 2; doc.getComponent(name); n += 1) name = `${base}${n}`;
   /** @type {Record<string, any>} */
   const props = {};
-  const jsx = layerToJsx(el, { doc, scene: adapter.app.scene, template: true, props });
+  const jsx = layerToJsx(el, { doc: /** @type {any} */ (doc), scene: adapter.app.scene, template: true, props });
   const comp = doc.upsertComponent({ name, jsx, props });
   const fresh = /** @type {HTMLElement} */ (drawInstance(adapter.app.scene, doc, comp, {}));
   fresh.dataset.nodeId = el.dataset.nodeId;

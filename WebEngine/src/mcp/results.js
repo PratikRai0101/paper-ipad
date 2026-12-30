@@ -5,6 +5,7 @@
 import { isPlainObject } from './validate.js';
 
 /** @typedef {import('./types.js').McpToolResult} McpToolResult */
+/** @typedef {import('../document/pages.js').Page} Page */
 
 /** @param {any} value @returns {McpToolResult} */
 export function okResult(value) {
@@ -54,6 +55,7 @@ export function imageResult(result) {
   };
 }
 
+/** @param {any} result @returns {string | null} */
 export function getFailure(result) {
   if (result && typeof result === 'object' && result.ok === false) {
     return String(result.error || result.message || 'Operation failed.');
@@ -61,14 +63,21 @@ export function getFailure(result) {
   return null;
 }
 
+/** @param {any} result @returns {string | null} */
 export function mutationFailure(result) {
   return result === false || result === null ? 'Operation failed.' : getFailure(result);
 }
 
+/** @param {unknown} value @returns {boolean} */
 export function nonEmptyString(value) {
   return typeof value === 'string' && value.trim() !== '';
 }
 
+/**
+ * @param {any} adapter
+ * @param {string[]} names
+ * @returns {{ fn: (...args: any[]) => any, thisArg: any, name: string } | null}
+ */
 export function getHook(adapter, names) {
   if (!adapter) return null;
   for (const name of names) {
@@ -77,6 +86,12 @@ export function getHook(adapter, names) {
   return null;
 }
 
+/**
+ * @param {{ fn: (...args: any[]) => any, thisArg: any, name: string }} hook
+ * @param {any} args
+ * @param {any} [sessionId]
+ * @returns {any}
+ */
 export function invokeHook(hook, args, sessionId) {
   const result = hook.fn.call(hook.thisArg, args, sessionId);
   if (result && typeof result.then === 'function') {
@@ -85,6 +100,7 @@ export function invokeHook(hook, args, sessionId) {
   return result;
 }
 
+/** @param {Page} page @returns {Record<string, any>} */
 export function pageSummary(page) {
   return {
     id: page.id,
@@ -95,8 +111,17 @@ export function pageSummary(page) {
   };
 }
 
+/**
+ * @param {string[]} ids
+ * @returns {string[]}
+ */
 export const uniqueIds = (ids) => [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
 
+/**
+ * @param {unknown} pattern
+ * @param {unknown} value
+ * @returns {boolean}
+ */
 export function wildcardMatch(pattern, value) {
   const source = String(pattern).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*+/g, '[\\s\\S]*');
   return new RegExp(`^${source}$`, 'i').test(String(value ?? ''));

@@ -153,27 +153,45 @@ export class PaperDocument {
    */
   createPage(options = {}) { return createPage(this, options); }
 
+  /** @param {unknown} pageId @returns {Page | null} */
   getPage(pageId) { return getPage(this, pageId); }
 
-  /** Edits a page's HTML without changing activePageId (works for inactive pages). */
+  /**
+   * Edits a page's HTML without changing activePageId (works for inactive pages).
+   * @param {unknown} pageId
+   * @param {unknown} html
+   * @returns {Page | null}
+   */
   setPageHtml(pageId, html) { return setPageHtml(this, pageId, html); }
 
+  /** @param {unknown} updates @returns {Page[]} */
   updatePages(updates) { return updatePages(this, updates); }
 
+  /** @param {any} [options] @returns {Page[]} */
   arrangePages(options = {}) { return arrangePages(this, options); }
 
   /* ───────────────────────────── tokens ───────────────────────────── */
 
+  /** @param {string} base @param {TokenRecord | null} [exclude] @returns {string} */
   _uniqueCssVar(base, exclude = null) { return uniqueCssVar(this, base, exclude); }
 
+  /** @param {unknown} aliasOf @returns {TokenRecord | null} */
   _findTokenForAlias(aliasOf) { return findTokenForAlias(this, aliasOf); }
 
   _resolveAliases() { return resolveAliases(this); }
 
+  /** @param {TokenRecord} token @returns {import('./document/tokens.js').PublicToken} */
   _publicToken(token) { return publicToken(token); }
 
+  /**
+   * @param {Record<string, any>} raw
+   * @param {string} name
+   * @param {string} [requestedCssVar]
+   * @returns {TokenRecord}
+   */
   _makeToken(raw, name, requestedCssVar = '') { return makeToken(this, raw, name, requestedCssVar); }
 
+  /** @param {unknown} list @returns {import('./document/tokens.js').PublicToken[]} */
   createTokens(list) { return createTokens(this, list); }
 
   /**
@@ -181,17 +199,25 @@ export class PaperDocument {
    * A token whose `value` is null or an empty string (or `delete: true`) is deleted unless `aliasOf` is supplied.
    * Alias targets may be token names or cssVars, including aliases created in the same call.
    * Supports Paper Desktop's full CSS variable names (for example `--color-primary`) and `newName` renames.
+   * @param {unknown} updates
+   * @returns {{ created: string[], updated: string[], deleted: string[], tokens: import('./document/tokens.js').PublicToken[] }}
    */
   setTokens(updates) { return setTokens(this, updates); }
 
+  /** @param {string | Record<string, any>} [options] @returns {any} */
   getTokens(options = {}) { return getTokens(this, options); }
 
+  /** @param {TokenRecord} token @returns {string} */
   _tailwindVarName(token) { return tailwindVarName(token); }
 
   /** CSS custom-property declarations, one per line: `--color-primary: #ff0000;` */
   toCssVars() { return toCssVars(this); }
 
-  /** A full `:root { ... }` stylesheet for standalone index.html exports. */
+  /**
+   * A full `:root { ... }` stylesheet for standalone index.html exports.
+   * @param {Record<string, any>} [options]
+   * @returns {string}
+   */
   toTokensCss(options = {}) { return toTokensCss(this, options); }
 
   getCssVarsMap() { return getCssVarsMap(this); }
@@ -207,25 +233,41 @@ export class PaperDocument {
     return normalizeComponent(input, existing, saved);
   }
 
-  /** `saved` is for components read from a file: those keep the id they have, whatever it is */
+  /**
+   * `saved` is for components read from a file: those keep the id they have, whatever it is
+   * @param {unknown} input
+   * @param {{ saved?: boolean }} [options]
+   * @returns {ComponentRecord}
+   */
   upsertComponent(input, { saved = false } = {}) {
     return upsertComponent(this, input, { saved });
   }
 
+  /** @param {unknown} identifier @returns {ComponentRecord | null} */
   getComponent(identifier) { return getComponent(this, identifier); }
 
   listComponents() { return listComponents(this); }
 
+  /** @param {unknown} identifier @returns {boolean} */
   removeComponent(identifier) { return removeComponent(this, identifier); }
 
+  /** @param {unknown} identifier @param {unknown} link @returns {ComponentRecord | null} */
   setComponentLink(identifier, link) { return setComponentLink(this, identifier, link); }
 
+  /**
+   * @param {unknown} instanceId
+   * @param {unknown} partId
+   * @param {Record<string, any>} patch
+   * @returns {Record<string, any>}
+   */
   recordOverride(instanceId, partId, patch) {
     return recordOverride(this, instanceId, partId, patch);
   }
 
+  /** @param {unknown} instanceId @returns {Record<string, any> | null} */
   getOverrides(instanceId) { return getOverrides(this, instanceId); }
 
+  /** @param {unknown} nodeId @returns {boolean} */
   resetOverrides(nodeId) { return resetOverrides(this, nodeId); }
 
   /* ───────────────────────────── comments ───────────────────────────── */
@@ -237,6 +279,7 @@ export class PaperDocument {
   /** @param {string | null} [prev] */
   _commentTimestamp(prev = null) { return commentTimestamp(this, prev); }
 
+  /** @param {unknown} userId @returns {string | null} */
   _resolveUserId(userId) { return resolveUserId(this, userId); }
 
   /**
@@ -248,51 +291,95 @@ export class PaperDocument {
     return makeCommentMessage(this, msg, fallbackAuthor, fallbackCreatedAt);
   }
 
+  /** @param {unknown} [input] @returns {CommentThread} */
   addThread(input = {}) { return addThread(this, input); }
 
+  /**
+   * @param {any} threadId
+   * @param {any} [input]
+   * @param {any} [maybeText]
+   * @returns {CommentMessage | null}
+   */
   addCommentReply(threadId, input, maybeText) {
     return addCommentReply(this, threadId, input, maybeText);
   }
 
+  /**
+   * @param {any} threadId
+   * @param {any} [input]
+   * @param {any} [maybeText]
+   * @returns {CommentMessage | null}
+   */
   addReply(threadId, input, maybeText) {
     return this.addCommentReply(threadId, input, maybeText);
   }
 
+  /** @param {unknown} pageId @returns {string | null} */
   commentPageName(pageId) { return commentPageName(this, pageId); }
 
-  /** { id, name, component } for the layer a thread is pinned to, parsed from the saved page markup. */
+  /**
+   * { id, name, component } for the layer a thread is pinned to, parsed from the saved page markup.
+   * @param {unknown} pageId
+   * @param {unknown} nodeId
+   * @returns {{ id: string, name: string, component: string } | null}
+   */
   commentNodeContext(pageId, nodeId) { return commentNodeContext(this, pageId, nodeId); }
 
+  /** @param {unknown} text @param {number} max @returns {{ text: string, truncated: boolean }} */
   _truncateMessage(text, max) { return truncateMessage(text, max); }
 
+  /**
+   * @param {Record<string, any>} msg
+   * @param {number} [previewLength]
+   * @returns {Record<string, any>}
+   */
   _serializeCommentMessage(msg, previewLength = 0) {
     return serializeCommentMessage(this, msg, previewLength);
   }
 
+  /**
+   * @param {CommentThread} thread
+   * @param {number} [previewLength]
+   * @returns {Record<string, any>}
+   */
   commentThreadSummary(thread, previewLength = 240) {
     return commentThreadSummary(this, thread, previewLength);
   }
 
+  /** @param {CommentThread} thread @returns {Record<string, any>} */
   commentThreadDetail(thread) { return commentThreadDetail(this, thread); }
 
+  /**
+   * @param {string | Record<string, any>} [options]
+   * @returns {{ threads: CommentThread[], count: number, offset: number, truncated: boolean }}
+   */
   listCommentThreadsPage(options = {}) { return listCommentThreadsPage(this, options); }
 
-  /** Legacy alias; keeps historical default of listing every status. */
+  /**
+   * Legacy alias; keeps historical default of listing every status.
+   * @param {string | Record<string, any>} [filters]
+   * @returns {CommentThread[]}
+   */
   listThreads(filters = {}) { return listThreads(this, filters); }
 
+  /** @param {unknown} threadId @returns {CommentThread | null} */
   getCommentThread(threadId) { return getCommentThread(this, threadId); }
 
+  /** @param {unknown} threadId @returns {CommentThread | null} */
   getThread(threadId) { return this.getCommentThread(threadId); }
 
   /** @param {unknown} [options] */
   listCommentThreadAuthors(options = {}) { return listCommentThreadAuthors(this, options); }
 
+  /** @param {unknown} pageId @returns {string[]} */
   listAuthors(pageId) { return listAuthors(this, pageId); }
 
+  /** @param {unknown} threadId @param {string} status @returns {CommentThread | null} */
   setCommentThreadStatus(threadId, status) {
     return setCommentThreadStatus(this, threadId, status);
   }
 
+  /** @param {unknown} threadId @param {string} status @returns {CommentThread | null} */
   setThreadStatus(threadId, status) {
     return this.setCommentThreadStatus(threadId, status);
   }
@@ -301,6 +388,7 @@ export class PaperDocument {
 
   toJSON() { return documentToJSON(this); }
 
+  /** @param {unknown} raw @returns {PaperDocument} */
   static fromJSON(raw) {
     return documentFromJSON(raw, (options) => new PaperDocument(options));
   }

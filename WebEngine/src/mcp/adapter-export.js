@@ -40,7 +40,7 @@ export function targets(adapter, options, useSelection = true) {
  */
 function inlineJsx(adapter, el, opts = {}) {
   return layerToJsx(el, {
-    doc: adapter.document,
+    doc: /** @type {any} */ (adapter.document),
     scene: adapter.app.scene,
     includeRootPositioning: Boolean(opts.includeRootPositioning),
     expandInstances: Boolean(opts.expandInstances)

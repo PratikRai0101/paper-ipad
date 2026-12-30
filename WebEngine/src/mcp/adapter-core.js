@@ -13,7 +13,7 @@ import { INLINE_TEXT_TAGS, MAX_LISTED, isArtboard, layers } from './adapter-dom.
  * The slice of McpAdapter shared across the MCP adapter submodules.
  * @typedef {Object} AdapterContext
  * @property {any} app
- * @property {any} document
+ * @property {import('../document.js').PaperDocument} document
  * @property {Map<string, { el: HTMLElement, dirty: boolean }>} hosts
  * @property {string} tool
  * @property {boolean} slotMarkers

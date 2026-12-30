@@ -10,19 +10,27 @@ import { getGuide, GUIDE_TOPICS } from '../guides.js';
 /** @typedef {import('./types.js').McpToolName} McpToolName */
 /** @typedef {{ name: McpToolName, title: string, description: string, inputSchema: Record<string, any>, annotations: Record<string, boolean> }} McpToolDefinition */
 
-export const MCP_INSTRUCTIONS = getGuide('paper-mcp-instructions').content;
+export const MCP_INSTRUCTIONS = /** @type {any} */ (getGuide('paper-mcp-instructions')).content;
 
 /* ─────────────────────────── schemas ─────────────────────────── */
 
+/** @param {string} description @param {Record<string, any>} [extra] @returns {Record<string, any>} */
 const S = (description, extra = {}) => ({ type: 'string', description, ...extra });
+/** @param {string} description @param {Record<string, any>} [extra] @returns {Record<string, any>} */
 const N = (description, extra = {}) => ({ type: 'number', description, ...extra });
+/** @param {string} description @param {Record<string, any>} [extra] @returns {Record<string, any>} */
 const I = (description, extra = {}) => ({ type: 'integer', description, ...extra });
+/** @param {string} description @returns {Record<string, any>} */
 const B = (description) => ({ type: 'boolean', description });
+/** @param {string} description @param {any} items @param {Record<string, any>} [extra] @returns {Record<string, any>} */
 const A = (description, items, extra = {}) => ({ type: 'array', description, items, ...extra });
+/** @param {Record<string, any>} [properties] @param {string[]} [required] @returns {Record<string, any>} */
 const strict = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
+/** @param {Record<string, any>} values @returns {Record<string, any>} */
 const mapOf = (values) => ({ type: 'object', propertyNames: { type: 'string' }, additionalProperties: values });
 const FILE = { fileId: S('File to work in. Defaults to the open file.') };
 /** Schema of a tool that works in a file */
+/** @param {Record<string, any>} [properties] @param {string[]} [required] @returns {Record<string, any>} */
 const inFile = (properties = {}, required = []) => strict({ ...FILE, ...properties }, required);
 
 const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -38,7 +46,9 @@ const REPLACE = { readOnlyHint: false, destructiveHint: true, openWorldHint: fal
  */
 const tool = (name, title, annotations, description, inputSchema) => ({ name, title, description, inputSchema, annotations: { ...annotations } });
 
+/** @param {string} description @param {Record<string, any>} [extra] @returns {Record<string, any>} */
 const nodeIds = (description, extra = {}) => A(description, S('Node id.'), extra);
+/** @param {string} description @returns {Record<string, any>} */
 const resourceIds = (description) => A(description, S('File or folder id.'), { minItems: 1 });
 const cssValue = { type: ['string', 'number'], description: 'CSS value.' };
 const CODE_STYLES = ['inline', 'tailwind'];
@@ -392,6 +402,7 @@ export const CANONICAL_TOOLS = [
 ];
 
 /** Older names, kept for agents that were set up with them. They ignore arguments they don't know. */
+/** @param {Record<string, any>} [properties] @param {string[]} [required] @returns {Record<string, any>} */
 const loose = (properties = {}, required = []) => ({ type: 'object', properties, required });
 
 /** @type {McpToolDefinition[]} */

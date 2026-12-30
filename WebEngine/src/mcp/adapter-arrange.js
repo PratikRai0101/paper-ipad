@@ -27,7 +27,7 @@ function asChild(el) {
  * @returns {Record<string, any>}
  */
 export function duplicateNodes(adapter, args = {}) {
-  const specs = args.nodes.map((n) => ({ id: n.id, parentId: n.parentId ?? null }));
+  const specs = /** @type {Array<{ id: string, parentId?: string | null }>} */ (args.nodes).map((n) => ({ id: n.id, parentId: n.parentId ?? null }));
   const resolved = specs.map((spec) => ({
     ...spec,
     el: find(adapter, spec.id).el,
@@ -65,7 +65,7 @@ export function duplicateNodes(adapter, args = {}) {
       el.after(clone);
       touch(adapter, el);
     }
-    nodeIds.push(clone.dataset.nodeId);
+    nodeIds.push(/** @type {string} */ (clone.dataset.nodeId));
     const clonedInfo = describe(adapter, clone);
     /** @type {Record<string, string>} */
     const descendantIdMap = {};
@@ -150,5 +150,5 @@ export function moveNodes(adapter, args = {}) {
     parentId: p.classList.contains('canvas-world') ? pageIdOf(adapter, p) : p.dataset.nodeId,
     childIds: layers(p).map((c) => c.dataset.nodeId)
   }));
-  return { ok: true, moves: results, results, moved: args.moves.map((m) => m.nodeId), affectedParents };
+  return { ok: true, moves: results, results, moved: /** @type {Array<{ nodeId: string }>} */ (args.moves).map((m) => m.nodeId), affectedParents };
 }

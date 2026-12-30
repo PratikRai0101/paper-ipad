@@ -27,12 +27,14 @@ export function documentToJSON(doc) {
   const pageColors = Object.fromEntries(doc.pages.filter((page) => page.background != null && page.background !== '').map((page) => [page.id, page.background]));
   const pageMeta = [];
   for (const page of doc.pages) {
+    /** @type {Record<string, any>} */
     const meta = { id: page.id, title: page.title ?? page.id };
     if (page.icon != null && page.icon !== '') meta.icon = page.icon;
     if (page.divider) meta.divider = true;
     pageMeta.push(meta);
   }
   const tokens = doc.tokens.map((token) => {
+    /** @type {Record<string, any>} */
     const out = {
       group: token.group || groupForType(token.type),
       name: token.name,
@@ -44,6 +46,7 @@ export function documentToJSON(doc) {
     if (token.aliasOf) out.aliasOf = token.aliasOf;
     return out;
   });
+  /** @type {Record<string, any>} */
   const json = {
     version: 1,
     name: doc.name,

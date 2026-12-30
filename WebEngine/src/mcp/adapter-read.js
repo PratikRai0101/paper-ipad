@@ -269,8 +269,10 @@ export function findNodes(adapter, args = {}) {
  */
 export function getSelection(adapter) {
   const { app } = adapter;
-  const many = app.tools.multiSelected.filter((el) => el.isConnected);
-  const selected = many.length ? many : [app.scene.selectedEl].filter((el) => el?.isConnected);
+  const multiSelected = /** @type {HTMLElement[]} */ (app.tools.multiSelected);
+  const selectedEl = /** @type {HTMLElement | null} */ (app.scene.selectedEl);
+  const many = multiSelected.filter((el) => el.isConnected);
+  const selected = many.length ? many : /** @type {HTMLElement[]} */ ([selectedEl].filter((el) => el?.isConnected));
   const selectedNodes = selected.map((el) => {
     const info = { ...describe(adapter, el), pageId: app.activePage };
     const artboard = /** @type {HTMLElement | null} */ (el.closest('.paper-artboard'));
@@ -355,7 +357,7 @@ export function getFontFamilyInfo(adapter, args = {}) {
   const width = (stack) => { ctx.font = `72px ${stack}`; return ctx.measureText('mmmmwwwwlli0O&Qg').width; };
   /** @param {string} name */
   const hasLocal = (name) => ['monospace', 'serif'].some((base) => width(`${JSON.stringify(name)}, ${base}`) !== width(base));
-  const names = args.familyNames.map((n) => String(n || '').trim().replace(/["\\]/g, '')).filter(Boolean);
+  const names = /** @type {any[]} */ (args.familyNames).map((n) => String(n || '').trim().replace(/["\\]/g, '')).filter(Boolean);
   // Google Fonts need the network. The native app is offline over paper-app://, so a Google-only family is not available there.
   const protocol = typeof window !== 'undefined' && window.location ? window.location.protocol : '';
   const offlineHost = adapter.app?.isNativeHost || protocol === 'paper-app:' || protocol === 'file:';
@@ -364,6 +366,7 @@ export function getFontFamilyInfo(adapter, args = {}) {
   const styles = ['normal', 'italic'];
   /** @type {string[]} */
   const errors = [];
+  /** @type {string[]} */
   const note = [];
   const families = names.map((family) => {
     const local = hasLocal(family);

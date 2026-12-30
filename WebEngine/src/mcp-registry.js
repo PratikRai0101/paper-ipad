@@ -26,9 +26,13 @@ import { componentModule, isModuleSource, componentInfo } from './mcp/component-
 /** @typedef {import('./mcp/types.js').McpToolName} McpToolName */
 /** @typedef {import('./mcp/types.js').McpToolResult} McpToolResult */
 /** @typedef {import('./mcp/types.js').McpDispatcher} McpDispatcher */
+/** @typedef {import('./document/pages.js').Page} Page */
+/** @typedef {import('./document/components.js').ComponentRecord} ComponentRecord */
+/** @typedef {{ workingNodes: Set<string>, nodes: Map<string, Record<string, any>> }} SessionState */
 
 export { MCP_INSTRUCTIONS, CANONICAL_TOOLS, LEGACY_TOOLS, getServerConfig, validateArgs, validateToolCall };
 
+/** @type {Record<string, string[]>} */
 const RESOURCE_HOOKS = {
   list_resources: ['listResources'],
   open_file: ['openFile'],
@@ -46,9 +50,15 @@ const RESOURCE_HOOKS = {
  * @returns {McpDispatcher}
  */
 export function createMcpDispatcher(adapter = {}) {
+  /** @type {Map<string, SessionState>} */
   const sessions = new Map();
+  /** @type {PaperDocument | null} */
   let fallbackDoc = null;
 
+  /**
+   * @param {string | null | undefined} sessionId
+   * @returns {SessionState}
+   */
   function sessionState(sessionId) {
     const key = sessionId == null ? 'default' : String(sessionId);
     let state = sessions.get(key);
@@ -59,22 +69,31 @@ export function createMcpDispatcher(adapter = {}) {
     return state;
   }
 
+  /**
+   * @param {string | null | undefined} sessionId
+   * @returns {PaperDocument}
+   */
   function resolveDocument(sessionId) {
     if (adapter) {
       if (typeof adapter.getDocument === 'function') {
         const doc = adapter.getDocument(sessionId);
-        if (doc && typeof doc.getPage === 'function') return doc;
+        if (doc && typeof doc.getPage === 'function') return /** @type {PaperDocument} */ (doc);
       }
-      if (adapter.document && typeof adapter.document.getPage === 'function') return adapter.document;
-      if (adapter.doc && typeof adapter.doc.getPage === 'function') return adapter.doc;
-      if (typeof adapter.getPage === 'function' && typeof adapter.getTokens === 'function') return adapter;
-      if (typeof adapter.getPage === 'function' && Array.isArray(adapter.pages)) return adapter;
+      if (adapter.document && typeof adapter.document.getPage === 'function') return /** @type {PaperDocument} */ (adapter.document);
+      if (adapter.doc && typeof adapter.doc.getPage === 'function') return /** @type {PaperDocument} */ (adapter.doc);
+      if (typeof adapter.getPage === 'function' && typeof adapter.getTokens === 'function') return /** @type {PaperDocument} */ (adapter);
+      if (typeof adapter.getPage === 'function' && Array.isArray(adapter.pages)) return /** @type {PaperDocument} */ (adapter);
     }
     if (!fallbackDoc) fallbackDoc = new PaperDocument();
     return fallbackDoc;
   }
 
-  /** An id for an artboard that neither this session nor the document has yet */
+  /**
+   * An id for an artboard that neither this session nor the document has yet
+   * @param {SessionState} state
+   * @param {PaperDocument} doc
+   * @returns {string}
+   */
   function nextLocalId(state, doc) {
     const used = new MarkupLayers(doc).ids();
     let n = 1;
@@ -82,6 +101,7 @@ export function createMcpDispatcher(adapter = {}) {
     return `mcp-${n}`;
   }
 
+  /** @param {import('./document/tokens.js').TokenRecord} token @returns {Record<string, any>} */
   function paperTokenSummary(token) {
     return {
       name: token.name,
@@ -91,6 +111,7 @@ export function createMcpDispatcher(adapter = {}) {
     };
   }
 
+  /** @param {PaperDocument} doc @returns {Array<Record<string, any>>} */
   function paperPages(doc) {
     return (doc.pages || []).map((page) => (
       page.divider
@@ -102,8 +123,15 @@ export function createMcpDispatcher(adapter = {}) {
     ));
   }
 
+  /**
+   * @param {PaperDocument} doc
+   * @param {SessionState} state
+   * @param {string | null | undefined} [pageId]
+   * @returns {Record<string, any>}
+   */
   function buildBasicInfo(doc, state, pageId = null) {
-    const active = pageId && doc.getPage(pageId) && !doc.getPage(pageId).divider ? pageId : doc.activePageId;
+    const page = doc.getPage(pageId);
+    const active = pageId && page && !page.divider ? pageId : doc.activePageId;
     const activePage = doc.getPage(active);
     const components = doc.listComponents ? doc.listComponents() : [];
     const tokenItems = (doc.tokens || []).map(paperTokenSummary);
@@ -143,11 +171,23 @@ export function createMcpDispatcher(adapter = {}) {
     return info;
   }
 
-  /** What the older paper_* tools drew through a bridge that can't be asked about it */
+  /**
+   * What the older paper_* tools drew through a bridge that can't be asked about it
+   * @param {SessionState} state
+   * @param {string} id
+   * @param {Record<string, any>} details
+   * @returns {void}
+   */
   function rememberSyntheticNode(state, id, details) {
     state.nodes.set(id, { ...(state.nodes.get(id) || { styles: {} }), ...details, nodeId: id, id });
   }
 
+  /**
+   * @param {(...args: any[]) => any} fn
+   * @param {any} thisArg
+   * @param {any[]} argsList
+   * @returns {any}
+   */
   function callLegacyBridge(fn, thisArg, argsList) {
     const result = fn.apply(thisArg, argsList);
     if (result && typeof result.then === 'function') {
@@ -156,6 +196,13 @@ export function createMcpDispatcher(adapter = {}) {
     return result;
   }
 
+  /**
+   * @param {string} method
+   * @param {any[]} argsList
+   * @param {string} notFoundMessage
+   * @param {boolean} [allowTrue]
+   * @returns {{ used: boolean, failure?: string, result?: any }}
+   */
   function callLegacy(method, argsList, notFoundMessage, allowTrue = false) {
     if (!adapter || typeof adapter[method] !== 'function') return { used: false };
     const result = callLegacyBridge(adapter[method], adapter, argsList);
@@ -164,6 +211,14 @@ export function createMcpDispatcher(adapter = {}) {
     return { used: true, result };
   }
 
+  /**
+   * @param {SessionState} state
+   * @param {string} nodeId
+   * @param {string} shader
+   * @param {number} angle
+   * @param {number} tilt
+   * @returns {void}
+   */
   function rememberSyntheticShader(state, nodeId, shader, angle, tilt) {
     const synthetic = state.nodes.get(nodeId);
     if (!synthetic) return;
@@ -172,10 +227,21 @@ export function createMcpDispatcher(adapter = {}) {
     synthetic.shaderTilt = tilt;
   }
 
+  /**
+   * @param {string} name
+   * @param {Record<string, any>} args
+   * @param {string} sessionId
+   * @param {SessionState} state
+   * @param {PaperDocument} doc
+   * @returns {McpToolResult}
+   */
   function runTool(name, args, sessionId, state, doc) {
+    /** @param {unknown} message @returns {McpToolResult} */
     const fail = (message) => errorResult(message);
     const layers = new MarkupLayers(doc);
+    /** @param {string[]} ids @returns {void} */
     const touch = (ids) => { for (const id of ids) if (nonEmptyString(id)) state.workingNodes.add(id); };
+    /** @param {string} source @returns {string} */
     const sanitize = (source) => jsxToSafeHtml(source, { components: doc.listComponents(), slotMarkers: Boolean(adapter?.slotMarkers) || !getHook(adapter, ['writeHtml', 'writeJsx', 'mcpUpsertHtml']) });
 
     /**
@@ -187,7 +253,7 @@ export function createMcpDispatcher(adapter = {}) {
     const viaHook = (names, hookArgs, { fallback, edits = false, format = formatHookOutput, done } = {}) => {
       const hook = getHook(adapter, names);
       if (!hook && !fallback) return fail(`${name} is unavailable: adapter.${names[0]} is required.`);
-      const result = hook ? invokeHook(hook, hookArgs, sessionId) : fallback();
+      const result = hook ? invokeHook(hook, hookArgs, sessionId) : /** @type {() => any} */ (fallback)();
       const failure = edits ? mutationFailure(result) : getFailure(result);
       if (failure) return fail(failure);
       if (!edits && (result === null || result === false)) return fail(`${name} found nothing.`);
@@ -196,9 +262,17 @@ export function createMcpDispatcher(adapter = {}) {
       return format(result);
     };
 
-    /** Reads several nodes, and lists the ones that don't exist */
+    /**
+     * Reads several nodes, and lists the ones that don't exist
+     * @param {string[]} ids
+     * @param {string} key
+     * @param {(id: string) => any} read
+     * @returns {Record<string, any>}
+     */
     const readEach = (ids, key, read) => {
+      /** @type {any[]} */
       const found = [];
+      /** @type {string[]} */
       const notFound = [];
       for (const id of uniqueIds(ids)) {
         const target = read(id);
@@ -253,6 +327,10 @@ export function createMcpDispatcher(adapter = {}) {
       });
     }
 
+    /**
+     * @param {string} key
+     * @returns {(result: any) => undefined}
+     */
     const rejectAllMissing = (key) => (result) => {
       if (isPlainObject(result) && Array.isArray(result[key]) && result[key].length === 0
         && Array.isArray(result.notFound) && result.notFound.length > 0) {
@@ -283,7 +361,7 @@ export function createMcpDispatcher(adapter = {}) {
       if (!['name', 'textValue', 'filters', 'componentId'].some((key) => args[key] !== undefined)) {
         return fail('find_nodes needs at least one of name, textValue, filters or componentId.');
       }
-      if (args.filters?.some((filter) => !filter.styleName && !filter.styleValue)) return fail('Each filter needs a styleName, a styleValue or both.');
+      if (/** @type {Array<{ styleName?: string, styleValue?: string }> | undefined} */ (args.filters)?.some((filter) => !filter.styleName && !filter.styleValue)) return fail('Each filter needs a styleName, a styleValue or both.');
       return viaHook(['findNodes'], args, {
         fallback: () => {
           const nodes = layers.search(args);
@@ -302,8 +380,11 @@ export function createMcpDispatcher(adapter = {}) {
     if (name === 'get_computed_styles') {
       const styleResult = viaHook(['getComputedStyles'], args, {
         fallback: () => {
+          /** @type {Array<Record<string, any>>} */
           const found = [];
+          /** @type {string[]} */
           const notFound = [];
+          /** @type {Record<string, any>} */
           const styles = {};
           for (const id of uniqueIds(args.nodeIds)) {
             const target = layers.lookup(id);
@@ -323,6 +404,7 @@ export function createMcpDispatcher(adapter = {}) {
         try {
           const parsed = JSON.parse(styleResult.content?.[0]?.text ?? '');
           if (isPlainObject(parsed) && !isPlainObject(parsed.styles) && Array.isArray(parsed.nodes)) {
+            /** @type {Record<string, any>} */
             const styles = {};
             const nodesById = new Map(parsed.nodes.map((node) => [node.nodeId, node.styles]));
             for (const id of uniqueIds(args.nodeIds)) styles[id] = nodesById.get(id) ?? null;
@@ -345,7 +427,7 @@ export function createMcpDispatcher(adapter = {}) {
       return viaHook(['getFontFamilyInfo'], args, {
         fallback: () => ({
           ok: true,
-          families: args.familyNames.map((family) => {
+          families: /** @type {string[]} */ (args.familyNames).map((family) => {
             const known = system.find((item) => item.toLowerCase() === family.trim().toLowerCase());
             return { family: known ?? family, available: Boolean(known), source: known ? 'system' : 'unavailable' };
           }),
@@ -371,7 +453,7 @@ export function createMcpDispatcher(adapter = {}) {
     if (name === 'write_jsx' || name === 'write_html') {
       const source = name === 'write_jsx' ? args.jsx : args.html;
       let html;
-      try { html = sanitize(source); } catch (err) { return fail(`Invalid ${name === 'write_jsx' ? 'JSX' : 'HTML'}: ${err.message}`); }
+      try { html = sanitize(source); } catch (err) { return fail(`Invalid ${name === 'write_jsx' ? 'JSX' : 'HTML'}: ${/** @type {any} */ (err).message}`); }
       if (!html.trim()) return fail('There was nothing to draw in that markup.');
       const names = name === 'write_jsx' ? ['writeJsx', 'writeHtml'] : ['writeHtml'];
       return viaHook(names, { ...args, html }, {
@@ -381,41 +463,44 @@ export function createMcpDispatcher(adapter = {}) {
           if (args.mode === 'replace' && !args.slot && result?.nodeId && result.nodeId !== args.targetNodeId) state.workingNodes.delete(args.targetNodeId);
           touch([result?.nodeId, ...(result?.nodeIds || [])]);
         },
-        fallback: () => ({ ok: true, ...layers.write(args, html) })
+        fallback: () => ({ ok: true, ...layers.write(/** @type {{ targetNodeId: string, mode?: string, slot?: string | null }} */ (args), html) })
       });
     }
 
     if (name === 'update_styles') {
       if (!args.updates.length) return fail('Argument "updates" must have at least 1 item.');
-      const empty = args.updates.findIndex((update) => !Object.keys(update.styles).length);
+      const updates = /** @type {Array<{ nodeIds: string[], styles: Record<string, any> }>} */ (args.updates);
+      const empty = updates.findIndex((update) => !Object.keys(update.styles).length);
       if (empty !== -1) return fail(`Argument "updates[${empty}].styles" must be a non-empty object of CSS properties.`);
       return viaHook(['updateStyles'], args, {
         edits: true,
-        done: () => touch(args.updates.flatMap((update) => update.nodeIds)),
-        fallback: () => ({ ok: true, updated: args.updates.flatMap((update) => update.nodeIds.map((id) => layers.setStyles(id, update.styles))) })
+        done: () => touch(updates.flatMap((update) => update.nodeIds)),
+        fallback: () => ({ ok: true, updated: updates.flatMap((update) => update.nodeIds.map((id) => layers.setStyles(id, update.styles))) })
       });
     }
 
     if (name === 'set_text_content') {
       if (!args.updates.length) return fail('Argument "updates" must have at least 1 item.');
+      const updates = /** @type {Array<{ nodeId: string, html?: string, textContent?: string }>} */ (args.updates);
       return viaHook(['setTextContent'], args, {
         edits: true,
-        done: () => touch(args.updates.map((update) => update.nodeId)),
+        done: () => touch(updates.map((update) => update.nodeId)),
         fallback: () => ({
           ok: true,
-          updated: args.updates.map((update) => layers.setText(update.nodeId, update.html !== undefined ? update.html : update.textContent))
+          updated: updates.map((update) => layers.setText(update.nodeId, update.html !== undefined ? update.html : update.textContent))
         })
       });
     }
 
     if (name === 'rename_nodes') {
       if (!args.updates.length) return fail('Argument "updates" must have at least 1 item.');
-      const ids = args.updates.map((update) => update.nodeId);
+      const updates = /** @type {Array<{ nodeId: string, name: string }>} */ (args.updates);
+      const ids = updates.map((update) => update.nodeId);
       return viaHook(['renameNodes'], args, {
         edits: true,
         done: () => touch(ids),
         fallback: () => {
-          for (const update of args.updates) layers.rename(update.nodeId, update.name);
+          for (const update of updates) layers.rename(update.nodeId, update.name);
           return { ok: true, renamed: ids };
         }
       });
@@ -441,10 +526,11 @@ export function createMcpDispatcher(adapter = {}) {
         edits: true,
         done: (result) => touch(result?.nodeIds || []),
         fallback: () => {
-          const copies = args.nodes.map((node) => layers.duplicate(node));
+          const nodes = /** @type {Array<{ id: string, parentId?: string }>} */ (args.nodes);
+          const copies = nodes.map((node) => layers.duplicate(node));
           return {
             ok: true,
-            duplicated: args.nodes.map((node) => node.id),
+            duplicated: nodes.map((node) => node.id),
             nodeIds: copies.map((copy) => copy.result.nodeId),
             nodes: copies.map((copy) => copy.result),
             idMap: Object.assign({}, ...copies.map((copy) => copy.idMap))
@@ -454,12 +540,13 @@ export function createMcpDispatcher(adapter = {}) {
     }
 
     if (name === 'move_nodes') {
-      const moved = args.moves.map((move) => move.nodeId);
+      const inputMoves = /** @type {Array<{ nodeId: string, before?: string | null, after?: string | null, parentId?: string | null, index?: number }>} */ (args.moves);
+      const moved = inputMoves.map((move) => move.nodeId);
       return viaHook(['moveNodes'], args, {
         edits: true,
         done: () => touch(moved),
         fallback: () => {
-          const moves = args.moves.map((move) => layers.move(move));
+          const moves = inputMoves.map((move) => layers.move(move));
           const affectedParents = [...new Set(moves.flatMap((move) => move.parents))].map((id) => [id, layers.target(id)]).filter(([, target]) => target)
             .map(([parentId, target]) => ({ parentId, childIds: layersOf(target.node).map(nodeIdOf) }));
           return { ok: true, results: moves.map((move) => move.result), moved, affectedParents };
@@ -494,13 +581,14 @@ export function createMcpDispatcher(adapter = {}) {
           parsed = { name: target.name, jsx: args.jsx.trim(), defaults: {} };
         } else throw new Error('Write the component as a function, e.g. function Card({ title = "Hi" }) { return <article>{title}</article>; }');
       } catch (err) {
-        return fail(`Invalid component source: ${err.message}`);
+        return fail(`Invalid component source: ${/** @type {any} */ (err).message}`);
       }
       const namesake = doc.getComponent(parsed.name);
       if (target && namesake && namesake !== target) return fail(`Another component is already called ${parsed.name}.`);
       const previous = target ?? namesake;
       const hook = getHook(adapter, ['writeJsxComponent']);
       const instances = previous && !hook ? layers.instancesOf(previous) : [];
+      /** @type {ComponentRecord | undefined} */
       let comp;
       const undo = () => {
         if (!comp) return;
@@ -514,8 +602,8 @@ export function createMcpDispatcher(adapter = {}) {
         });
         if (isModule) {
           // The function says everything there is to the component, so props and slots it no longer has are gone
-          for (const key of Object.keys(comp.props)) if (!parsed.propNames.includes(key)) delete comp.props[key];
-          comp.slots = comp.slots.filter((slot) => parsed.slots.includes(slot));
+          for (const key of Object.keys(comp.props)) if (!(/** @type {string[]} */ (parsed.propNames)).includes(key)) delete comp.props[key];
+          comp.slots = comp.slots.filter((slot) => /** @type {string[]} */ (parsed.slots).includes(slot));
         }
         if (hook) {
           const failure = mutationFailure(invokeHook(hook, {
@@ -529,7 +617,7 @@ export function createMcpDispatcher(adapter = {}) {
         }
       } catch (err) {
         undo();
-        return fail(comp ? err.message : `Could not register component: ${err.message}`);
+        return fail(comp ? /** @type {any} */ (err).message : `Could not register component: ${/** @type {any} */ (err).message}`);
       }
       return okResult({ ok: true, ...componentInfo(comp), defaultProps: parsed.defaults, propNames: parsed.propNames ?? Object.keys(comp.props) });
     }
@@ -547,12 +635,13 @@ export function createMcpDispatcher(adapter = {}) {
 
     if (name === 'update_props') {
       if (!args.updates.length) return fail('Argument "updates" must have at least 1 item.');
-      const empty = args.updates.findIndex((update) => !Object.keys(update.props || {}).length && !update.resetProps?.length);
+      const updates = /** @type {Array<{ nodeIds: string[], props?: Record<string, any>, resetProps?: string[] }>} */ (args.updates);
+      const empty = updates.findIndex((update) => !Object.keys(update.props || {}).length && !update.resetProps?.length);
       if (empty !== -1) return fail(`Argument "updates[${empty}]" needs a non-empty object of props, or resetProps.`);
       return viaHook(['updateProps'], args, {
         edits: true,
-        done: () => touch(args.updates.flatMap((update) => update.nodeIds)),
-        fallback: () => ({ ok: true, updated: args.updates.flatMap((update) => update.nodeIds.map((id) => layers.setProps(id, update.props, update.resetProps))) })
+        done: () => touch(updates.flatMap((update) => update.nodeIds)),
+        fallback: () => ({ ok: true, updated: updates.flatMap((update) => update.nodeIds.map((id) => layers.setProps(id, update.props, update.resetProps))) })
       });
     }
 
@@ -589,7 +678,7 @@ export function createMcpDispatcher(adapter = {}) {
       const before = comp.link;
       doc.setComponentLink(comp.id, link);
       const result = viaHook(['setComponentLink'], { componentId: comp.id, name: comp.name, link }, {
-        edits: true, fallback: () => ({ ok: true }), done: () => ({ componentId: comp.id, name: comp.name, link: doc.getComponent(comp.id).link })
+        edits: true, fallback: () => ({ ok: true }), done: () => ({ componentId: comp.id, name: comp.name, link: /** @type {ComponentRecord} */ (doc.getComponent(comp.id)).link })
       });
       if (result.isError) doc.setComponentLink(comp.id, before);
       return result;
@@ -621,11 +710,12 @@ export function createMcpDispatcher(adapter = {}) {
 
     if (name === 'update_pages') {
       if (!args.updates.length) return fail('Argument "updates" must have at least 1 item.');
-      const blank = args.updates.findIndex((update) => update.name !== undefined && !update.name.trim());
+      const updates = /** @type {Array<{ pageId: string, name?: string }>} */ (args.updates);
+      const blank = updates.findIndex((update) => update.name !== undefined && !update.name.trim());
       if (blank !== -1) return fail(`Argument "updates[${blank}].name" must not be empty.`);
-      const missing = args.updates.find((update) => !doc.getPage(update.pageId));
+      const missing = updates.find((update) => !doc.getPage(update.pageId));
       if (missing) return fail(`Unknown page: ${missing.pageId}`);
-      const updated = doc.updatePages(args.updates);
+      const updated = doc.updatePages(updates);
       return okResult({ ok: true, updated: updated.map((page) => page.id), ...pageList() });
     }
 
@@ -654,17 +744,20 @@ export function createMcpDispatcher(adapter = {}) {
     }
 
     if (name === 'create_tokens') {
-      const blank = args.tokens.findIndex((token) => typeof token.value === 'string' && !token.value.trim());
+      const tokens = /** @type {Array<Record<string, any>>} */ (args.tokens);
+      const blank = tokens.findIndex((token) => typeof token.value === 'string' && !token.value.trim());
       if (blank !== -1) return fail(`Argument "tokens[${blank}].value" must not be empty.`);
+      /** @type {import('./document/tokens.js').PublicToken[]} */
       const created = [];
+      /** @type {Array<{ name?: string, result: string, message?: string }>} */
       const results = [];
-      for (const token of args.tokens) {
+      for (const token of tokens) {
         try {
           const [made] = doc.createTokens([token]);
           created.push(made);
           results.push({ name: made.name, result: 'created' });
         } catch (err) {
-          results.push({ result: 'error', message: err?.message ?? String(err) });
+          results.push({ result: 'error', message: /** @type {any} */ (err)?.message ?? String(err) });
         }
       }
       return okResult({ ok: true, tokens: results, count: results.length, created, allTokens: doc.getTokens({ format: 'json' }) });
@@ -672,15 +765,16 @@ export function createMcpDispatcher(adapter = {}) {
 
     if (name === 'set_tokens') {
       // A name may be one an earlier update in the same call has just given a token
+      const tokens = /** @type {Array<Record<string, any>>} */ (args.tokens);
       const known = new Set(doc.tokens.flatMap((token) => [token.name, token.cssVar]));
-      for (const [i, token] of args.tokens.entries()) {
+      for (const [i, token] of tokens.entries()) {
         if (!known.has(token.name)) return fail(`Unknown token: ${token.name}. create_tokens adds new ones.`);
         if (typeof token.value === 'string' && !token.value.trim() && !token.delete) return fail(`Argument "tokens[${i}].value" must not be empty. Use delete: true to delete the token.`);
         if (!token.delete && ['value', 'newName', 'description'].every((key) => token[key] === undefined)) return fail(`Argument "tokens[${i}]" changes nothing. Give a value, newName, description or delete.`);
         if (token.newName) known.add(token.newName);
       }
-      const result = doc.setTokens(args.tokens);
-      const results = args.tokens.map((token) => (
+      const result = doc.setTokens(tokens);
+      const results = tokens.map((token) => (
         token.delete
           ? { name: token.name, result: 'deleted' }
           : { name: token.newName || token.name, result: 'updated' }
@@ -775,7 +869,7 @@ export function createMcpDispatcher(adapter = {}) {
       try {
         safeHtml = sanitize(args.html);
       } catch (err) {
-        return fail(`Invalid HTML: ${err.message}`);
+        return fail(`Invalid HTML: ${/** @type {any} */ (err).message}`);
       }
       const id = nonEmptyString(args.id) ? args.id.trim() : nextLocalId(state, doc);
       const name = args.name;
@@ -887,20 +981,22 @@ export function createMcpDispatcher(adapter = {}) {
     callTool(sessionId, name, args) {
       if (!TOOL_BY_NAME.has(/** @type {McpToolName} */ (name))) return errorResult(`Unknown tool: ${name}`);
       const key = sessionId == null ? 'default' : String(sessionId);
+      /** @type {Array<[Page, string]>} */
       let pages = [];
-      let doc;
+      /** @type {PaperDocument | null} */
+      let doc = null;
       let result;
       try {
         const problem = validateToolCall(name, args);
         if (problem) return errorResult(problem);
         doc = resolveDocument(key);
-        pages = (doc.pages || []).map((page) => [page, page.html]);
-        result = runTool(name, args ?? {}, key, sessionState(key), doc);
+        pages = (doc.pages || []).map((page) => /** @type {[Page, string]} */ ([page, page.html]));
+        result = runTool(name, /** @type {Record<string, any>} */ (args ?? {}), key, sessionState(key), doc);
       } catch (err) {
-        result = errorResult(err?.message || String(err));
+        result = errorResult(/** @type {any} */ (err)?.message || String(err));
       }
       // A call that fails halfway leaves the layers as they were
-      if (result.isError) for (const [page, html] of pages) if (page.html !== html) doc.setPageHtml(page.id, html);
+      if (result.isError) for (const [page, html] of pages) if (page.html !== html) /** @type {PaperDocument} */ (doc).setPageHtml(page.id, html);
       return result;
     },
     /** Nodes a session is editing, or every session's when no id is given. */

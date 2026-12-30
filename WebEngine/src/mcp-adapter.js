@@ -136,7 +136,7 @@ export class McpAdapter {
   refreshWorkingMarks() {
     const ids = this.dispatcher.getWorkingNodes();
     const marked = new Set(ids.map((id) => this.app.worldEl.querySelector(nodeSelector(id))).filter(Boolean));
-    this.app.worldEl.querySelectorAll('.mcp-working').forEach((el) => { if (!marked.has(el)) unmarkWorking(el); });
+    /** @type {NodeListOf<HTMLElement>} */ (this.app.worldEl.querySelectorAll('.mcp-working')).forEach((el) => { if (!marked.has(el)) unmarkWorking(el); });
     marked.forEach((el) => { if (!el.classList.contains('mcp-working')) el.classList.add('mcp-working'); });
   }
 
@@ -167,10 +167,11 @@ export class McpAdapter {
   /** Validates and applies the document's token list after a token tool changed it */
   #applyTokens() {
     const { app, document: doc } = this;
-    const before = new Map(app.scene.tokens.map((t) => [t.cssVar, t]));
+    const tokens = /** @type {Array<{ cssVar: string, type: string, value: string }>} */ (app.scene.tokens);
+    const before = new Map(tokens.map((t) => /** @type {[string, { cssVar: string, type: string, value: string }]} */ ([t.cssVar, t])));
     for (const token of doc.tokens) {
       const old = before.get(token.cssVar);
-      const problem = old?.value === token.value && old.type === token.type ? null : tokenProblem(token);
+      const problem = old && old.value === token.value && old.type === token.type ? null : tokenProblem(token);
       if (problem) throw new Error(`Nothing was changed. ${problem}`);
     }
     this.replaceTokens(doc.tokens);
@@ -195,8 +196,9 @@ export class McpAdapter {
    */
   #applyPages(step) {
     const { app, document: doc } = this;
+    const stepPages = /** @type {Array<{ id: string, html: string }>} */ (step.state.pages);
     for (const page of doc.pages) {
-      const before = step.state.pages.find((p) => p.id === page.id);
+      const before = stepPages.find((p) => p.id === page.id);
       const active = page.id === app.activePage;
       if (page.background) app.pageColors[page.id] = page.background;
       else delete app.pageColors[page.id];

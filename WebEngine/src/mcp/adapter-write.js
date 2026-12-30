@@ -68,7 +68,7 @@ function newId(adapter, id) {
 
 /**
  * Collects the node ids of the given roots and all their marked descendants.
- * @param {any[]} nodes
+ * @param {HTMLElement[]} nodes
  * @returns {string[]}
  */
 function idsWithin(nodes) {
@@ -76,7 +76,7 @@ function idsWithin(nodes) {
   for (const node of nodes) {
     if (!node) continue;
     if (node.dataset?.nodeId) ids.push(node.dataset.nodeId);
-    node.querySelectorAll?.('[data-node-id]').forEach((child) => ids.push(child.dataset.nodeId));
+    /** @type {NodeListOf<HTMLElement>} */ (node.querySelectorAll?.('[data-node-id]')).forEach((child) => ids.push(child.dataset.nodeId));
   }
   return [...new Set(ids.filter(Boolean))];
 }
@@ -127,7 +127,7 @@ function newArtboard(adapter, rootEl, options, fragmentEl = null) {
   if (only?.matches(INSTANCE)) {
     if (id) only.dataset.nodeId = id;
     if (finite(width)) only.style.width = px(width);
-    return /** @type {HTMLElement} */ (asArtboard(only, { name: name || only.dataset.label, ...at }));
+    return /** @type {HTMLElement} */ (asArtboard(only, { name: /** @type {string} */ (name || only.dataset.label), ...at }));
   }
   if (background != null && background !== '' && !CSS.supports('background-color', background)) throw new Error(`"${background}" is not a valid background color.`);
   const w = finite(width) ? Number(width) : parseFloat(only?.style.width ?? '') || 390;
@@ -191,7 +191,7 @@ export function container(adapter, el, slotName = null, replaceSlot = false) {
   }
   if (!slot) return el;
   recordOverrides(adapter.app.scene, adapter.document, instance);
-  if (replaceSlot || !slotIsCustom(instance, slot.dataset.slot)) slot.replaceChildren();
+  if (replaceSlot || !slotIsCustom(instance, /** @type {string} */ (slot.dataset.slot))) slot.replaceChildren();
   return slot;
 }
 
@@ -364,9 +364,11 @@ function setTextOne(adapter, nodeId, rawValue, isHtml = false) {
  * @returns {Record<string, any>}
  */
 export function setTextContent(adapter, args = {}) {
+  /** @param {Record<string, any>} u @returns {any} */
   const valueOf = (u) => (u.html !== undefined ? u.html : u.textContent);
+  /** @param {Record<string, any>} u @returns {boolean} */
   const isHtml = (u) => u.html !== undefined;
-  const updated = args.updates.map((u) => setTextOne(adapter, u.nodeId, valueOf(u), isHtml(u)));
+  const updated = /** @type {Array<Record<string, any>>} */ (args.updates).map((u) => setTextOne(adapter, u.nodeId, valueOf(u), isHtml(u)));
   return { ok: true, updated, updates: updated };
 }
 
@@ -387,7 +389,7 @@ export function renameElement(el, name) {
  * @returns {Record<string, any>}
  */
 export function renameNodes(adapter, args) {
-  const { updates } = args;
+  const updates = /** @type {Array<{ nodeId: string, name: string }>} */ (args.updates);
   const found = updates.map(({ nodeId, name }) => {
     if (!name.trim()) throw new Error('A layer name can\'t be empty.');
     return /** @type {[HTMLElement, string]} */ ([find(adapter, nodeId).el, name.trim()]);
@@ -403,7 +405,7 @@ export function renameNodes(adapter, args) {
  * @returns {Record<string, any>}
  */
 export function deleteNodes(adapter, args) {
-  const found = args.nodeIds.map((id) => find(adapter, id).el);
+  const found = /** @type {string[]} */ (args.nodeIds).map((id) => find(adapter, id).el);
   found.forEach((el) => { touch(adapter, el); el.remove(); });
   return { ok: true, deleted: args.nodeIds };
 }

@@ -6,7 +6,7 @@
 import { isPlainObject, authorUserIdFor } from './helpers.js';
 
 /** @typedef {import('../document.js').PaperDocument} PaperDocument */
-/** @typedef {{ id: string, nodeId: string | null, pageId: string, x: number, y: number, status: string, author: string, authorUserId: string, createdAt: string, updatedAt: string, messages: any[] }} CommentThread */
+/** @typedef {import('./comments.js').CommentThread} CommentThread */
 /** @typedef {{ userId: string, displayName: string, threadsStarted: number, threadCount: number, messageCount: number, firstSeenAt: string | null, lastActivityAt: string | null, lastSeenAt: string | null }} CommentAuthor */
 
 /**

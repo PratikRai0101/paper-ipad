@@ -15,6 +15,7 @@ import {
 
 /** @typedef {import('../document.js').PaperDocument} PaperDocument */
 /** @typedef {{ name: string, cssVar: string, type: string, value: string, description?: string, aliasOf?: string | null, group: string }} TokenRecord */
+/** @typedef {{ name: string, cssVar: string, type: string, value: string, description: string, aliasOf: string | null }} PublicToken */
 
 /**
  * @param {PaperDocument} doc
@@ -95,7 +96,7 @@ export function resolveAliases(doc) {
 
 /**
  * @param {TokenRecord} token
- * @returns {{ name: string, cssVar: string, type: string, value: string, description: string, aliasOf: string | null }}
+ * @returns {PublicToken}
  */
 export function publicToken(token) {
   return {
@@ -305,9 +306,15 @@ export function setTokens(doc, updates) {
   }
 
   // Whatever pointed at a deleted token keeps the value it had, unless that token was made again in the same call
+  /**
+   * @param {TokenRecord} token
+   * @param {string | null | undefined} alias
+   * @returns {boolean}
+   */
   const isTarget = (token, alias) => token.name === alias || token.cssVar === alias;
   for (const token of doc.tokens) {
     if (!token.aliasOf || !token.value) continue;
+    /** @param {TokenRecord} other @returns {boolean} */
     const names = (other) => isTarget(other, token.aliasOf);
     if ([...deletedTokens].some(names) && !doc.tokens.some(names)) token.aliasOf = null;
   }
@@ -424,6 +431,7 @@ export function toTokensCss(doc, options = {}) {
  */
 export function getCssVarsMap(doc) {
   try { doc._resolveAliases(); } catch { /* keep last values */ }
+  /** @type {Record<string, string>} */
   const out = {};
   for (const token of doc.tokens) if (isSafeTokenValue(token.value)) out[token.cssVar] = token.value;
   return out;

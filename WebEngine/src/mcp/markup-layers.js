@@ -10,56 +10,104 @@ import { componentPropsError } from './component-source.js';
 import { wildcardMatch } from './results.js';
 import { has } from './validate.js';
 
+/** @typedef {import('../document.js').PaperDocument} PaperDocument */
+/** @typedef {import('../document/pages.js').Page} Page */
+/** @typedef {import('../document/components.js').ComponentRecord} ComponentRecord */
+/**
+ * @typedef {Object} MarkupNode
+ * @property {string} tag
+ * @property {string} [name]
+ * @property {Map<string, string>} attrs
+ * @property {MarkupNode[]} children
+ * @property {MarkupNode | null} parent
+ * @property {number} start
+ * @property {number} openEnd
+ * @property {number} closeStart
+ * @property {number} end
+ * @property {boolean} [selfClosed]
+ */
+/** @typedef {{ page: Page, node: MarkupNode, isPage?: boolean }} NodeTarget */
+/** @typedef {{ styleName?: string, styleValue?: string }} StyleFilter */
+
 const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const CHILDLESS_TAGS = new Set([...VOID_TAGS, 'svg', 'video', 'canvas']);
+/** @type {Record<string, string>} */
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'', nbsp: '\u00A0' };
 const UNITLESS = /^(?:opacity|z-index|flex|flex-grow|flex-shrink|order|font-weight|line-height|zoom|scale|aspect-ratio|column-count|orphans|widows|grid-(?:row|column|area).*|(?:fill|stroke|stop|flood)-opacity|animation-iteration-count|-webkit-line-clamp|--.*)$/;
+/** @param {string} prop @returns {string} */
 const kebab = (prop) => (prop.startsWith('--') ? prop : prop.replace(/^(webkit|moz)(?=[A-Z])/i, '-$1').replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`).toLowerCase());
 
+/** @param {unknown} text @returns {string} */
 const decodeHtml = (text) => String(text ?? '').replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (all, hex, dec, name) => {
   if (name) return ENTITIES[name.toLowerCase()] ?? all;
   const code = parseInt(hex ?? dec, hex ? 16 : 10);
   return code <= 0x10FFFF ? String.fromCodePoint(code) : all;
 });
+/** @param {unknown} html @returns {string} */
 export const plainText = (html) => decodeHtml(String(html ?? '').replace(/<!--[\s\S]*?-->|<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 
-/** Where every element of some markup starts and ends. `attrs` holds the attributes as they are written, still encoded. */
+/**
+ * Where every element of some markup starts and ends. `attrs` holds the attributes as they are written, still encoded.
+ * @param {string} html
+ * @returns {MarkupNode}
+ */
 function parseMarkup(html) {
+  /** @type {MarkupNode} */
   const root = { tag: '', attrs: new Map(), children: [], parent: null, start: 0, openEnd: 0, closeStart: html.length, end: html.length };
+  /** @type {MarkupNode} */
   let open = root;
   for (const match of html.matchAll(/<!--[\s\S]*?-->|<(\/?)([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi)) {
     const [text, closing, name, rest] = match;
     if (!name) continue;
     const tag = name.toLowerCase();
-    const end = match.index + text.length;
+    const index = /** @type {number} */ (match.index);
+    const end = index + text.length;
     if (closing) {
       let target = open;
-      while (target !== root && target.tag !== tag) target = target.parent;
+      while (target !== root && target.tag !== tag) target = /** @type {MarkupNode} */ (target.parent);
       if (target === root) continue;
-      for (; open !== target; open = open.parent) open.closeStart = open.end = match.index;
-      target.closeStart = match.index;
+      for (; open !== target; open = /** @type {MarkupNode} */ (open.parent)) open.closeStart = open.end = index;
+      target.closeStart = index;
       target.end = end;
-      open = target.parent;
+      open = /** @type {MarkupNode} */ (target.parent);
       continue;
     }
+    /** @type {Map<string, string>} */
     const attrs = new Map();
     for (const [, key, double, single, bare] of rest.matchAll(/([^\s=/"'>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) attrs.set(key, double ?? single ?? bare ?? '');
-    const node = { tag, name, attrs, children: [], parent: open, start: match.index, openEnd: end, closeStart: end, end };
+    /** @type {MarkupNode} */
+    const node = { tag, name, attrs, children: [], parent: open, start: index, openEnd: end, closeStart: end, end };
     open.children.push(node);
     node.selfClosed = /\/\s*$/.test(rest);
     if (!VOID_TAGS.has(tag) && !node.selfClosed) open = node;
   }
-  for (; open !== root; open = open.parent) open.closeStart = open.end = html.length;
+  for (; open !== root; open = /** @type {MarkupNode} */ (open.parent)) open.closeStart = open.end = html.length;
   return root;
 }
 
+/**
+ * @param {MarkupNode} node
+ * @param {string} name
+ * @returns {string | null}
+ */
 const attr = (node, name) => (node.attrs.has(name) ? decodeHtml(node.attrs.get(name)) : null);
+/** @param {MarkupNode} node @returns {string | null} */
 export const nodeIdOf = (node) => attr(node, 'data-node-id');
+/** @param {MarkupNode} node @returns {string[]} */
 const classesOf = (node) => (attr(node, 'class') || '').split(/\s+/).filter(Boolean);
+/** @param {MarkupNode} node @returns {boolean} */
 export const isBoard = (node) => classesOf(node).includes('paper-artboard');
-/** Parts of the app that sit between the layers */
+/**
+ * Parts of the app that sit between the layers
+ * @param {MarkupNode} node
+ * @returns {boolean}
+ */
 const isChrome = (node) => node.tag === 'canvas' || node.attrs.has('data-shader-chip') || classesOf(node).some((name) => name === 'ab-label' || name === 'comment-pin');
 
+/**
+ * @param {MarkupNode} node
+ * @returns {Generator<MarkupNode>}
+ */
 function* descendants(node) {
   for (const child of node.children) {
     if (isChrome(child)) continue;
@@ -68,11 +116,20 @@ function* descendants(node) {
   }
 }
 
-/** The nearest elements below a node that have an id */
+/**
+ * The nearest elements below a node that have an id
+ * @param {MarkupNode} node
+ * @returns {MarkupNode[]}
+ */
 export const layersOf = (node) => (node.tag === 'svg' ? [] : node.children.filter((child) => !isChrome(child))
   .flatMap((child) => (nodeIdOf(child) ? [child] : layersOf(child))));
 
-/** The opening tag again, with some attributes changed. null removes one. */
+/**
+ * The opening tag again, with some attributes changed. null removes one.
+ * @param {MarkupNode} node
+ * @param {Record<string, string | null>} changes
+ * @returns {string}
+ */
 function openingTag(node, changes) {
   const attrs = new Map(node.attrs);
   for (const [key, value] of Object.entries(changes)) {
@@ -83,26 +140,43 @@ function openingTag(node, changes) {
   return `<${node.name}${written}${node.selfClosed ? ' /' : ''}>`;
 }
 
+/**
+ * @param {string | null | undefined} css
+ * @returns {Map<string, string>}
+ */
 const readStyle = (css) => new Map(/** @type {Array<[string, string]>} */ (splitTopLevel(css || '', ';').map((part) => {
   const colon = part.indexOf(':');
   return [part.slice(0, colon).trim(), part.slice(colon + 1).trim()];
 }).filter(([prop, value]) => prop && value)));
+/**
+ * @param {Map<string, string>} style
+ * @returns {string | null}
+ */
 const writeStyle = (style) => [...style].map(([prop, value]) => `${prop}: ${value};`).join(' ') || null;
 
-/** Styles from an agent as CSS declarations. Refuses what the sanitizer would drop. */
+/**
+ * Styles from an agent as CSS declarations. Refuses what the sanitizer would drop.
+ * @param {Record<string, any>} styles
+ * @returns {Array<[string, string | null]>}
+ */
 export function cleanStyles(styles) {
   return Object.entries(styles).map(([key, value]) => {
     const prop = kebab(key);
     const text = typeof value === 'number' && value !== 0 && !UNITLESS.test(prop) ? `${value}px` : String(value).trim();
-    if (!text) return [prop, null];
+    if (!text) return /** @type {[string, string | null]} */ ([prop, null]);
     const kept = /^(?:--)?[\w-]+$/.test(prop)
       ? readStyle(attr(parseMarkup(jsxToSafeHtml(`<i style="${escapeHtml(`${prop}: ${text}`)}"></i>`)).children[0], 'style'))
       : new Map();
     if (kept.size !== 1 || !kept.has(prop)) throw new Error(`Nothing was changed. Not valid CSS here: ${key}: ${value}`);
-    return [prop, kept.get(prop)];
+    return /** @type {[string, string | null]} */ ([prop, /** @type {string} */ (kept.get(prop))]);
   });
 }
 
+/**
+ * @param {Map<string, string>} style
+ * @param {Array<[string, string | null]>} declarations
+ * @returns {Map<string, string>}
+ */
 function applyCss(style, declarations) {
   for (const [prop, value] of declarations) {
     if (value === null) style.delete(prop);
@@ -125,8 +199,13 @@ export const RICH_TEXT_STYLES = new Set([
   'white-space', 'opacity'
 ]);
 
-/** Keeps only rich-text-safe CSS declarations, as a style attribute value, or null when none are left. */
+/**
+ * Keeps only rich-text-safe CSS declarations, as a style attribute value, or null when none are left.
+ * @param {string | null | undefined} raw
+ * @returns {string | null}
+ */
 export function filterRichTextStyle(raw) {
+  /** @type {string[]} */
   const kept = [];
   for (const decl of splitTopLevel(raw || '', ';')) {
     const colon = decl.indexOf(':');
@@ -140,10 +219,15 @@ export function filterRichTextStyle(raw) {
   return kept.length ? `${kept.join('; ')};` : null;
 }
 
-/** Strips block tags and non-text CSS from rich HTML sent to set_text_content, without a DOM. */
+/**
+ * Strips block tags and non-text CSS from rich HTML sent to set_text_content, without a DOM.
+ * @param {unknown} html
+ * @returns {string}
+ */
 export function sanitizeRichTextHtml(html) {
   const source = String(html ?? '');
   const root = parseMarkup(source);
+  /** @param {MarkupNode} container @returns {string} */
   const childrenHtml = (container) => {
     let out = '';
     let cursor = container.openEnd;
@@ -155,10 +239,12 @@ export function sanitizeRichTextHtml(html) {
     out += source.slice(cursor, container.closeStart);
     return out;
   };
+  /** @param {MarkupNode} node @returns {string} */
   const nodeHtml = (node) => {
     if (RICH_TEXT_DROP.has(node.tag)) return '';
     const inner = childrenHtml(node);
     if (!RICH_TEXT_TAGS.has(node.tag)) return inner;
+    /** @type {string[]} */
     const attrs = [];
     if (node.tag === 'a') {
       for (const name of ['href', 'target', 'rel']) {
@@ -175,8 +261,14 @@ export function sanitizeRichTextHtml(html) {
   return childrenHtml(root);
 }
 
+/**
+ * @param {string} html
+ * @param {MarkupNode} node
+ * @returns {boolean}
+ */
 function hasDirectTextNode(html, node) {
   let cursor = node.openEnd;
+  /** @param {unknown} chunk @returns {boolean} */
   const isText = (chunk) => Boolean(decodeHtml(String(chunk).replace(/<!--[\s\S]*?-->/g, '')).trim());
   for (const child of node.children) {
     if (isText(html.slice(cursor, child.start))) return true;
@@ -185,7 +277,12 @@ function hasDirectTextNode(html, node) {
   return isText(html.slice(cursor, node.closeStart));
 }
 
-/** The node's text with app chrome, such as artboard labels and shader chips, left out. */
+/**
+ * The node's text with app chrome, such as artboard labels and shader chips, left out.
+ * @param {string} html
+ * @param {MarkupNode} container
+ * @returns {string}
+ */
 function contentText(html, container) {
   let out = '';
   let cursor = container.openEnd;
@@ -198,14 +295,21 @@ function contentText(html, container) {
   return out;
 }
 
-const pxOf = (value) => (/^-?[\d.]+(?:px)?$/.test(value ?? '') ? parseFloat(value) : null);
+/**
+ * @param {string | null | undefined} value
+ * @returns {number | null}
+ */
+const pxOf = (value) => (/^-?[\d.]+(?:px)?$/.test(value ?? '') ? parseFloat(/** @type {string} */ (value)) : null);
 
 /** Layers of a document that has no canvas: reads and edits the markup of its pages */
 export class MarkupLayers {
+  /** @param {PaperDocument} doc */
   constructor(doc) { this.doc = doc; }
 
+  /** @returns {Page[]} */
   pages() { return this.doc.pages.filter((page) => !page.divider); }
 
+  /** @param {unknown} [pageId] @returns {Page} */
   page(pageId) {
     const page = this.doc.getPage(pageId ?? this.doc.activePageId);
     if (!page) throw new Error(`Page not found: ${pageId}`);
@@ -213,8 +317,10 @@ export class MarkupLayers {
     return page;
   }
 
+  /** @param {Page} page @returns {MarkupNode} */
   root(page) { return parseMarkup(page.html || ''); }
 
+  /** @param {string} nodeId @returns {NodeTarget | null} */
   lookup(nodeId) {
     for (const page of this.pages()) {
       if (!page.html?.includes('data-node-id')) continue;
@@ -223,33 +329,56 @@ export class MarkupLayers {
     return null;
   }
 
+  /** @param {string} nodeId @returns {NodeTarget} */
   find(nodeId) {
     const found = this.lookup(nodeId.trim());
     if (!found) throw new Error(`Node not found: ${nodeId}`);
     return found;
   }
 
+  /** @returns {Set<string>} */
   ids() {
-    return new Set(this.pages().flatMap((page) => [...descendants(this.root(page))].map(nodeIdOf).filter(Boolean)));
+    return new Set(/** @type {string[]} */ (this.pages().flatMap((page) => [...descendants(this.root(page))].map(nodeIdOf).filter(Boolean))));
   }
 
-  /** Replaces part of a page's markup */
+  /**
+   * Replaces part of a page's markup
+   * @param {Page} page
+   * @param {number} start
+   * @param {number} end
+   * @param {string} text
+   * @returns {void}
+   */
   splice(page, start, end, text) {
     this.doc.setPageHtml(page.id, page.html.slice(0, start) + text + page.html.slice(end));
   }
 
+  /**
+   * @param {NodeTarget} target
+   * @param {Record<string, string | null>} changes
+   * @returns {void}
+   */
   setAttrs({ page, node }, changes) { this.splice(page, node.start, node.openEnd, openingTag(node, changes)); }
 
+  /** @param {NodeTarget} target @returns {string} */
   outer({ page, node }) { return page.html.slice(node.start, node.end); }
 
+  /** @param {NodeTarget} target @returns {string} */
   inner({ page, node }) { return page.html.slice(node.openEnd, node.closeStart); }
 
-  /** Gives every layer in some new markup an id no other layer has. `fresh` renews the ones it came with. */
+  /**
+   * Gives every layer in some new markup an id no other layer has. `fresh` renews the ones it came with.
+   * @param {string} html
+   * @param {boolean} [fresh]
+   * @returns {{ html: string, idMap: Record<string, string>, roots: Array<string | null> }}
+   */
   withIds(html, fresh = false) {
     const used = this.ids();
+    /** @type {Record<string, string>} */
     const idMap = {};
     let n = 0;
     let out = html;
+    /** @type {Array<[MarkupNode, string]>} */
     const renamed = [];
     for (const node of descendants(parseMarkup(html))) {
       const id = nodeIdOf(node);
@@ -264,7 +393,7 @@ export class MarkupLayers {
     return { html: out, idMap, roots: layersOf(parseMarkup(out)).map(nodeIdOf) };
   }
 
-  /** @param {{ page: any, node: any }} target */
+  /** @param {NodeTarget} target @returns {Record<string, any>} */
   describe({ page, node }) {
     const ref = attr(node, 'data-component-ref');
     const comp = ref ? this.doc.getComponent(ref) : null;
@@ -276,8 +405,8 @@ export class MarkupLayers {
       && contentChildren.every((child) => INLINE_TEXT_TAGS.has(child.tag));
     const text = CHILDLESS_TAGS.has(node.tag) || (kids.length && !mixedInlineText) ? '' : plainText(contentText(page.html, node));
     const shader = attr(node, 'data-shader');
-    let parent = node.parent;
-    while (parent.parent && !nodeIdOf(parent)) parent = parent.parent;
+    let parent = /** @type {MarkupNode} */ (node.parent);
+    while (parent.parent && !nodeIdOf(parent)) parent = /** @type {MarkupNode} */ (parent.parent);
     const type = attr(node, 'data-slot') ? 'slot' : comp ? 'component-instance' : isBoard(node) ? 'artboard' : shader ? 'shader'
       : node.tag === 'img' ? 'image' : node.tag === 'svg' ? 'svg' : text ? 'text' : 'frame';
     const size = Object.fromEntries([['x', 'left'], ['y', 'top'], ['width', 'width'], ['height', 'height']]
@@ -292,26 +421,34 @@ export class MarkupLayers {
     };
   }
 
+  /** @param {MarkupNode} node @param {string} name @returns {any} */
   instanceProps(node, name) {
     try { return JSON.parse(attr(node, name) || '{}'); } catch { return {}; }
   }
 
+  /** @param {{ node: MarkupNode }} target @returns {Record<string, string>} */
   styles({ node }) {
     return Object.fromEntries([...readStyle(attr(node, 'style'))].map(([prop, value]) => [prop.startsWith('--') ? prop : camel(prop), value]));
   }
 
-  /** A node, or a whole page as if it were one */
+  /**
+   * A node, or a whole page as if it were one
+   * @param {string} id
+   * @returns {NodeTarget | null}
+   */
   target(id) {
     const page = this.doc.getPage(id);
     return page && !page.divider ? { page, node: this.root(page), isPage: true } : this.lookup(id);
   }
 
   /**
-   * @param {{ page: any, node: any, isPage?: boolean }} target
+   * @param {NodeTarget} target
    * @param {number} depth
+   * @returns {Record<string, any>}
    */
   summary({ page, node, isPage }, depth) {
     const kids = layersOf(node);
+    /** @type {Record<string, any>} */
     const about = isPage ? { nodeId: page.id, name: page.title, type: 'page', pageId: page.id } : this.describe({ page, node });
     delete about.childIds;
     return depth <= 0
@@ -319,6 +456,17 @@ export class MarkupLayers {
       : { ...about, children: kids.map((kid) => this.summary({ page, node: kid }, depth - 1)) };
   }
 
+  /**
+   * @param {{
+   *   name?: string,
+   *   textValue?: string,
+   *   filters?: StyleFilter[],
+   *   componentId?: string,
+   *   nodeId?: string,
+   *   pageId?: string
+   * }} options
+   * @returns {Array<Record<string, any>>}
+   */
   search({ name, textValue, filters = [], componentId, nodeId, pageId }) {
     const scopes = nodeId ? [this.target(nodeId) ?? this.find(nodeId)] : (pageId ? [this.page(pageId)] : this.pages()).map((page) => ({ page, node: this.root(page) }));
     const nodes = scopes.flatMap(({ page, node }) => [...(nodeIdOf(node) ? [node] : []), ...descendants(node)].map((item) => ({ page, node: item })));
@@ -327,6 +475,7 @@ export class MarkupLayers {
       if (textValue && !(info.text && wildcardMatch(textValue, info.text))) return false;
       if (componentId && info.componentId !== componentId && info.component !== componentId) return false;
       const style = [...readStyle(attr(item.node, 'style'))];
+      /** @param {string | undefined} styleName @param {string} prop @returns {boolean} */
       const nameMatch = (styleName, prop) => {
         if (!styleName) return true;
         if (wildcardMatch(styleName, prop) || wildcardMatch(styleName, camel(prop))) return true;
@@ -334,6 +483,7 @@ export class MarkupLayers {
         if (!styleName.includes('*') && wanted.startsWith(`${prop}-`)) return true;
         return false;
       };
+      /** @param {unknown} styleValue @returns {string} */
       const tokenOf = (styleValue) => {
         const raw = String(styleValue ?? '').trim();
         const match = raw.match(/^var\(\s*(--[\w-]+)\s*\)$/);
@@ -353,6 +503,7 @@ export class MarkupLayers {
 
   /* ── editing ── */
 
+  /** @param {Page} page @returns {{ left: number, top: number }} */
   freeSpot(page) {
     const boards = this.root(page).children.filter(isBoard).map((node) => readStyle(attr(node, 'style')));
     if (!boards.length) return { left: 60, top: 60 };
@@ -363,8 +514,9 @@ export class MarkupLayers {
   }
 
   /**
-   * @param {any} page
-   * @param {{ id?: string, name?: string, x?: number, y?: number, declarations?: any[], html?: string }} options
+   * @param {Page} page
+   * @param {{ id?: string, name?: string, x?: number, y?: number, declarations?: Array<[string, string | null]>, html?: string }} options
+   * @returns {{ nodeId: string, html: string }}
    */
   addBoard(page, { id, name = 'Artboard', x, y, declarations = [], html = '' }) {
     if (id && this.ids().has(id)) throw new Error(`A node with id "${id}" already exists.`);
@@ -376,9 +528,10 @@ export class MarkupLayers {
     const made = this.withIds(shell);
     const before = page.html?.trim() ? `${page.html}\n` : '';
     this.doc.setPageHtml(page.id, before + made.html);
-    return { nodeId: made.roots[0], html: made.html };
+    return { nodeId: /** @type {string} */ (made.roots[0]), html: made.html };
   }
 
+  /** @param {string} nodeId @param {Record<string, any>} styles @returns {Record<string, any>} */
   setStyles(nodeId, styles) {
     const declarations = cleanStyles(styles);
     const found = this.find(nodeId);
@@ -386,9 +539,14 @@ export class MarkupLayers {
     return { nodeId, styles };
   }
 
-  /** What an element holds besides layers, which stays when its content is replaced */
+  /**
+   * What an element holds besides layers, which stays when its content is replaced
+   * @param {NodeTarget} target
+   * @returns {string}
+   */
   chromeOf({ page, node }) { return node.children.filter(isChrome).map((child) => page.html.slice(child.start, child.end)).join(''); }
 
+  /** @param {string} nodeId @param {unknown} html @returns {{ nodeId: string, text: string }} */
   setText(nodeId, html) {
     const found = this.find(nodeId);
     if (CHILDLESS_TAGS.has(found.node.tag)) throw new Error(`${nodeId} is a <${found.node.tag}>, which has no text.`);
@@ -400,6 +558,7 @@ export class MarkupLayers {
     return { nodeId, text: plainText(content) };
   }
 
+  /** @param {string} nodeId @param {string} name @returns {void} */
   rename(nodeId, name) {
     if (!name.trim()) throw new Error('A layer name can\'t be empty.');
     const found = this.find(nodeId);
@@ -408,12 +567,18 @@ export class MarkupLayers {
     this.setAttrs(found, { 'data-label': name.trim() });
   }
 
+  /** @param {string} nodeId @returns {void} */
   remove(nodeId) {
     const { page, node } = this.find(nodeId);
     this.splice(page, node.start, node.end, '');
   }
 
-  /** Where children of a node go: into the slot, for a component instance */
+  /**
+   * Where children of a node go: into the slot, for a component instance
+   * @param {NodeTarget} target
+   * @param {string | null} [slot]
+   * @returns {NodeTarget}
+   */
   container(target, slot) {
     if (target.isPage) return target;
     const { page, node } = target;
@@ -423,7 +588,8 @@ export class MarkupLayers {
       return target;
     }
     const slots = [...descendants(node)].filter((item) => attr(item, 'data-slot'));
-    const named = (names) => slots.find((item) => names.includes(attr(item, 'data-slot')));
+    /** @param {string[]} names @returns {MarkupNode | undefined} */
+    const named = (names) => slots.find((item) => names.includes(/** @type {string} */ (attr(item, 'data-slot'))));
     const wanted = slot ? named(/^(?:default|children)$/.test(slot) ? ['default', 'children'] : [slot]) : named(['default', 'children']) ?? (slots.length === 1 ? slots[0] : null);
     if (slot && !wanted) throw new Error(`Slot "${slot}" not found on component instance ${nodeIdOf(node)}.`);
     return wanted ? { page, node: wanted } : target;
@@ -432,8 +598,9 @@ export class MarkupLayers {
   /** Markup of a layer for its new place: artboards have a position on the page, other layers don't */
   /**
    * @param {string} html
-   * @param {any} page
-   * @param {{ onPage: boolean, name?: string }} options
+   * @param {Page} page
+   * @param {{ onPage: boolean, name?: string | null }} options
+   * @returns {string}
    */
   fitted(html, page, { onPage, name }) {
     const [node] = parseMarkup(html).children;
@@ -445,15 +612,29 @@ export class MarkupLayers {
       applyCss(style, [['left', `${left}px`], ['top', `${top}px`]]);
     }
     const classes = classesOf(node).filter((item) => item !== 'paper-artboard').concat(onPage ? 'paper-artboard' : []);
-    const label = onPage ? { 'data-label': attr(node, 'data-label') || name || 'Frame' } : {};
-    return openingTag(node, { class: classes.join(' ') || null, style: writeStyle(style), ...label }) + html.slice(node.openEnd);
+    /** @type {Record<string, string | null>} */
+    const changes = { class: classes.join(' ') || null, style: writeStyle(style) };
+    if (onPage) changes['data-label'] = attr(node, 'data-label') || name || 'Frame';
+    return openingTag(node, changes) + html.slice(node.openEnd);
   }
 
+  /**
+   * @param {NodeTarget} target
+   * @param {string} html
+   * @param {number} [index]
+   * @returns {void}
+   */
   insert(target, html, index = Infinity) {
     const kids = layersOf(target.node);
-    this.splice(target.page, ...(index < kids.length ? [kids[index].start, kids[index].start] : [target.node.closeStart, target.node.closeStart]), html);
+    const at = index < kids.length ? kids[index].start : target.node.closeStart;
+    this.splice(target.page, at, at, html);
   }
 
+  /**
+   * @param {{ targetNodeId: string, mode?: string, slot?: string | null }} options
+   * @param {string} safeHtml
+   * @returns {Record<string, any>}
+   */
   write({ targetNodeId, mode, slot }, safeHtml) {
     const target = this.target(targetNodeId.trim()) ?? this.find(targetNodeId);
     const { page, node, isPage } = target;
@@ -492,7 +673,7 @@ export class MarkupLayers {
         const [board] = parseMarkup(html).children;
         const kept = readStyle(attr(board, 'style'));
         for (const prop of ['width', 'height', 'min-height', 'background-color', 'background']) {
-          if (style.get(prop) && !kept.get(prop)) kept.set(prop, style.get(prop));
+          if (style.get(prop) && !kept.get(prop)) kept.set(prop, /** @type {string} */ (style.get(prop)));
         }
         html = openingTag(board, { style: writeStyle(kept) }) + html.slice(board.openEnd);
       } else html = `${openingTag(node, {})}${html}</${node.name}>`;
@@ -505,6 +686,10 @@ export class MarkupLayers {
     return { nodeId: ids[0] ?? null, nodeIds: ids, replacedNodeId: targetNodeId, ...about, html };
   }
 
+  /**
+   * @param {{ id: string, parentId?: string | null }} options
+   * @returns {Record<string, any>}
+   */
   duplicate({ id, parentId }) {
     const source = this.find(id);
     const copy = this.withIds(this.outer(source), true);
@@ -525,9 +710,13 @@ export class MarkupLayers {
     return { result: { sourceId: id, nodeId, parentId: this.describe(this.find(nodeId)).parentId }, idMap: copy.idMap };
   }
 
+  /**
+   * @param {{ nodeId: string, before?: string | null, after?: string | null, parentId?: string | null, index?: number }} options
+   * @returns {Record<string, any>}
+   */
   move({ nodeId, before, after, parentId, index }) {
     const source = this.find(nodeId);
-    const anchorId = before ?? after ?? parentId;
+    const anchorId = /** @type {string} */ (before ?? after ?? parentId);
     const anchor = before ?? after ? this.find(anchorId) : this.target(anchorId.trim()) ?? this.find(anchorId);
     if (before === nodeId || after === nodeId) throw new Error('Cannot move a node relative to itself.');
     if (anchor.page === source.page && !anchor.isPage && anchor.node.start >= source.node.start && anchor.node.end <= source.node.end) {
@@ -538,8 +727,8 @@ export class MarkupLayers {
     const html = this.outer(source);
     this.splice(source.page, source.node.start, source.node.end, '');
     // Offsets have shifted, so the destination is looked up again
-    const place = parentId ? this.container(this.target(anchorId.trim())) : this.find(anchorId);
-    const onPage = parentId ? Boolean(place.isPage) : !place.node.parent.parent;
+    const place = parentId ? this.container(/** @type {NodeTarget} */ (this.target(anchorId.trim()))) : this.find(anchorId);
+    const onPage = parentId ? Boolean(place.isPage) : !(/** @type {MarkupNode} */ (place.node.parent)).parent;
     const fitted = this.fitted(html, place.page, { onPage });
     if (parentId) this.insert(place, fitted, index);
     else {
@@ -547,12 +736,20 @@ export class MarkupLayers {
       this.splice(place.page, offset, offset, fitted);
     }
     const now = this.describe(this.find(nodeId));
-    const siblings = layersOf(this.target(now.parentId).node).map(nodeIdOf);
+    const parentTarget = /** @type {NodeTarget} */ (this.target(now.parentId));
+    const siblings = layersOf(parentTarget.node).map(nodeIdOf);
     return { result: { nodeId, parentId: now.parentId, index: siblings.indexOf(nodeId), pageId: now.pageId }, parents: [oldParent, now.parentId] };
   }
 
+  /**
+   * @param {string} nodeId
+   * @param {Record<string, any>} props
+   * @param {string[]} [resetProps]
+   * @returns {Record<string, any>}
+   */
   setShader(nodeId, props, resetProps = []) {
     const found = this.find(nodeId);
+    /** @type {Record<string, string>} */
     const names = {
       type: 'data-shader', angle: 'data-shader-angle', tilt: 'data-shader-tilt', speed: 'data-shader-speed', intensity: 'data-shader-intensity',
       scale: 'data-shader-scale', tintHex: 'data-shader-tint'
@@ -567,6 +764,12 @@ export class MarkupLayers {
     return { nodeId, props };
   }
 
+  /**
+   * @param {string} nodeId
+   * @param {Record<string, any>} [props]
+   * @param {string[]} [resetProps]
+   * @returns {Record<string, any>}
+   */
   setProps(nodeId, props = {}, resetProps = []) {
     const { node } = this.find(nodeId);
     const comp = this.doc.getComponent(attr(node, 'data-component-ref'));
@@ -582,16 +785,31 @@ export class MarkupLayers {
     return { nodeId, componentId: comp.id, props: { ...comp.props, ...own } };
   }
 
+  /**
+   * @param {ComponentRecord} comp
+   * @param {Record<string, any>} own
+   * @returns {string}
+   */
   draw(comp, own) {
     return jsxToSafeHtml(`<${comp.name} {...${JSON.stringify(own)}} />`, { components: this.doc.listComponents(), slotMarkers: true });
   }
 
-  /** The slots of an instance that hold something else than the component puts there, with their content */
+  /**
+   * The slots of an instance that hold something else than the component puts there, with their content
+   * @param {{ page: Page, node: MarkupNode }} target
+   * @returns {Map<string | null, string>}
+   */
   customSlots({ page, node }) {
     const comp = this.doc.getComponent(attr(node, 'data-component-ref'));
     if (!comp) return new Map();
+    /**
+     * @param {string} html
+     * @param {MarkupNode} root
+     * @returns {Map<string | null, string>}
+     */
     const slots = (html, root) => new Map([...descendants(root)].filter((item) => attr(item, 'data-slot'))
       .map((item) => [attr(item, 'data-slot'), html.slice(item.openEnd, item.closeStart)]));
+    /** @param {string} html @returns {string} */
     const bare = (html) => [...descendants(parseMarkup(html))].reverse()
       .reduce((out, item) => out.slice(0, item.start) + openingTag(item, { 'data-node-id': null }) + out.slice(item.openEnd), html);
     const html = this.draw(comp, this.instanceProps(node, 'data-own-props'));
@@ -599,17 +817,28 @@ export class MarkupLayers {
     return new Map([...slots(page.html, node)].filter(([name, content]) => bare(content) !== bare(plain.get(name) ?? '')));
   }
 
-  /** Instances of a component that are drawn on their own, so not the fixed parts of other instances */
+  /**
+   * Instances of a component that are drawn on their own, so not the fixed parts of other instances
+   * @param {ComponentRecord} comp
+   * @returns {Array<{ nodeId: string, own: any, filled: Map<string | null, string> }>}
+   */
   instancesOf(comp) {
     return this.pages().flatMap((page) => [...descendants(this.root(page))].filter((node) => {
       if (!nodeIdOf(node) || this.doc.getComponent(attr(node, 'data-component-ref')) !== comp) return false;
-      let up = node.parent;
-      while (up.parent && !up.attrs.has('data-slot') && !up.attrs.has('data-component-ref')) up = up.parent;
+      let up = /** @type {MarkupNode} */ (node.parent);
+      while (up.parent && !up.attrs.has('data-slot') && !up.attrs.has('data-component-ref')) up = /** @type {MarkupNode} */ (up.parent);
       return !up.attrs.has('data-component-ref') || up.attrs.has('data-slot');
-    }).map((node) => ({ nodeId: nodeIdOf(node), own: this.instanceProps(node, 'data-own-props'), filled: this.customSlots({ page, node }) })));
+    }).map((node) => ({ nodeId: /** @type {string} */ (nodeIdOf(node)), own: this.instanceProps(node, 'data-own-props'), filled: this.customSlots({ page, node }) })));
   }
 
-  /** Draws an instance again from its component. What was put in its slots stays. */
+  /**
+   * Draws an instance again from its component. What was put in its slots stays.
+   * @param {string} nodeId
+   * @param {ComponentRecord} comp
+   * @param {Record<string, any>} own
+   * @param {Map<string | null, string>} [filled]
+   * @returns {void}
+   */
   redraw(nodeId, comp, own, filled = this.customSlots(this.find(nodeId))) {
     const found = this.find(nodeId);
     let html = this.draw(comp, own);
@@ -620,13 +849,15 @@ export class MarkupLayers {
     this.splice(found.page, found.node.start, found.node.end, '');
     const [drawn] = parseMarkup(html).children;
     const old = readStyle(attr(found.node, 'style'));
-    const style = applyCss(readStyle(attr(drawn, 'style')), ['left', 'top'].filter((prop) => old.has(prop)).map((prop) => [prop, old.get(prop)]));
+    const kept = ['left', 'top'].filter((prop) => old.has(prop)).map((prop) => /** @type {[string, string]} */ ([prop, /** @type {string} */ (old.get(prop))]));
+    const style = applyCss(readStyle(attr(drawn, 'style')), kept);
     const { html: next } = this.withIds(openingTag(drawn, {
       'data-node-id': nodeId, class: attr(found.node, 'class'), 'data-label': attr(found.node, 'data-label'), style: writeStyle(style)
     }) + html.slice(drawn.openEnd));
     this.splice(found.page, found.node.start, found.node.start, next);
   }
 
+  /** @param {string} nodeId @returns {void} */
   resetInstance(nodeId) {
     const { node } = this.find(nodeId);
     const comp = this.doc.getComponent(attr(node, 'data-component-ref'));
@@ -634,10 +865,17 @@ export class MarkupLayers {
     this.redraw(nodeId, comp, this.instanceProps(node, 'data-own-props'));
   }
 
-  /** A node as JSX with inline styles */
+  /**
+   * A node as JSX with inline styles
+   * @param {string} nodeId
+   * @param {{ includeRootPositioning?: boolean, expandInstances?: boolean }} [options]
+   * @returns {string}
+   */
   jsx(nodeId, { includeRootPositioning = false, expandInstances = false } = {}) {
     const { page, node } = this.find(nodeId);
+    /** @param {number} from @param {number} to @returns {string} */
     const text = (from, to) => decodeHtml(page.html.slice(from, to).replace(/<!--[\s\S]*?-->/g, '')).replace(/[{}<>]/g, (c) => `{'${c}'}`);
+    /** @param {MarkupNode} item @param {boolean} isRoot @returns {string} */
     const write = (item, isRoot) => {
       const comp = expandInstances ? null : this.doc.getComponent(attr(item, 'data-component-ref'));
       if (comp && !this.customSlots({ page, node: item }).size) {
@@ -649,7 +887,7 @@ export class MarkupLayers {
           const style = [...readStyle(attr(item, key))].filter(([prop]) => !isRoot || includeRootPositioning || !/^(?:left|top|position)$/.test(prop));
           return style.length ? ` style={${JSON.stringify(Object.fromEntries(style.map(([prop, value]) => [prop.startsWith('--') ? prop : camel(prop), value])))}}` : '';
         }
-        return ` ${{ class: 'className', for: 'htmlFor' }[key] ?? key}={${JSON.stringify(attr(item, key))}}`;
+        return ` ${{ class: 'className', for: 'htmlFor' }[/** @type {'class' | 'for'} */ (key)] ?? key}={${JSON.stringify(attr(item, key))}}`;
       }).join('');
       let inner = '';
       let from = item.openEnd;
@@ -663,6 +901,10 @@ export class MarkupLayers {
     return write(node, true);
   }
 
+  /**
+   * @param {NodeTarget} target
+   * @returns {Record<string, any>}
+   */
   fillImage({ page, node }) {
     const nodeId = nodeIdOf(node);
     const src = node.tag === 'img' ? attr(node, 'src') : /url\(\s*["']?(.*?)["']?\s*\)/.exec(attr(node, 'style') || '')?.[1];
