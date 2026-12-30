@@ -215,11 +215,23 @@ python3 -m http.server 8080 --directory WebEngine
 
 ## Tests
 
-CI runs all of these suites on every push and pull request (Node 22 on Ubuntu and Swift on `macos-26`):
+CI runs lint, type checks, unit tests, browser suites and Swift tests on every push and pull request (Node 22 on Ubuntu and Swift on `macos-26`). The app runtime stays zero-dependency; `typescript` is a dev-only dependency used for JSDoc/type checking and never ships with the app.
 
 ```bash
-# Codegen, sanitizer, shader catalog, MCP registry, vector, filter, token and docs guard tests
-node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs tests/roadmap-core.test.mjs tests/roadmap-effects.test.mjs tests/docs.test.mjs
+# Install the dev-only TypeScript compiler (used by typecheck, not by the app)
+npm ci --ignore-scripts
+
+# Lint/format: recursive JS/MJS syntax, shell syntax, .editorconfig hygiene and MCP type drift
+npm run lint
+
+# Dev-only typecheck of JSDoc-annotated JS and generated MCP types
+npm run typecheck
+npm run types:mcp:check
+npm run types:mcp          # regenerate WebEngine/src/mcp/types.d.ts after schema changes
+
+# Node unit suites + docs guard (codegen, sanitizer, shaders, MCP registry, vector, filters, tokens, docs)
+npm run test:unit
+npm run test:docs
 
 # End-to-end save, rename, agent-edit, shader, and SVG flows in headless Chrome
 node --test tests/project-flow.test.mjs

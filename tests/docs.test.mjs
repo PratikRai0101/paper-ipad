@@ -57,3 +57,41 @@ test('README points contributors to the architecture, parity and contribution do
   }
   assert.ok(read('.editorconfig').includes('root = true'));
 });
+
+test('package scripts and docs cover the dev-only lint, typecheck and type generation workflow', () => {
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.dependencies, undefined, 'the app runtime must stay zero-dependency');
+  assert.ok(pkg.devDependencies?.typescript, 'typescript must stay a devDependency');
+  assert.equal(pkg.scripts.lint, 'node scripts/lint.mjs');
+  assert.equal(pkg.scripts.typecheck, 'tsc -p tsconfig.json');
+  assert.equal(pkg.scripts['types:mcp'], 'node scripts/generate-mcp-types.mjs');
+  assert.equal(pkg.scripts['types:mcp:check'], 'node scripts/generate-mcp-types.mjs --check');
+  assert.equal(pkg.scripts['test:docs'], 'node --test tests/docs.test.mjs');
+  assert.match(pkg.scripts['test:unit'], /tests\/docs\.test\.mjs/);
+
+  const architecture = read('docs/ARCHITECTURE.md');
+  for (const file of ['scripts/lint.mjs', 'scripts/generate-mcp-types.mjs', 'tsconfig.json', 'WebEngine/src/mcp/types.d.ts']) {
+    assert.ok(architecture.includes(file), `docs/ARCHITECTURE.md should mention ${file}`);
+  }
+  for (const doc of ['README.md', 'docs/CONTRIBUTING.md', 'TESTING.md']) {
+    const text = read(doc);
+    for (const script of ['npm run lint', 'npm run typecheck', 'npm run types:mcp', 'npm run test:unit']) {
+      assert.ok(text.includes(script), `${doc} should mention ${script}`);
+    }
+  }
+});
+
+test('parity doc records explicit nodeIds ordering for export_combined_pdf', () => {
+  const parity = read('docs/PARITY.md');
+  assert.match(parity, /explicit `nodeIds` order is preserved/);
+  assert.match(parity, /sorting applies only when `nodeIds` is omitted/);
+});
+
+test('CI workflow runs lint, typecheck and MCP type checks without a stale flat syntax glob', () => {
+  const workflow = read('.github/workflows/deploy-pages.yml');
+  assert.ok(workflow.includes('node scripts/lint.mjs'));
+  assert.ok(workflow.includes('npm ci --ignore-scripts'));
+  assert.ok(workflow.includes('npm run typecheck'));
+  assert.ok(workflow.includes('npm run types:mcp:check'));
+  assert.ok(!workflow.includes('WebEngine/src/*.js'));
+});

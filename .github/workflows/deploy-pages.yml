@@ -13,8 +13,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "pages"
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   web-tests:
@@ -26,13 +26,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Syntax check every JS & Bash file + run unit tests
+      - name: Lint every JS, shell and text file
+        run: node scripts/lint.mjs
+      - name: Typecheck JSDoc/JS and check generated MCP types
         run: |
-          for f in WebEngine/src/*.js WebEngine/src/shaders/*.js scripts/paper-ipad-mcp.mjs tests/*.mjs tests/support/*.mjs; do
-            node --check "$f"
-          done
-          bash -n scripts/test-mcp-push.sh
-          node --test tests/engine.test.mjs tests/shaders.test.mjs tests/mcp-parity.test.mjs tests/roadmap-core.test.mjs tests/roadmap-effects.test.mjs tests/docs.test.mjs
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm run types:mcp:check
+      - name: Run unit and docs tests
+        run: npm run test:unit
       - name: Run save, rename, agent-edit, shader & SVG tests in Chrome
         run: node --test tests/project-flow.test.mjs
       - name: Run inspector, token, paste, gesture & export tests in Chrome
@@ -55,6 +57,9 @@ jobs:
   deploy:
     if: github.event_name != 'pull_request'
     needs: [web-tests, swift-tests]
+    concurrency:
+      group: "pages"
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

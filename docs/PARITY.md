@@ -10,7 +10,7 @@ This page maps every canonical Paper Desktop MCP tool and every kept legacy alia
 - **5 legacy `paper_*` aliases** kept for older clients.
 - **MCP protocol:** Streamable HTTP (JSON-RPC 2.0) on the iPad LAN at port 4318; accepted protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
 - **Transport/security:** Host/Origin validation, Bearer auth, body limits; native resource/file and capture/export tools are gated to the open local file.
-- **Schema source of truth:** `WebEngine/src/mcp-registry.js`; both the WebEngine adapter and native Swift server validate against it (`validateToolCall`).
+- **Schema source of truth:** `WebEngine/src/mcp/schemas.js` (re-exported by `mcp-registry.js`; validation in `mcp/validate.js`); both the WebEngine adapter and native Swift server validate against it (`validateToolCall`).
 - **Tool definitions and schemas** are tested in `tests/mcp-parity.test.mjs`, dispatch/result shapes in the same suite, and live canvas/MCP flows in `tests/parity-e2e.test.mjs`.
 
 ## Canonical tools (49)
@@ -19,15 +19,15 @@ This page maps every canonical Paper Desktop MCP tool and every kept legacy alia
 
 | Tool | Implementation | Notes / tests |
 | --- | --- | --- |
-| `get_basic_info` | `mcp-registry.js` (`buildBasicInfo`, `createMcpDispatcher`); `mcp-adapter.js` `getBasicInfo`; native open-file `fileId` injection in `CanvasViewController.runTool` | Returns `fileName`, `pageName`, `pageId`, `rootNodeId`, `url`, `nodeCount`, `artboardCount`, `pages` with `type`/`isActive`, `tokens.items`, `guides`, `workingNodes`; `mcp-parity.test.mjs`, `parity-e2e.test.mjs` |
+| `get_basic_info` | `mcp-registry.js` (`buildBasicInfo`, `createMcpDispatcher`); `mcp-adapter.js` `getBasicInfo`; native open-file `fileId` injection in `CanvasViewController+MCP.swift` `runTool` | Returns `fileName`, `pageName`, `pageId`, `rootNodeId`, `url`, `nodeCount`, `artboardCount`, `pages` with `type`/`isActive`, `tokens.items`, `guides`, `workingNodes`; `mcp-parity.test.mjs`, `parity-e2e.test.mjs` |
 | `get_node_info` | `mcp-registry.js` dispatch + `mcp-adapter.js` `getNodeInfo` | Node shape includes `id`, `component`, `textContent`, `artboardId`, `worldX`/`worldY`; returns `notFound` for missing ids; `mcp-parity.test.mjs`, `parity-e2e.test.mjs` |
 | `get_children` | `mcp-registry.js` dispatch + `mcp-adapter.js` `getChildren` | Layer order preserved; parent/page targets; `notFound`; `parity-e2e.test.mjs` |
 | `get_tree_summary` | `mcp-registry.js` dispatch + `mcp-adapter.js` `getTreeSummary` | Depth clamped 0–10 (default 3); text `summary` per node; `mcp-parity.test.mjs`, `parity-e2e.test.mjs` |
 | `find_nodes` | `mcp-registry.js` dispatch + `mcp-adapter.js` `findNodes` | Wildcard names/text/styles + filters/component/page/node scope; returns `matched`, `total`, `location`, `byArtboard`; `parity-e2e.test.mjs` |
 | `get_selection` | `mcp-registry.js` dispatch + `mcp-adapter.js` `getSelection` / `getPencilTelemetry`; `Sources/Rendering/OverlayMetalRenderer.swift` / `Sources/Input/PencilOverlayView.swift` for live Pencil data | Includes selection and hover telemetry when available; `parity-e2e.test.mjs`, `swift-tests.swift` |
 | `get_computed_styles` | `mcp-registry.js` dispatch + `mcp-adapter.js` `getComputedStyles` | Returns `{ styles: { <nodeId>: {…} | null }, nodes, notFound }`; `mcp-parity.test.mjs`, `parity-e2e.test.mjs` |
-| `get_fill_image` | Native `CanvasViewController.fillImage`; URL guard in `LocalMCPServer.isPublicRemoteImageURL`; WebEngine fallback `McpAdapter.getFillImage` | Decodes data URLs or downloads remote http(s) fills as JPEG (16 MB cap; private/loopback hosts rejected); `swift-tests.swift`, `parity-e2e.test.mjs` |
-| `get_screenshot` | Native `CanvasViewController.screenshot`; WebEngine `McpAdapter.#runExport` | PNG/JPEG screenshot of selection/node/artboard with scale/region; native capture uses `WKWebView` tiles; `swift-tests.swift`, `parity-e2e.test.mjs` |
+| `get_fill_image` | Native `CanvasViewController+Export.swift` `fillImage`; URL guard in `LocalMCPServer.isPublicRemoteImageURL`; WebEngine fallback `McpAdapter.getFillImage` | Decodes data URLs or downloads remote http(s) fills as JPEG (16 MB cap; private/loopback hosts rejected); `swift-tests.swift`, `parity-e2e.test.mjs` |
+| `get_screenshot` | Native `CanvasViewController+Export.swift` `screenshot`; WebEngine `McpAdapter.#runExport` | PNG/JPEG screenshot of selection/node/artboard with scale/region; native capture uses `WKWebView` tiles; `swift-tests.swift`, `parity-e2e.test.mjs` |
 | `get_font_family_info` | `mcp-adapter.js` `getFontFamilyInfo` | System fonts checked locally; Google Fonts available only in online web preview, explicitly unavailable in offline `paper-app://` host with errors; `mcp-parity.test.mjs`, `parity-e2e.test.mjs` |
 
 ### Creation, editing and working set (10)
@@ -62,8 +62,8 @@ This page maps every canonical Paper Desktop MCP tool and every kept legacy alia
 | --- | --- | --- |
 | `get_jsx` | `mcp-registry.js` dispatch + `mcp-adapter.js` `getJsx` + `codegen.js` / `components.js` | Inline or Tailwind JSX; `parity-e2e.test.mjs`, `editor-flow.test.mjs` |
 | `export_jsx` | `mcp-registry.js` dispatch + `mcp-adapter.js` `exportJsx` | Inline/Tailwind export; `parity-e2e.test.mjs` |
-| `export` | Native `CanvasViewController.exportJobs` / `runExports` (native formats); WebEngine `McpAdapter.#runExport` (web formats); native + web result merging | Returns `exports` list; native writes to `_exports` or shares; format limits in [Deliberate differences](#deliberate-differences); `swift-tests.swift`, `parity-e2e.test.mjs`, `roadmap-e2e.test.mjs` |
-| `export_combined_pdf` | Native `CanvasViewController.exportCombinedPDF` / `renderCombinedPDF` (PDFKit + WKWebView PDF pages) | One PDF page per node/artboard, top-to-bottom/left-to-right; `swift-tests.swift` |
+| `export` | Native `CanvasViewController+Export.swift` `exportJobs` / `runExports` (native formats); WebEngine `McpAdapter.#runExport` (web formats); native + web result merging | Returns `exports` list; native writes to `_exports` or shares; format limits in [Deliberate differences](#deliberate-differences); `swift-tests.swift`, `parity-e2e.test.mjs`, `roadmap-e2e.test.mjs` |
+| `export_combined_pdf` | Native `CanvasViewController+Export.swift` `exportCombinedPDF` / `renderCombinedPDF` (PDFKit + WKWebView PDF pages) | One PDF page per node; explicit `nodeIds` order is preserved, and top-to-bottom / left-to-right sorting applies only when `nodeIds` is omitted; `swift-tests.swift` |
 
 ### Pages, tokens and comments (11)
 
@@ -89,14 +89,14 @@ These are deliberately native: the iPad has no cloud workspace, so files/folders
 
 | Tool | Implementation | Notes / tests |
 | --- | --- | --- |
-| `list_resources` | `CanvasViewController.runTool` + `ProjectStore.listResourcesJSON` | Nested folders, tags, archive, limit/type filters; marks the open file; `swift-tests.swift` |
-| `open_file` | `CanvasViewController.openFile` + `ProjectStore.parseOpenFileTarget` / `loadProject` | Loads project into canvas; returns `get_basic_info`-shaped result; `open_file` needs `fileId`; ignores `pageId` if already open; `swift-tests.swift` |
-| `create_file` | `CanvasViewController.runTool` + `ProjectStore.createFileJSON` | Creates blank or cloned file in folder; refreshes Home; `swift-tests.swift` |
-| `create_folder` | `CanvasViewController.runTool` + `ProjectStore.createFolderJSON` | Nested folders; refreshes Home; `swift-tests.swift` |
-| `rename_resource` | `CanvasViewController.renameResource` + `ProjectStore.renameResourceJSON` | Renames file/folder on disk and updates open document name; `swift-tests.swift` |
-| `move_resources` | `CanvasViewController.runTool` + `ProjectStore.moveResourcesJSON` | Atomically moves files/folders; rejects moving a folder into itself; accepts `parentId: null` for top level; `swift-tests.swift` |
-| `archive_resources` | `CanvasViewController.runTool` + `ProjectStore.setArchivedJSON` | Archives resources and descendants; lifts children? See `swift-tests.swift` for exact tree semantics; `swift-tests.swift` |
-| `unarchive_resources` | `CanvasViewController.runTool` + `ProjectStore.setArchivedJSON` | Restores archived resources; `swift-tests.swift` |
+| `list_resources` | `CanvasViewController+MCP.swift` `runTool` + `ProjectStore.listResourcesJSON` | Nested folders, tags, archive, limit/type filters; marks the open file; `swift-tests.swift` |
+| `open_file` | `CanvasViewController+MCP.swift` `openFile` + `ProjectStore.parseOpenFileTarget` / `loadProject` | Loads project into canvas; returns `get_basic_info`-shaped result; `open_file` needs `fileId`; ignores `pageId` if already open; `swift-tests.swift` |
+| `create_file` | `CanvasViewController+MCP.swift` `runTool` + `ProjectStore.createFileJSON` | Creates blank or cloned file in folder; refreshes Home; `swift-tests.swift` |
+| `create_folder` | `CanvasViewController+MCP.swift` `runTool` + `ProjectStore.createFolderJSON` | Nested folders; refreshes Home; `swift-tests.swift` |
+| `rename_resource` | `CanvasViewController+MCP.swift` `renameResource` + `ProjectStore.renameResourceJSON` | Renames file/folder on disk and updates open document name; `swift-tests.swift` |
+| `move_resources` | `CanvasViewController+MCP.swift` `runTool` + `ProjectStore.moveResourcesJSON` | Atomically moves files/folders; rejects moving a folder into itself; accepts `parentId: null` for top level; `swift-tests.swift` |
+| `archive_resources` | `CanvasViewController+MCP.swift` `runTool` + `ProjectStore.setArchivedJSON` | Archives resources and descendants; lifts children? See `swift-tests.swift` for exact tree semantics; `swift-tests.swift` |
+| `unarchive_resources` | `CanvasViewController+MCP.swift` `runTool` + `ProjectStore.setArchivedJSON` | Restores archived resources; `swift-tests.swift` |
 
 ## Legacy aliases (5)
 
@@ -104,10 +104,10 @@ Kept for compatibility with older Paper for iPad clients; not part of Paper Desk
 
 | Tool | Implementation | Notes / tests |
 | --- | --- | --- |
-| `paper_get_tree` | `mcp-registry.js` legacy branch → `mcp-adapter.js` `mcpGetTree` / `main.js` bridge | Returns live DOM tree, tags, dimensions, components, shaders; `mcp-parity.test.mjs`, `parity-e2e.test.mjs` |
-| `paper_get_selection` | `mcp-registry.js` legacy branch → `mcp-adapter.js` `getSelection` / `mcpGetSelection` | Selection + computed styles + Pencil hover telemetry; `mcp-parity.test.mjs` |
-| `paper_write_html` | `mcp-registry.js` legacy branch + `main.js` `mcpUpsertHtml` / `scene.js` `upsertHtmlArtboard` | Legacy id/name/html artboard upsert; `mcp-parity.test.mjs` |
-| `paper_update_styles` | `mcp-registry.js` legacy branch + `mcp-adapter.js` / `main.js` `mcpUpdateStyles` | Legacy nodeId + styles mutation; `mcp-parity.test.mjs` |
+| `paper_get_tree` | `mcp-registry.js` legacy branch → `mcp-adapter.js` `mcpGetTree` / `app/bridge.js` bridge | Returns live DOM tree, tags, dimensions, components, shaders; `mcp-parity.test.mjs`, `parity-e2e.test.mjs` |
+| `paper_get_selection` | `mcp-registry.js` legacy branch → `mcp-adapter.js` `getSelection` / `app/bridge.js` `mcpGetSelection` | Selection + computed styles + Pencil hover telemetry; `mcp-parity.test.mjs` |
+| `paper_write_html` | `mcp-registry.js` legacy branch + `app/bridge.js` `mcpUpsertHtml` / `scene.js` `upsertHtmlArtboard` | Legacy id/name/html artboard upsert; `mcp-parity.test.mjs` |
+| `paper_update_styles` | `mcp-registry.js` legacy branch + `mcp-adapter.js` / `app/bridge.js` `mcpUpdateStyles` | Legacy nodeId + styles mutation; `mcp-parity.test.mjs` |
 | `paper_apply_shader` | `mcp-registry.js` legacy branch + `mcp-adapter.js` `applyShader` + `scene.js` | Attaches one of the 32 WebGL2 shaders with angle/tilt; `mcp-parity.test.mjs` |
 
 ## Deliberate differences
@@ -131,10 +131,13 @@ These are product boundaries or intentional compatibility relaxations, not missi
 For every change to the MCP surface:
 
 ```bash
-node --test tests/mcp-parity.test.mjs
+npm run lint
+npm run types:mcp:check
+npm run test:unit                # includes tests/mcp-parity.test.mjs and tests/docs.test.mjs
 node --test tests/parity-e2e.test.mjs
-node --test tests/docs.test.mjs   # checks this file lists all 49 + 5 tool names
 ```
+
+`tests/docs.test.mjs` checks this file lists all 49 canonical tools and 5 legacy aliases.
 
 Native resource/capture/protocol changes also require:
 

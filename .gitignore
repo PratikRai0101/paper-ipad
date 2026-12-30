@@ -11,3 +11,6 @@ build/
 # Local reference scrapes (not committed)
 designs/ref/
 designs/paper-apple-touch-icon.png
+
+# Node tooling (dev-only lint, typecheck and MCP type generation)
+node_modules/

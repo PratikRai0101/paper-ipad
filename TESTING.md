@@ -99,20 +99,26 @@ Walkthrough for testing Paper for iPad on an iPad Pro 12.9" (M2) with Apple Penc
 
 ## 10. Automated tests (run in CI on every push)
 ```bash
-# Unit tests (115)
-node --test tests/engine.test.mjs          # 9 tests: export and sanitizing helpers
-node --test tests/shaders.test.mjs         # 14 tests: shader catalog and engine
-node --test tests/mcp-parity.test.mjs      # 47 tests: JSX parser, document model, guides, MCP registry
-node --test tests/roadmap-core.test.mjs    # 20 tests: Bézier paths, icons, UI kit
-node --test tests/roadmap-effects.test.mjs # 25 tests: filters, Remix themes, derived tokens
+# Install dev-only tooling (TypeScript for typecheck; the app runtime stays zero-dependency)
+npm ci --ignore-scripts
 
-# Headless Chrome (137)
-node --test tests/project-flow.test.mjs    # 39 tests: save, rename, Home, agent edits, shaders, SVG paste
-node --test tests/editor-flow.test.mjs     # 26 tests: inspector, tokens, paste, shortcuts, gestures, export
-node --test tests/parity-e2e.test.mjs      # 48 tests: MCP tools, components, comments, exports
-node --test tests/roadmap-e2e.test.mjs     # 24 tests: grid, pen, particles, adjustments, tokens, kits, Remix, Home
+# Static checks
+npm run lint              # recursive JS/MJS + shell syntax, .editorconfig hygiene, MCP type drift
+npm run typecheck         # dev-only tsc over JSDoc-checked WebEngine JS + generated types
+npm run types:mcp:check   # verify generated WebEngine/src/mcp/types.d.ts is current
+npm run types:mcp         # regenerate WebEngine/src/mcp/types.d.ts after MCP schema changes
 
-# Native Swift (macOS, 8 suites)
+# Unit + docs guard suites
+npm run test:unit         # engine, shaders, mcp-parity, roadmap-core, roadmap-effects, docs
+npm run test:docs
+
+# Headless Chrome end-to-end
+node --test tests/project-flow.test.mjs    # save, rename, Home, agent edits, shaders, SVG paste
+node --test tests/editor-flow.test.mjs     # inspector, tokens, paste, shortcuts, gestures, export
+node --test tests/parity-e2e.test.mjs      # MCP tools, components, comments, exports
+node --test tests/roadmap-e2e.test.mjs     # grid, pen, particles, adjustments, tokens, kits, Remix, Home
+
+# Native Swift (macOS)
 swiftc -parse-as-library Sources/Storage/ProjectStore.swift Sources/MCP/LocalMCPServer.swift tests/swift-tests.swift -o /tmp/paperpad-swift-tests && /tmp/paperpad-swift-tests
 ```
-Chrome tests require Node 22+ and Google Chrome (or `CHROME_PATH`), with zero npm dependencies. Real Pencil hover and tilt still need a check on hardware.
+Chrome tests require Node 22+ and Google Chrome (or `CHROME_PATH`). `typescript` is a devDependency only; the app and tests remain zero-runtime-dependency. Real Pencil hover and tilt still need a check on hardware.
