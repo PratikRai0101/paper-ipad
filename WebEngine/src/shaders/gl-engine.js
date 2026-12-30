@@ -25,24 +25,117 @@ const CONTEXT_OPTIONS = {
   preserveDrawingBuffer: false
 };
 
+/**
+ * @typedef {Object} ShaderProgramRecord
+ * @property {WebGLProgram} prog
+ * @property {WebGLUniformLocation | null} u_res
+ * @property {WebGLUniformLocation | null} u_time
+ * @property {WebGLUniformLocation | null} u_angle
+ * @property {WebGLUniformLocation | null} u_tilt
+ * @property {WebGLUniformLocation | null} u_intensity
+ * @property {WebGLUniformLocation | null} u_pointer
+ * @property {WebGLUniformLocation | null} u_speed
+ * @property {WebGLUniformLocation | null} u_scale
+ * @property {WebGLUniformLocation | null} u_tint
+ * @property {WebGLUniformLocation | null} u_tintMix
+ */
+
+/**
+ * @typedef {Object} ShaderContext
+ * @property {HTMLCanvasElement} canvas
+ * @property {WebGL2RenderingContext} gl
+ * @property {Record<string, ShaderProgramRecord>} programs
+ */
+
+/**
+ * @typedef {Object} RenderInstance
+ * @property {HTMLCanvasElement} canvas
+ * @property {string} type
+ * @property {number} angle
+ * @property {number} tilt
+ * @property {number} intensity
+ * @property {number} speed
+ * @property {number} scale
+ * @property {string | null} tintHex
+ * @property {number[]} tintRgb
+ * @property {number} tintMix
+ * @property {number[]} pointer
+ * @property {WebGL2RenderingContext | null} gl
+ * @property {Record<string, ShaderProgramRecord>} programs
+ * @property {CanvasRenderingContext2D | null} ctx2d
+ * @property {boolean} useWebGL
+ * @property {ShaderContext | null} [shared]
+ * @property {Set<string>} [failedTypes]
+ */
+
+/**
+ * @typedef {RenderInstance & {
+ *   targetAngle: number,
+ *   targetTilt: number,
+ *   targetPointer: number[],
+ *   phaseSec: number,
+ *   lastFrameMs: number,
+ *   isVisible: boolean,
+ *   cssW: number,
+ *   cssH: number,
+ *   _onContextLost?: (e: Event) => void,
+ *   _onContextRestored?: () => void
+ * }} ShaderInstance
+ */
+
+/**
+ * @typedef {Object} ShaderConfig
+ * @property {string} [type]
+ * @property {string} [componentName]
+ * @property {string} [shader]
+ * @property {number} [angle]
+ * @property {number} [tilt]
+ * @property {number} [intensity]
+ * @property {number} [speed]
+ * @property {number} [scale]
+ * @property {string | null} [tintHex]
+ * @property {string | null} [color]
+ * @property {number[]} [pointer]
+ * @property {boolean} [instant]
+ */
+
+/**
+ * @typedef {Object} ShaderProps
+ * @property {string} type
+ * @property {string} componentName
+ * @property {string} label
+ * @property {number} angle
+ * @property {number} tilt
+ * @property {number} speed
+ * @property {number} intensity
+ * @property {string | null} tintHex
+ * @property {number} scale
+ */
+
 export class PaperShaderEngine {
   constructor() {
+    /** @type {Map<HTMLCanvasElement, ShaderInstance>} */
     this.instances = new Map();
+    /** @type {ShaderContext | null} */
     this._shared = null;
+    /** @type {number} */
     this.lastDrawMs = 0.6;
+    /** @type {number} */
     this.startTime = performance.now();
+    /** @type {IntersectionObserver | null} */
     this._io = typeof IntersectionObserver !== 'undefined'
       ? new IntersectionObserver((entries) => {
           for (const entry of entries) {
-            const inst = this.instances.get(entry.target);
+            const inst = this.instances.get(/** @type {HTMLCanvasElement} */ (entry.target));
             if (inst) inst.isVisible = entry.isIntersecting;
           }
         }, { rootMargin: '80px' })
       : null;
+    /** @type {ResizeObserver | null} */
     this._ro = typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver((entries) => {
           for (const entry of entries) {
-            const inst = this.instances.get(entry.target);
+            const inst = this.instances.get(/** @type {HTMLCanvasElement} */ (entry.target));
             if (inst && entry.contentRect) {
               inst.cssW = Math.round(entry.contentRect.width);
               inst.cssH = Math.round(entry.contentRect.height);
@@ -52,6 +145,11 @@ export class PaperShaderEngine {
       : null;
   }
 
+  /**
+   * @param {HTMLCanvasElement | null | undefined} canvas
+   * @param {ShaderConfig} [config]
+   * @returns {ShaderInstance | null}
+   */
   register(canvas, config = {}) {
     if (!canvas) return null;
     const existing = this.instances.get(canvas);
@@ -60,6 +158,7 @@ export class PaperShaderEngine {
       return existing;
     }
 
+    /** @type {ShaderInstance} */
     const inst = {
       canvas,
       type: this.#resolveType(config.type) || 'fluted-glass',
@@ -90,6 +189,9 @@ export class PaperShaderEngine {
 
     let owned = 0;
     for (const other of this.instances.values()) if (other.gl && !other.shared) owned += 1;
+    /**
+     * @param {ShaderContext | null} ctx
+     */
     const attachShared = (ctx) => {
       if (!ctx) return;
       inst.shared = ctx;
@@ -100,9 +202,10 @@ export class PaperShaderEngine {
     };
     let shared = owned >= MAX_OWN_CONTEXTS ? this.#sharedContext() : null;
     if (shared) attachShared(shared);
+    /** @type {WebGL2RenderingContext | null} */
     let gl = null;
     if (!shared && typeof canvas.getContext === 'function') {
-      gl = canvas.getContext('webgl2', CONTEXT_OPTIONS);
+      gl = /** @type {WebGL2RenderingContext | null} */ (canvas.getContext('webgl2', CONTEXT_OPTIONS));
       if (!gl) {
         // The browser's live-context limit was reached (8 on iOS). Share one offscreen context.
         shared = this.#sharedContext();
@@ -138,6 +241,9 @@ export class PaperShaderEngine {
   }
 
   /** One offscreen context for canvases over the budget and for still images. Null when WebGL2 is unavailable. */
+  /**
+   * @returns {ShaderContext | null}
+   */
   #sharedContext() {
     if (this._shared) {
       if (!this._shared.gl || !this._shared.gl.isContextLost()) return this._shared;
@@ -147,6 +253,7 @@ export class PaperShaderEngine {
     const canvas = document.createElement('canvas');
     const gl = /** @type {WebGL2RenderingContext | null} */ (canvas.getContext('webgl2', { ...CONTEXT_OPTIONS, preserveDrawingBuffer: true }));
     if (!gl) return null;
+    /** @type {Record<string, ShaderProgramRecord>} */
     const programs = {};
     const forget = () => { for (const key of Object.keys(programs)) delete programs[key]; };
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); forget(); }, false);
@@ -156,14 +263,23 @@ export class PaperShaderEngine {
   }
 
   /** Draws one frame to a new 2D canvas, which unlike a live WebGL canvas can be read or exported at any time. */
+  /**
+   * @param {ShaderConfig} [props]
+   * @param {number} [width]
+   * @param {number} [height]
+   * @param {number} [tSec]
+   * @returns {HTMLCanvasElement | null}
+   */
   renderStill(props = {}, width = 260, height = 180, tSec = 2.4) {
     const shared = this.#sharedContext();
     if (!shared || shared.gl.isContextLost()) return null;
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width));
     canvas.height = Math.max(1, Math.round(height));
+    /** @type {ShaderInstance} */
+    /** @type {RenderInstance} */
     const inst = {
-      canvas, shared, gl: shared.gl, programs: shared.programs, useWebGL: true, ctx2d: canvas.getContext('2d'),
+      canvas, shared, gl: shared.gl, programs: shared.programs, useWebGL: true, ctx2d: /** @type {CanvasRenderingContext2D | null} */ (canvas.getContext('2d')),
       type: this.#resolveType(props.type) || 'fluted-glass',
       angle: props.angle ?? 132, tilt: props.tilt ?? 0.58, intensity: props.intensity ?? 0.62,
       speed: props.speed ?? 1, scale: props.scale ?? 1,
@@ -176,12 +292,20 @@ export class PaperShaderEngine {
   }
 
   /** The frame a live canvas is showing now, at `scale` pixels per CSS pixel. */
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {number} [scale]
+   * @returns {HTMLCanvasElement | null}
+   */
   captureCanvas(canvas, scale = 2) {
     const inst = this.instances.get(canvas);
     if (!inst) return null;
     return this.renderStill(inst, (inst.cssW || canvas.width) * scale, (inst.cssH || canvas.height) * scale, inst.phaseSec);
   }
 
+  /**
+   * @param {ShaderInstance | null | undefined} inst
+   */
   #releaseInstance(inst) {
     if (!inst) return;
     if (inst.canvas) {
@@ -194,15 +318,19 @@ export class PaperShaderEngine {
       inst.gl = null;
       inst.programs = {};
     } else if (inst.gl) {
+      const gl = inst.gl;
       Object.values(inst.programs || {}).forEach((rec) => {
-        if (rec?.prog) inst.gl.deleteProgram(rec.prog);
+        if (rec?.prog) gl.deleteProgram(rec.prog);
       });
-      inst.gl.getExtension('WEBGL_lose_context')?.loseContext();
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
       inst.gl = null;
       inst.programs = {};
     }
   }
 
+  /**
+   * @param {HTMLCanvasElement} canvas
+   */
   unregister(canvas) {
     const inst = this.instances.get(canvas);
     if (inst) this.#releaseInstance(inst);
@@ -218,9 +346,13 @@ export class PaperShaderEngine {
     }
   }
 
+  /**
+   * @param {unknown} input
+   * @returns {string | null}
+   */
   #resolveType(input) {
     if (!input || typeof input !== 'string') return null;
-    if (FRAG_SHADERS[input]) return input;
+    if (/** @type {Record<string, string>} */ (FRAG_SHADERS)[input]) return input;
     const needle = input.trim().toLowerCase();
     const match = SHADER_CATALOG.find((entry) =>
       entry.componentName.toLowerCase() === needle ||
@@ -230,6 +362,10 @@ export class PaperShaderEngine {
     return match ? match.id : null;
   }
 
+  /**
+   * @param {RenderInstance} inst
+   * @param {unknown} hex
+   */
   #applyTintHex(inst, hex) {
     if (!hex || hex === 'default') {
       inst.tintHex = null;
@@ -252,6 +388,10 @@ export class PaperShaderEngine {
   }
 
   /** Snapshot of the live shader props for a registered canvas (or null if not registered). */
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @returns {ShaderProps | null}
+   */
   getProps(canvas) {
     const inst = this.instances.get(canvas);
     if (!inst) return null;
@@ -274,9 +414,21 @@ export class PaperShaderEngine {
    * nx, ny are normalized 0..1 DOM coordinates (top-left origin) and strength is hover proximity 0..1.
    * Smoothly eases inst.pointer toward the target and renders a frame when a particle canvas is hovered.
    */
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {number} nx
+   * @param {number} ny
+   * @param {number} [strength]
+   * @returns {number[] | null}
+   */
   setPointer(canvas, nx, ny, strength = 1) {
     const inst = this.instances.get(canvas);
     if (!inst) return null;
+    /**
+     * @param {unknown} value
+     * @param {number} fallback
+     * @returns {number}
+     */
     const clamp01 = (value, fallback) => {
       const n = Number(value);
       return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;
@@ -299,6 +451,11 @@ export class PaperShaderEngine {
   }
 
   /** Update shader props in one call, accepting id/componentName type, color alias, and scale. */
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {ShaderConfig} [props]
+   * @returns {ShaderProps | null}
+   */
   updateProps(canvas, props = {}) {
     const inst = this.instances.get(canvas);
     if (!inst) return null;
@@ -334,6 +491,10 @@ export class PaperShaderEngine {
     return this.getProps(canvas);
   }
 
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {ShaderConfig} patch
+   */
   update(canvas, patch) {
     const inst = this.instances.get(canvas);
     if (!inst) return;
@@ -356,6 +517,10 @@ export class PaperShaderEngine {
     // Let the single vsync rAF renderAll() pass draw once per frame (zero double-draw stutter!)
   }
 
+  /**
+   * @param {number} nowMs
+   * @returns {number}
+   */
   renderAll(nowMs) {
     const t0 = performance.now();
     for (const [canvas, inst] of this.instances) {
@@ -391,12 +556,17 @@ export class PaperShaderEngine {
     return this.lastDrawMs;
   }
 
+  /**
+   * @param {RenderInstance} inst
+   * @param {string} type
+   * @returns {ShaderProgramRecord | null}
+   */
   #compileProgram(inst, type) {
     if (inst.programs[type]) return inst.programs[type];
     if (inst.failedTypes?.has(type)) return null;
     const gl = inst.gl;
     if (!gl || gl.isContextLost()) return null;
-    const rawFrag = FRAG_SHADERS[type] || FRAG_SHADERS['fluted-glass'];
+    const rawFrag = /** @type {Record<string, string>} */ (FRAG_SHADERS)[type] || FRAG_SHADERS['fluted-glass'];
     // Inject live custom color tint uniform cleanly across every WebGL2 shader
     const fragSrc = rawFrag
       .replace(
@@ -416,7 +586,7 @@ export class PaperShaderEngine {
       return null;
     }
 
-    const prog = gl.createProgram();
+    const prog = /** @type {WebGLProgram} */ (gl.createProgram());
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
@@ -429,6 +599,7 @@ export class PaperShaderEngine {
       return null;
     }
 
+    /** @type {ShaderProgramRecord} */
     const record = {
       prog,
       u_res: gl.getUniformLocation(prog, 'u_res'),
@@ -446,8 +617,14 @@ export class PaperShaderEngine {
     return record;
   }
 
+  /**
+   * @param {WebGL2RenderingContext} gl
+   * @param {number} kind
+   * @param {string} src
+   * @returns {WebGLShader | null}
+   */
   #shader(gl, kind, src) {
-    const sh = gl.createShader(kind);
+    const sh = /** @type {WebGLShader} */ (gl.createShader(kind));
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
     if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
@@ -458,6 +635,10 @@ export class PaperShaderEngine {
     return sh;
   }
 
+  /**
+   * @param {ShaderInstance} inst
+   * @param {number} tSec
+   */
   #renderInstance(inst, tSec) {
     const { canvas } = inst;
     const dpr = Math.min((typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1, 2);
@@ -471,6 +652,12 @@ export class PaperShaderEngine {
     this.#drawInstance(inst, cw, ch, tSec);
   }
 
+  /**
+   * @param {RenderInstance} inst
+   * @param {number} cw
+   * @param {number} ch
+   * @param {number} tSec
+   */
   #drawInstance(inst, cw, ch, tSec) {
     if (inst.shared && (!inst.shared.gl || inst.shared.gl.isContextLost())) {
       const fresh = this.#sharedContext();

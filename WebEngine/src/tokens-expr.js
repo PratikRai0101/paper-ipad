@@ -8,8 +8,20 @@
 
 import { rgbToOklch } from './codegen.js';
 
+/**
+ * @typedef {{ name: string, args: string }} FunctionCall
+ */
+
+/**
+ * @param {number} n
+ * @returns {number}
+ */
 const clamp01 = (n) => Math.min(1, Math.max(0, n));
 
+/**
+ * @param {unknown} hex
+ * @returns {{ r: number, g: number, b: number } | null}
+ */
 export function hexToRgb(hex) {
   if (typeof hex !== 'string') return null;
   let value = hex.trim().replace(/^#/, '');
@@ -32,9 +44,19 @@ export function hexToRgb(hex) {
   };
 }
 
+/**
+ * @param {number} c
+ * @returns {number}
+ */
 const linearToSrgb = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
 
-/** OKLCH -> linear sRGB, without gamut clamping (used for gamut checks). */
+/**
+ * OKLCH -> linear sRGB, without gamut clamping (used for gamut checks).
+ * @param {number} L
+ * @param {number} C
+ * @param {number} H
+ * @returns {number[]}
+ */
 function oklchToLinearSrgb(L, C, H) {
   const hRad = (H * Math.PI) / 180;
   const a = C * Math.cos(hRad);
@@ -56,11 +78,19 @@ function oklchToLinearSrgb(L, C, H) {
   ];
 }
 
+/**
+ * @param {number} n
+ * @returns {string}
+ */
 const hexByte = (n) => Math.round(clamp01(n) * 255).toString(16).padStart(2, '0').toUpperCase();
 
 /**
  * Exact inverse of rgbToOklch(). L is 0..1, C is chroma, H is degrees.
  * Out-of-sRGB channels are clamped to the 0..255 display gamut.
+ * @param {unknown} L
+ * @param {unknown} C
+ * @param {unknown} H
+ * @returns {string}
  */
 export function oklchToHex(L, C, H) {
   const lightness = clamp01(Number.isFinite(Number(L)) ? Number(L) : 0);
@@ -97,6 +127,8 @@ const COLOR_SPACES = new Set([
 /**
  * Returns an error string for constructs no token may contain, whatever its type, otherwise null. A browser accepts
  * anything inside var(), so `CSS.supports` alone would let `var(--missing, url(...))` through and load it.
+ * @param {unknown} value
+ * @returns {string | null}
  */
 export function tokenSafetyProblem(value) {
   if (typeof value !== 'string') return 'Expression must be a string.';
@@ -114,6 +146,10 @@ export function tokenSafetyProblem(value) {
   return null;
 }
 
+/**
+ * @param {string} value
+ * @returns {boolean}
+ */
 function hasBalancedParens(value) {
   let depth = 0;
   let quote = '';
@@ -133,7 +169,11 @@ function hasBalancedParens(value) {
   return depth === 0 && quote === '';
 }
 
-/** Matches a whole string that is one function call: name(args). */
+/**
+ * Matches a whole string that is one function call: name(args).
+ * @param {string} value
+ * @returns {FunctionCall | null}
+ */
 function topLevelFunction(value) {
   const match = /^([a-zA-Z][a-zA-Z0-9-]*)\s*\(/.exec(value);
   if (!match) return null;
@@ -162,6 +202,10 @@ function topLevelFunction(value) {
   return { name: match[1].toLowerCase(), args: value.slice(open + 1, close) };
 }
 
+/**
+ * @param {string} value
+ * @returns {string[]}
+ */
 function splitTopLevelCommas(value) {
   const parts = [];
   let depth = 0;
@@ -185,7 +229,11 @@ function splitTopLevelCommas(value) {
   return parts;
 }
 
-/** Replaces nested function calls with 0 until only arithmetic tokens remain. */
+/**
+ * Replaces nested function calls with 0 until only arithmetic tokens remain.
+ * @param {string} value
+ * @returns {string}
+ */
 function unwrapMathFunctions(value) {
   let out = value;
   for (let i = 0; i < 32; i += 1) {
@@ -196,7 +244,11 @@ function unwrapMathFunctions(value) {
   return out;
 }
 
-/** Lightweight calc grammar check: values/operators balance, no dangling ops. */
+/**
+ * Lightweight calc grammar check: values/operators balance, no dangling ops.
+ * @param {unknown} rawArgs
+ * @returns {string | null}
+ */
 function calcSyntaxProblem(rawArgs) {
   const args = String(rawArgs ?? '').trim();
   if (!args) return 'calc() needs an expression.';
@@ -264,6 +316,11 @@ function calcSyntaxProblem(rawArgs) {
   return null;
 }
 
+/**
+ * @param {string} name
+ * @param {string} args
+ * @returns {string | null}
+ */
 function validateMathFunction(name, args) {
   if (name === 'calc') return calcSyntaxProblem(args);
   const parts = splitTopLevelCommas(args);
@@ -279,6 +336,10 @@ function validateMathFunction(name, args) {
   return null;
 }
 
+/**
+ * @param {string} part
+ * @returns {string | null}
+ */
 function isColorStopPart(part) {
   let text = part.trim();
   if (!text) return 'Missing color in color-mix().';
@@ -302,6 +363,10 @@ function isColorStopPart(part) {
   return `Unsupported function in color-mix(): ${fnName}().`;
 }
 
+/**
+ * @param {string} args
+ * @returns {string | null}
+ */
 function validateColorMix(args) {
   const parts = splitTopLevelCommas(args);
   if (parts.length !== 3) return 'color-mix() needs an interpolation method and two colors.';
@@ -316,6 +381,11 @@ function validateColorMix(args) {
   return null;
 }
 
+/**
+ * @param {FunctionCall} top
+ * @param {string | null | undefined} type
+ * @returns {string | null}
+ */
 function functionSyntaxProblem(top, type) {
   if (top.name === 'color-mix') {
     if (type && type !== 'color') return 'color-mix() is only valid for color tokens.';
@@ -337,7 +407,11 @@ function functionSyntaxProblem(top, type) {
   return `Unsupported function "${top.name}()".`;
 }
 
-/** True for safe, syntactically valid derived expression functions. */
+/**
+ * True for safe, syntactically valid derived expression functions.
+ * @param {unknown} value
+ * @returns {boolean}
+ */
 export function isDerivedTokenExpr(value) {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
@@ -351,6 +425,9 @@ export function isDerivedTokenExpr(value) {
 /**
  * Validates a token value / derived expression. Returns null when valid or a
  * human-readable error string when invalid.
+ * @param {unknown} type
+ * @param {unknown} value
+ * @returns {string | null}
  */
 export function validateTokenExpr(type, value) {
   if (typeof value !== 'string') return 'Token value must be a string.';
@@ -401,13 +478,24 @@ const SCALE_MIX = [
   [26, 'black']
 ];
 
+/**
+ * @param {number} L
+ * @param {number} C
+ * @param {number} H
+ * @returns {boolean}
+ */
 function oklchInGamut(L, C, H) {
   const [r, g, b] = oklchToLinearSrgb(L, C, H);
   const eps = 1e-4;
   return r >= -eps && r <= 1 + eps && g >= -eps && g <= 1 + eps && b >= -eps && b <= 1 + eps;
 }
 
-/** Largest chroma that still fits inside the sRGB gamut at this lightness/hue. */
+/**
+ * Largest chroma that still fits inside the sRGB gamut at this lightness/hue.
+ * @param {number} L
+ * @param {number} H
+ * @returns {number}
+ */
 function maxChromaFor(L, H) {
   let lo = 0;
   let hi = 0.4;
@@ -423,6 +511,10 @@ function maxChromaFor(L, H) {
  * Builds an 11-step OKLCH shade ramp from any #RRGGBB color.
  * Chroma is scaled down toward the extremes and clamped to the sRGB gamut so
  * lightness advances monotonically from 50 (lightest) to 950 (darkest).
+ */
+/**
+ * @param {unknown} baseHex
+ * @returns {Array<{ step: number, hex: string, oklch: string, colorMixExpr: string }>}
  */
 export function generateOklchScale(baseHex) {
   const rgb = hexToRgb(baseHex);
@@ -443,6 +535,10 @@ export function generateOklchScale(baseHex) {
   });
 }
 
+/**
+ * @param {unknown} baseTokenName
+ * @returns {string}
+ */
 function normalizeBaseVar(baseTokenName) {
   const raw = String(baseTokenName ?? '').trim();
   if (/^--[\w-]*\w$/.test(raw)) return raw;
@@ -454,6 +550,10 @@ function normalizeBaseVar(baseTokenName) {
  * Ready-to-insert Paper color tokens for a full 11-step derived scale.
  * `mode: 'oklch'` writes hex values computed in OKLCH; `mode: 'color-mix'`
  * writes live CSS color-mix() expressions referencing the base token.
+ * @param {unknown} baseTokenName
+ * @param {unknown} baseHex
+ * @param {{ mode?: string }} [options]
+ * @returns {Array<{ group: string, name: string, cssVar: string, type: string, value: string }>}
  */
 export function buildDerivedScaleTokens(baseTokenName, baseHex, { mode = 'oklch' } = {}) {
   const baseVar = normalizeBaseVar(baseTokenName);

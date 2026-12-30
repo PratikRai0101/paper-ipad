@@ -70,6 +70,7 @@ export function clearTokenVars(tokens) {
  * @returns {DesignToken}
  */
 export function createToken(kind, tokens) {
+  /** @type {Record<string, { group: string, name: string, value: string, type: string }>} */
   const presets = {
     color: { group: 'Color', name: `--color-accent-${tokens.length}`, value: '#81ACEC', type: 'color' },
     radius: { group: 'Radius', name: `--radius-${tokens.length}`, value: '12px', type: 'radius' },

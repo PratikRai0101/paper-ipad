@@ -65,36 +65,70 @@ export { renderCommentPin } from './scene/comments-dom.js';
 export { nextId, unmarkWorking } from './scene/nodes.js';
 export { shaderPropsOf } from './scene/shader.js';
 
+/**
+ * @typedef {import('./scene/tokens.js').DesignToken} DesignToken
+ * @typedef {{ x: number, y: number }} CanvasPoint
+ * @typedef {{
+ *   tokens: DesignToken[],
+ *   pages: Array<Record<string, unknown>>,
+ *   pageSnapshots: Record<string, string>,
+ *   pageColors: Record<string, string>,
+ *   extras: string
+ * }} SceneHistoryState
+ * @typedef {{ html: string, state: SceneHistoryState | undefined }} HistoryStep
+ */
+
 export class PaperScene {
+  /**
+   * @param {HTMLElement} worldEl
+   * @param {import('./shaders/gl-engine.js').PaperShaderEngine} shaderEngine
+   * @param {(kind: string) => void} onChange
+   */
   constructor(worldEl, shaderEngine, onChange) {
     this.worldEl = worldEl;
     this.shaderEngine = shaderEngine;
     this.onChange = onChange;
+    /** @type {DesignToken[]} */
     this.tokens = DEFAULT_TOKENS.map((t) => ({ ...t }));
     /** @type {HTMLElement | null} */
     this.selectedEl = null;
+    /** @type {HistoryStep[]} */
     this.undoStack = [];
+    /** @type {HistoryStep[]} */
     this.redoStack = [];
+    /** @type {(() => void) | null} */
     this.beforeSerialize = null; // Lets live gestures write their latest values into the DOM first
-    /** @type {(() => { x: number, y: number } | null) | null} */
+    /** @type {(() => CanvasPoint | null) | null} */
     this.viewCenter = null; // Where the user is looking, in canvas coordinates
+    /** @type {(() => SceneHistoryState) | null} */
     this.captureState = null; // What an undo step holds besides this page's HTML: tokens, components, comments, other pages
+    /** @type {((state: SceneHistoryState) => void) | null} */
     this.restoreState = null;
+    /** @type {((options?: { discard?: boolean }) => void) | null} */
     this.beforeHistoryStep = null; // Lets an unfinished gesture become its own undo step first
     this.applyTokenVars();
   }
 
+  /** @returns {void} */
   applyTokenVars() {
     applyTokenVars(this.tokens);
   }
 
-  /** Tokens belong to a project, so opening one without its own starts from the defaults instead of the last project's. */
+  /**
+   * Tokens belong to a project, so opening one without its own starts from the defaults instead of the last project's.
+   * @param {DesignToken[]} [tokens]
+   * @returns {void}
+   */
   setTokens(tokens = []) {
     clearTokenVars(this.tokens);
     this.tokens = (tokens.length ? tokens : DEFAULT_TOKENS).map((t) => ({ ...t }));
     this.applyTokenVars();
   }
 
+  /**
+   * @param {string} [kind]
+   * @returns {void}
+   */
   addToken(kind) {
     const token = createToken(kind, this.tokens);
     this.snapshot();
@@ -104,6 +138,11 @@ export class PaperScene {
   }
 
   /** Changes a token everywhere it is used. Returns false, changing nothing, when the value doesn't fit the token's type. */
+  /**
+   * @param {string} cssVar
+   * @param {unknown} rawValue
+   * @returns {boolean}
+   */
   setTokenValue(cssVar, rawValue) {
     const resolved = resolveTokenValue(this.tokens, cssVar, rawValue);
     if (!resolved) return false;
@@ -116,6 +155,11 @@ export class PaperScene {
   }
 
   /** Adds the shades of a color token right after it, skipping names already in use. Returns how many were added. */
+  /**
+   * @param {string} cssVar
+   * @param {string} baseHex
+   * @returns {number}
+   */
   addTokenRamp(cssVar, baseHex) {
     const ramp = buildTokenRampShades(this.tokens, cssVar, baseHex);
     if (!ramp || !ramp.shades.length) return 0;
@@ -127,6 +171,11 @@ export class PaperScene {
   }
 
   /** Renames a token. Its CSS variable stays, so layers already using it stay linked. False when the name is empty or taken. */
+  /**
+   * @param {string} cssVar
+   * @param {unknown} rawName
+   * @returns {boolean}
+   */
   renameToken(cssVar, rawName) {
     const rename = resolveTokenRename(this.tokens, cssVar, rawName);
     if (!rename) return false;
@@ -138,6 +187,10 @@ export class PaperScene {
   }
 
   /** Puts a changed token list in place. Layers that used a removed token keep the value it had. */
+  /**
+   * @param {DesignToken[]} tokens
+   * @returns {DesignToken[]}
+   */
   replaceTokens(tokens) {
     const removed = replaceTokenList(this.tokens, tokens, this.worldEl);
     this.tokens = tokens.map((t) => ({ ...t }));
@@ -145,23 +198,30 @@ export class PaperScene {
     return removed;
   }
 
+  /** @returns {void} */
   clearHistory() {
     this.undoStack.length = 0;
     this.redoStack.length = 0;
   }
 
   /** Advances uidCounter past all existing [data-node-id] suffixes so reload/restore NEVER creates duplicate IDs! */
+  /**
+   * @param {string[]} [otherPages]
+   * @returns {void}
+   */
   syncUidCounter(otherPages = []) {
     syncNodeUidCounter(this.worldEl, otherPages);
   }
 
   /** The canvas as HTML, including the current values of any gesture still in progress */
+  /** @returns {string} */
   serialize() {
     this.beforeSerialize?.();
     return this.#html();
   }
 
   /** The "agent is working here" outline is live status, not part of the design */
+  /** @returns {string} */
   #html() {
     const working = [...this.worldEl.querySelectorAll('.mcp-working')];
     working.forEach((el) => unmarkWorking(el));
@@ -170,32 +230,52 @@ export class PaperScene {
     return html;
   }
 
+  /**
+   * @param {string} html
+   * @returns {HistoryStep}
+   */
   #historyStep(html) {
     return { html, state: this.captureState?.() };
   }
 
+  /** @returns {void} */
   snapshot() {
     this.pushStep(this.makeStep());
   }
 
-  /** The canvas as it is now, to push as an undo step once an edit is known to have worked */
+  /**
+   * The canvas as it is now, to push as an undo step once an edit is known to have worked
+   * @returns {HistoryStep}
+   */
   makeStep() {
     return this.#historyStep(this.serialize());
   }
 
+  /**
+   * @param {HistoryStep} step
+   * @returns {void}
+   */
   pushStep(step) {
     this.undoStack.push(step);
     if (this.undoStack.length > 40) this.undoStack.shift();
     this.redoStack.length = 0;
   }
 
-  /** Puts the canvas back after an edit that failed partway, without adding history */
+  /**
+   * Puts the canvas back after an edit that failed partway, without adding history
+   * @param {HistoryStep} step
+   * @returns {void}
+   */
   revertTo(step) {
-    if (this.#html() === step.html) this.restoreState?.(step.state);
+    if (this.#html() === step.html) this.restoreState?.(/** @type {SceneHistoryState} */ (step.state));
     else this.#loadHistoryStep(step);
   }
 
-  /** Swaps the canvas for a history step, keeping the same layer selected when it still exists */
+  /**
+   * Swaps the canvas for a history step, keeping the same layer selected when it still exists
+   * @param {HistoryStep} step
+   * @returns {void}
+   */
   #loadHistoryStep({ html, state }) {
     const selectedId = this.selectedEl?.dataset.nodeId;
     if (state) this.restoreState?.(state);
@@ -204,24 +284,30 @@ export class PaperScene {
     this.select((selectedId && this.worldEl.querySelector(`[data-node-id="${CSS.escape(selectedId)}"]`)) || this.worldEl.querySelector('.paper-artboard'));
   }
 
+  /** @returns {boolean} */
   undo() {
     this.beforeHistoryStep?.();
     if (!this.undoStack.length) return false;
     this.redoStack.push(this.#historyStep(this.#html()));
-    this.#loadHistoryStep(this.undoStack.pop());
+    this.#loadHistoryStep(/** @type {HistoryStep} */ (this.undoStack.pop()));
     this.onChange('undo');
     return true;
   }
 
+  /** @returns {boolean} */
   redo() {
     if (!this.redoStack.length) return false;
     this.beforeHistoryStep?.({ discard: true }); // Committing a new step here would wipe the redo stack
     this.undoStack.push(this.#historyStep(this.#html()));
-    this.#loadHistoryStep(this.redoStack.pop());
+    this.#loadHistoryStep(/** @type {HistoryStep} */ (this.redoStack.pop()));
     this.onChange('redo');
     return true;
   }
 
+  /**
+   * @param {string} [preset]
+   * @returns {void}
+   */
   seedWorkspace(preset = 'barley') {
     this.worldEl.innerHTML = '';
     this.shaderEngine.pruneDisconnected(); // Only a few canvases get their own WebGL context, so free the old page's first
@@ -235,6 +321,7 @@ export class PaperScene {
   }
 
   /** Page 2: every shader in the catalog, live */
+  /** @returns {void} */
   seedShaderKitPage() {
     this.worldEl.innerHTML = '';
     this.shaderEngine.pruneDisconnected();
@@ -244,11 +331,16 @@ export class PaperScene {
   }
 
   /** The Shader Kit page as HTML, for reading or editing it before anyone has opened it */
+  /** @returns {string} */
   shaderKitHtml() {
     return buildShaderKitHtml((options) => this.buildArtboard(options));
   }
 
   /** Adds one shader's tile below everything else, e.g. to a Shader Kit saved before that shader existed */
+  /**
+   * @param {string} shaderId
+   * @returns {HTMLElement | null}
+   */
   addShaderTile(shaderId) {
     const sh = SHADER_CATALOG.find((entry) => entry.id === shaderId);
     if (!sh) return null;
@@ -278,16 +370,26 @@ export class PaperScene {
   /**
    * An empty artboard element, not yet on the canvas
    * @param {import('./scene/nodes.js').ArtboardOptions} options
+   * @returns {HTMLElement}
    */
   buildArtboard(options) {
     return createArtboardElement(options);
   }
 
   /** Top left for something about `w` × `h` in the middle of the view, stepped aside from anything already exactly there */
+  /**
+   * @param {number} w
+   * @param {number} h
+   * @returns {CanvasPoint}
+   */
   #spotInView(w, h) {
     return spotInView(this.worldEl, this.viewCenter?.() || null, w, h);
   }
 
+  /**
+   * @param {string} kind
+   * @returns {HTMLElement}
+   */
   insertComponent(kind) {
     this.snapshot();
     const { x, y } = this.#spotInView(240, 160);
@@ -300,16 +402,31 @@ export class PaperScene {
   }
 
   /** For agent and pasted HTML: also drops <style> blocks, ids and shader attributes that only the app may set. SVG ids are renamed, not dropped. */
+  /**
+   * @param {string} rawHtml
+   * @returns {string}
+   */
   sanitizeHtml(rawHtml) {
     return cleanUntrustedHtml(rawHtml);
   }
 
   /** For project files, which can come from anywhere through Apple Files. Keeps <style> blocks, node ids and shader settings, and renames ids. Null = unusable. */
+  /**
+   * @param {string} savedHtml
+   * @returns {string | null}
+   */
   sanitizeSavedHtml(savedHtml) {
     return cleanSavedHtml(savedHtml);
   }
 
   /** Napkin-inspired MCP live HTML artboard ingestion (sanitized) */
+  /**
+   * @param {string} id
+   * @param {string} name
+   * @param {string} htmlString
+   * @param {{ skipSnapshot?: boolean, trusted?: boolean }} [options]
+   * @returns {HTMLElement}
+   */
   upsertHtmlArtboard(id, name, htmlString, { skipSnapshot = false, trusted = false } = {}) {
     if (!skipSnapshot) this.snapshot();
     const ab = fillHtmlArtboard(this.worldEl, {
@@ -326,18 +443,38 @@ export class PaperScene {
     return ab;
   }
 
+  /**
+   * @param {Element | null | undefined} el
+   * @param {string} shaderType
+   * @param {number} [angle]
+   * @param {number} [tilt]
+   * @param {boolean} [skipSnapshot]
+   * @returns {void}
+   */
   applyShaderToNode(el, shaderType, angle = 132, tilt = 58, skipSnapshot = false) {
     if (!el) return;
     if (!skipSnapshot) this.snapshot();
-    applyShaderToElement(el, this.shaderEngine, shaderType, angle, tilt);
+    applyShaderToElement(/** @type {HTMLElement} */ (el), this.shaderEngine, shaderType, angle, tilt);
     this.onChange('shader');
   }
 
+  /**
+   * @param {Element | null} el
+   * @returns {void}
+   */
   select(el) {
-    this.selectedEl = el && el.isConnected ? el : null;
+    this.selectedEl = el && el.isConnected ? /** @type {HTMLElement} */ (el) : null;
     this.onChange('select');
   }
 
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @param {number} [w]
+   * @param {number} [h]
+   * @param {string} [name]
+   * @returns {HTMLElement}
+   */
   createArtboardAt(x, y, w = 320, h = 240, name = 'Artboard') {
     this.snapshot();
     const ab = buildArtboardAt(this.worldEl, x, y, w, h, name);
@@ -361,6 +498,12 @@ export class PaperScene {
   }
 
   /** @param {number} x @param {number} y @param {Element | null} [parentEl] @returns {HTMLElement} */
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @param {Element | null} [parentEl]
+   * @returns {HTMLElement}
+   */
   createTextAt(x, y, parentEl = null) {
     this.snapshot();
     const span = createTextElement(this.worldEl, x, y, parentEl);
@@ -369,6 +512,7 @@ export class PaperScene {
     return span;
   }
 
+  /** @returns {HTMLElement | null} */
   duplicateSelected() {
     const sel = this.selectedEl;
     if (!sel || !sel.isConnected) return null;
@@ -380,6 +524,7 @@ export class PaperScene {
     return clone;
   }
 
+  /** @returns {boolean} */
   deleteSelected() {
     const sel = this.selectedEl;
     if (!sel || !sel.isConnected) return false;
@@ -391,6 +536,10 @@ export class PaperScene {
   }
 
   /** Reorders selected Flex child earlier/later, or moves Artboard forward/back in DOM order */
+  /**
+   * @param {string} direction
+   * @returns {boolean}
+   */
   reorderSelected(direction) {
     const sel = this.selectedEl;
     if (!sel || !sel.parentElement) return false;
@@ -399,42 +548,68 @@ export class PaperScene {
     return true;
   }
 
+  /**
+   * @param {number} worldX
+   * @param {number} worldY
+   * @param {Element | null | undefined} targetNode
+   * @returns {HTMLElement}
+   */
   addCommentPin(worldX, worldY, targetNode) {
-    return addCommentPinToScene(this, worldX, worldY, targetNode?.dataset?.nodeId || '');
+    return addCommentPinToScene(this, worldX, worldY, /** @type {HTMLElement | null | undefined} */ (targetNode)?.dataset?.nodeId || '');
   }
 
+  /** @returns {import('./scene/nodes.js').NodeTreeEntry[]} */
   getNodeTree() {
     return nodeTree(this.worldEl);
   }
 
+  /** @returns {void} */
   rehydrateCanvases() {
     this.shaderEngine.pruneDisconnected();
     this.#hydrateCanvases();
     this.syncUidCounter();
   }
 
+  /**
+   * @param {string} dataURL
+   * @returns {HTMLElement | null}
+   */
   insertImageDataURL(dataURL) {
     return insertImageDataURLInto(this, dataURL);
   }
 
+  /**
+   * @param {string} rawText
+   * @returns {HTMLElement | null}
+   */
   pasteClipboardText(rawText) {
     return pasteClipboardInto(this, rawText);
   }
 
+  /**
+   * @param {Array<Element | null | undefined>} elements
+   * @param {string} [direction]
+   * @returns {HTMLElement | null}
+   */
   groupArtboardsIntoFlex(elements, direction = 'row') {
     return groupArtboardsInScene(this, elements, direction);
   }
 
+  /** @returns {void} */
   #hydrateCanvases() {
     this.worldEl.querySelectorAll('[data-shader]').forEach((wrap) => {
       const canvas = wrap.querySelector(':scope > canvas.paper-gl-canvas');
       if (!canvas) return;
-      this.shaderEngine.register(canvas, shaderPropsOf(/** @type {HTMLElement} */ (wrap)));
+      this.shaderEngine.register(/** @type {HTMLCanvasElement} */ (canvas), shaderPropsOf(/** @type {HTMLElement} */ (wrap)));
     });
     this.worldEl.querySelectorAll('canvas[data-botanical="true"]').forEach((c) => drawBotanical(/** @type {HTMLCanvasElement} */ (c)));
   }
 
   /** Draws one frame of every shader and illustration under `root`, for pages the live engine isn't running */
+  /**
+   * @param {Element} root
+   * @returns {void}
+   */
   paintStills(root) {
     root.querySelectorAll('[data-shader] > canvas.paper-gl-canvas').forEach((canvas) => {
       const still = this.shaderEngine.renderStill(shaderPropsOf(/** @type {HTMLElement} */ (canvas.parentElement)), Math.max(1, /** @type {HTMLElement} */ (canvas).offsetWidth) * 2, Math.max(1, /** @type {HTMLElement} */ (canvas).offsetHeight) * 2);

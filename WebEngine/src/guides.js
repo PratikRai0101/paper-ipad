@@ -8,7 +8,36 @@
 
 import { shaderDefaults } from './shaders/gl-engine.js';
 
-const SHADER_GUIDES = [
+/**
+ * @typedef {Object} ShaderPropMeta
+ * @property {string} [type]
+ * @property {string | number | null} [default]
+ * @property {string} [description]
+ */
+
+/**
+ * @typedef {Object} ShaderGuideEntry
+ * @property {string} name
+ * @property {string} id
+ * @property {string} summary
+ * @property {string} behavior
+ * @property {Record<string, ShaderPropMeta>} [props]
+ * @property {string[]} [notes]
+ * @property {{ angle: number, tilt: number, speed: number, intensity: number, scale: number }} defaults
+ */
+
+/**
+ * @typedef {Object} Guide
+ * @property {string} topic
+ * @property {string} title
+ * @property {string} description
+ * @property {string} content
+ * @property {string} [snippet]
+ * @property {{ name: string, id: string, defaults: { angle: number, tilt: number, speed: number, intensity: number, scale: number } }} [shader]
+ * @property {Record<string, ShaderPropMeta>} [props]
+ */
+
+const SHADER_GUIDES = (/** @type {Array<Omit<ShaderGuideEntry, 'defaults'>>} */ ([
   {
     name: 'FlutedGlass',
     id: 'fluted-glass',
@@ -211,8 +240,9 @@ const SHADER_GUIDES = [
       'Prefer concrete CSS sizes (for example `style={{ height: 152 }}`) rather than relying on intrinsic canvas dimensions.'
     ]
   }
-].map((guide) => ({ ...guide, defaults: shaderDefaults(guide.id) }));
+])).map((guide) => ({ ...guide, defaults: shaderDefaults(guide.id) }));
 
+/** @type {Map<string, ShaderGuideEntry>} */
 const SHADER_BY_LOWER = new Map();
 for (const s of SHADER_GUIDES) {
   SHADER_BY_LOWER.set(s.name.toLowerCase(), s);
@@ -226,7 +256,12 @@ const COMMON_SHADER_PROPS = {
   tint: { type: 'string', default: null, description: 'Optional hex color tint (for example "#81ACEC") blended into the shader.' }
 };
 
+/**
+ * @param {ShaderGuideEntry} shader
+ * @returns {Guide}
+ */
 function shaderGuide(shader) {
+  /** @type {Record<string, ShaderPropMeta>} */
   const props = {};
   for (const [key, meta] of Object.entries(COMMON_SHADER_PROPS)) {
     props[key] = { ...meta };
@@ -505,6 +540,7 @@ export const GUIDE_TOPICS = Object.freeze([
   ...SHADER_GUIDES.map((s) => `components/shaders/${s.name}`)
 ]);
 
+/** @type {Map<string, Guide>} */
 const GUIDE_MAP = new Map();
 GUIDE_MAP.set('paper-mcp-instructions', {
   topic: 'paper-mcp-instructions',
@@ -569,21 +605,23 @@ for (const shader of SHADER_GUIDES) {
 /**
  * Returns the guide for a canonical topic, or null when unknown.
  * Shader topics accept exact PascalCase names as well as their kebab-case ids.
+ * @param {unknown} topic
+ * @returns {Guide | null}
  */
 export function getGuide(topic) {
   if (typeof topic !== 'string') return null;
   const raw = topic.trim();
   if (!raw) return null;
-  if (GUIDE_MAP.has(raw)) return GUIDE_MAP.get(raw);
+  if (GUIDE_MAP.has(raw)) return GUIDE_MAP.get(raw) ?? null;
 
   // Tolerate a leading slash and common shader path variants.
   const cleaned = raw.replace(/^\/+|\/+$/g, '');
-  if (GUIDE_MAP.has(cleaned)) return GUIDE_MAP.get(cleaned);
+  if (GUIDE_MAP.has(cleaned)) return GUIDE_MAP.get(cleaned) ?? null;
 
   if (cleaned.startsWith('components/shaders/')) {
     const shaderKey = cleaned.slice('components/shaders/'.length).trim();
     const shader = SHADER_BY_LOWER.get(shaderKey.toLowerCase());
-    if (shader) return GUIDE_MAP.get(`components/shaders/${shader.name}`);
+    if (shader) return GUIDE_MAP.get(`components/shaders/${shader.name}`) ?? null;
   }
 
   // Case-insensitive canonical topic lookup.

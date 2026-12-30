@@ -5,6 +5,31 @@
  * on layers without worrying about missing keys.
  */
 
+/**
+ * @typedef {Object} FilterState
+ * @property {number} brightness
+ * @property {number} contrast
+ * @property {number} saturate
+ * @property {number} hue
+ * @property {number} warmth
+ * @property {number} blur
+ * @property {number} sharpen
+ * @property {number} backdropBlur
+ */
+
+/**
+ * @typedef {Object} CssFunction
+ * @property {string} name
+ * @property {string} args
+ * @property {string} raw
+ */
+
+/**
+ * @typedef {Object} FilterElement
+ * @property {Record<string, any>} style
+ * @property {Record<string, string>} [dataset]
+ */
+
 export const FILTER_DEFAULTS = {
   brightness: 100,
   contrast: 100,
@@ -60,24 +85,44 @@ const WARM_SEPIA_PER_UNIT = 0.4;
 /** Warm/cool hue rotation; positive warmth turns toward red, negative toward cyan. */
 const WARM_HUE_PER_UNIT = 0.12;
 
+/**
+ * @param {number | string} n
+ * @returns {string}
+ */
 const fmt = (n) => {
   const rounded = Math.round(Number(n) * 100) / 100;
   return Object.is(rounded, -0) ? '0' : String(rounded);
 };
 
+/**
+ * @param {unknown} value
+ * @param {number} fallback
+ * @returns {number}
+ */
 const num = (value, fallback) => {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   return typeof n === 'number' && Number.isFinite(n) ? n : fallback;
 };
 
+/**
+ * @param {number} n
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ */
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 
 /**
  * Splits a CSS filter list into top-level function calls, respecting
  * nested parentheses and quoted strings (e.g. a data-URI url("...")).
  */
+/**
+ * @param {string | null | undefined} str
+ * @returns {CssFunction[]}
+ */
 function cssFunctions(str) {
   const text = String(str ?? '');
+  /** @type {CssFunction[]} */
   const out = [];
   let i = 0;
   while (i < text.length) {
@@ -121,6 +166,10 @@ function cssFunctions(str) {
   return out;
 }
 
+/**
+ * @param {string | null | undefined} raw
+ * @returns {number | null}
+ */
 function parsePercentArg(raw) {
   const text = String(raw ?? '').trim();
   if (!text) return null;
@@ -134,6 +183,10 @@ function parsePercentArg(raw) {
   return Math.abs(n) <= 3 ? n * 100 : n;
 }
 
+/**
+ * @param {string | null | undefined} raw
+ * @returns {number | null}
+ */
 export function parseAngleDeg(raw) {
   const text = String(raw ?? '').trim().toLowerCase();
   if (!text) return null;
@@ -147,6 +200,10 @@ export function parseAngleDeg(raw) {
   return value;
 }
 
+/**
+ * @param {string | null | undefined} raw
+ * @returns {number | null}
+ */
 function parseBlurPx(raw) {
   const text = String(raw ?? '').trim().toLowerCase();
   if (!text) return null;
@@ -159,7 +216,11 @@ function parseBlurPx(raw) {
   return Math.max(0, n);
 }
 
-/** Compact SVG feConvolveMatrix sharpener encoded as a data URI filter hint. */
+/**
+ * Compact SVG feConvolveMatrix sharpener encoded as a data URI filter hint.
+ * @param {number} amount
+ * @returns {string}
+ */
 function sharpenUrl(amount) {
   const level = clamp(amount, 0, 100);
   const strength = 0.3 + (level / 100) * 0.7;
@@ -175,9 +236,20 @@ function sharpenUrl(amount) {
  * A CSS SVG sharpen hint contributes its amount; `sharpenVal` is the fallback
  * for layers whose sharpen state lives outside CSS (e.g. an SVG defs node).
  */
+/**
+ * @param {string | null | undefined} filterStr
+ * @param {string | null | undefined} backdropFilterStr
+ * @param {number} [sharpenVal]
+ * @returns {FilterState}
+ */
 export function parseFilterCss(filterStr, backdropFilterStr, sharpenVal = 0) {
   const state = { ...FILTER_DEFAULTS };
+  /**
+   * @param {number} n
+   * @returns {number}
+   */
   const round2 = (n) => Math.round(n * 100) / 100;
+  /** @type {number[]} */
   const hueRotates = [];
   let sepiaPct = 0;
   let sharpFromCss = null;
@@ -267,6 +339,10 @@ export function parseFilterCss(filterStr, backdropFilterStr, sharpenVal = 0) {
  * Turns a normalized state object into clean CSS. Default/no-op values are
  * omitted so inline styles stay tiny.
  */
+/**
+ * @param {Partial<FilterState> | null | undefined} [state]
+ * @returns {{ filter: string, backdropFilter: string, sharpen: number }}
+ */
 export function buildFilterCss(state = {}) {
   const s = { ...FILTER_DEFAULTS, ...(state || {}) };
   const brightness = clamp(num(s.brightness, 100), 0, 1000);
@@ -314,6 +390,10 @@ const BLUR_SCALE = new Map([
   [64, '3xl']
 ]);
 
+/**
+ * @param {number} deg
+ * @returns {string}
+ */
 function tailwindHue(deg) {
   if (!deg) return '';
   const abs = Math.abs(deg);
@@ -321,12 +401,22 @@ function tailwindHue(deg) {
   return `hue-rotate-[${fmt(deg)}deg]`;
 }
 
+/**
+ * @param {string} prefix
+ * @param {number} value
+ * @returns {string}
+ */
 function tailwindPercentUtility(prefix, value) {
   if (value === 100) return '';
   if (Number.isInteger(value) && Math.abs(value) < 1000) return `${prefix}-${value}`;
   return `${prefix}-[${fmt(value)}%]`;
 }
 
+/**
+ * @param {string} prefix
+ * @param {number} px
+ * @returns {string}
+ */
 function tailwindBlur(prefix, px) {
   if (px <= 0) return '';
   if (BLUR_SCALE.has(px)) {
@@ -339,6 +429,10 @@ function tailwindBlur(prefix, px) {
 /**
  * Idiomatic Tailwind filter utilities for a state object. Sharpen folds into a
  * crisp contrast bump since Tailwind has no native sharpen utility.
+ */
+/**
+ * @param {Partial<FilterState> | null | undefined} [state]
+ * @returns {string}
  */
 export function filterToTailwind(state = {}) {
   const s = { ...FILTER_DEFAULTS, ...(state || {}) };
@@ -386,10 +480,19 @@ export function filterToTailwind(state = {}) {
  * Whether filterToTailwind() can write a whole `filter` (or `backdrop-filter`) value. It can't when the list holds other
  * functions, repeats one, or uses sepia() and hue-rotate() in a way that isn't a warmth, since those would be lost or changed.
  */
+/**
+ * @param {string | null | undefined} value
+ * @param {{ backdrop?: boolean }} [options]
+ * @returns {boolean}
+ */
 export function isTailwindFilter(value, { backdrop = false } = {}) {
   const fns = cssFunctions(value);
   if (!fns.length || new Set(fns.map((fn) => fn.name)).size !== fns.length) return false;
   if (backdrop) return fns.length === 1 && fns[0].name === 'blur' && parseBlurPx(fns[0].args) != null;
+  /**
+   * @param {CssFunction} fn
+   * @returns {boolean}
+   */
   const readable = ({ name, args }) => {
     if (name === 'blur') return parseBlurPx(args) != null;
     if (name === 'hue-rotate') return parseAngleDeg(args) != null;
@@ -397,9 +500,15 @@ export function isTailwindFilter(value, { backdrop = false } = {}) {
     return parsePercentArg(args) != null && (/%\s*$/.test(args) || Number(args) <= 3); // Larger plain numbers are read as percentages
   };
   if (!fns.every(readable)) return false;
+  /**
+   * @param {CssFunction[]} list
+   * @returns {number[]}
+   */
   const amounts = (list) => ['sepia', 'hue-rotate'].map((name) => {
     const fn = list.find((entry) => entry.name === name);
-    return !fn ? 0 : name === 'sepia' ? parsePercentArg(fn.args) : parseAngleDeg(fn.args);
+    if (!fn) return 0;
+    const amount = name === 'sepia' ? parsePercentArg(fn.args) : parseAngleDeg(fn.args);
+    return amount ?? 0;
   });
   const rebuilt = cssFunctions(buildFilterCss(parseFilterCss(value, '')).filter);
   if (rebuilt.filter((fn) => fn.name === 'hue-rotate').length > 1) return false;
@@ -407,12 +516,21 @@ export function isTailwindFilter(value, { backdrop = false } = {}) {
   return now.every((amount, i) => Math.abs(amount - then[i]) <= 0.25);
 }
 
-/** Functions of a filter list the adjustments have no control for, as written */
+/**
+ * Functions of a filter list the adjustments have no control for, as written
+ * @param {string | null | undefined} value
+ * @returns {string[]}
+ */
 const unmanagedFilters = (value) => cssFunctions(value)
   .filter((fn) => !['brightness', 'contrast', 'saturate', 'hue-rotate', 'sepia', 'blur'].includes(fn.name) && !/paper-sharpen-/.test(fn.args))
   .map((fn) => fn.raw);
 
-/** A backdrop-filter list with its blur() set to `px`, or taken out at 0. Everything else in it stays. */
+/**
+ * A backdrop-filter list with its blur() set to `px`, or taken out at 0. Everything else in it stays.
+ * @param {string | null | undefined} value
+ * @param {number} px
+ * @returns {string}
+ */
 export function withBackdropBlur(value, px) {
   const blur = px > 0 ? `blur(${fmt(px)}px)` : '';
   const fns = cssFunctions(value);
@@ -422,15 +540,25 @@ export function withBackdropBlur(value, px) {
   return out.filter(Boolean).join(' ');
 }
 
-/** The filter lists in effect on a layer: its own when it has them, otherwise what a stylesheet gives it */
+/**
+ * The filter lists in effect on a layer: its own when it has them, otherwise what a stylesheet gives it
+ * @param {FilterElement | null | undefined} el
+ * @returns {{ filter: string, backdropFilter: string }}
+ */
 export function effectiveFilters(el) {
+  /** @type {Record<string, any>} */
   const style = el?.style || {};
+  /** @type {Record<string, any> | null} */
   let sheet = null;
+  /**
+   * @param {...string} props
+   * @returns {string}
+   */
   const read = (...props) => {
     const own = props.map((prop) => style[prop] || style.getPropertyValue?.(prop)).find(Boolean);
     if (own) return own;
-    try { sheet ||= getComputedStyle(el); } catch { return ''; } // Plain mocks have no computed style
-    return props.map((prop) => sheet[prop]).find((value) => value && value !== 'none') || '';
+    try { sheet ||= /** @type {Record<string, any>} */ (/** @type {unknown} */ (getComputedStyle(/** @type {Element} */ (/** @type {unknown} */ (el))))); } catch { return ''; } // Plain mocks have no computed style
+    return props.map((prop) => sheet?.[prop]).find((value) => value && value !== 'none') || '';
   };
   return { filter: read('filter'), backdropFilter: read('backdropFilter', 'webkitBackdropFilter') };
 }
@@ -438,6 +566,11 @@ export function effectiveFilters(el) {
 /**
  * Applies filter state to a DOM element, preserving drop-shadow() and any other function
  * the state has no key for, and keeping the sharpen amount on dataset.filterSharpen.
+ */
+/**
+ * @param {FilterElement | null | undefined} el
+ * @param {Partial<FilterState> | null | undefined} [state]
+ * @returns {FilterElement | null | undefined}
  */
 export function applyFiltersToElement(el, state = {}) {
   if (!el) return el;

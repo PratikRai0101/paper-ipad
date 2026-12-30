@@ -14,12 +14,28 @@ import { escapeHtml } from './codegen.js';
 
 const EPSILON = 1e-9;
 
+/**
+ * @typedef {{ x: number, y: number }} Vec2
+ * @typedef {{ x: number, y: number, inX: number, inY: number, outX: number, outY: number, smooth: boolean }} Anchor
+ * @typedef {{ kind: string, index: number, point: { x: number, y: number }, t?: number }} HitTestResult
+ */
+
+/**
+ * @param {unknown} value
+ * @param {number} [fallback]
+ * @returns {number}
+ */
 function finite(value, fallback = 0) {
   if (value === null || value === undefined || value === '') return fallback;
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
+/**
+ * @param {unknown} value
+ * @param {unknown} [precision]
+ * @returns {string}
+ */
 function formatNumber(value, precision = 1) {
   const n = Number(value);
   if (!Number.isFinite(n)) return '0';
@@ -29,34 +45,55 @@ function formatNumber(value, precision = 1) {
   return Object.is(rounded, -0) ? '0' : String(rounded);
 }
 
+/**
+ * @param {number} hx
+ * @param {number} hy
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
 function collapsed(hx, hy, x, y) {
   return Math.abs(hx - x) <= EPSILON && Math.abs(hy - y) <= EPSILON;
 }
 
-/** Fills in any missing handle fields with collapsed handles. */
+/**
+ * Fills in any missing handle fields with collapsed handles.
+ * @param {unknown} pt
+ * @param {number} [index]
+ * @returns {Anchor}
+ */
 function normalizeAnchor(pt, index = 0) {
   if (!pt || typeof pt !== 'object') {
     throw new TypeError(`Invalid anchor point at index ${index}.`);
   }
-  const x = finite(pt.x, 0);
-  const y = finite(pt.y, 0);
+  const source = /** @type {{ x?: unknown, y?: unknown, inX?: unknown, inY?: unknown, outX?: unknown, outY?: unknown, smooth?: unknown }} */ (pt);
+  const x = finite(source.x, 0);
+  const y = finite(source.y, 0);
   return {
     x,
     y,
-    inX: finite(pt.inX, x),
-    inY: finite(pt.inY, y),
-    outX: finite(pt.outX, x),
-    outY: finite(pt.outY, y),
-    smooth: Boolean(pt.smooth)
+    inX: finite(source.inX, x),
+    inY: finite(source.inY, y),
+    outX: finite(source.outX, x),
+    outY: finite(source.outY, y),
+    smooth: Boolean(source.smooth)
   };
 }
 
+/**
+ * @param {unknown} points
+ * @returns {Anchor[]}
+ */
 function normalizePoints(points) {
   if (!Array.isArray(points)) return [];
   return points.map((pt, index) => normalizeAnchor(pt, index));
 }
 
-/** True when an anchor has two active, collinear, opposite handles. */
+/**
+ * True when an anchor has two active, collinear, opposite handles.
+ * @param {Anchor} pt
+ * @returns {boolean}
+ */
 function hasSmoothHandles(pt) {
   const inDx = pt.inX - pt.x;
   const inDy = pt.inY - pt.y;
@@ -76,6 +113,13 @@ function hasSmoothHandles(pt) {
  * Creates an anchor. Supplying a non-zero handle delta gives it symmetric
  * incoming/outgoing cubic handles around the anchor.
  */
+/**
+ * @param {unknown} x
+ * @param {unknown} y
+ * @param {unknown} [handleDx]
+ * @param {unknown} [handleDy]
+ * @returns {Anchor}
+ */
 export function createAnchor(x, y, handleDx = 0, handleDy = 0) {
   const px = finite(x, 0);
   const py = finite(y, 0);
@@ -93,7 +137,13 @@ export function createAnchor(x, y, handleDx = 0, handleDy = 0) {
   };
 }
 
-/** Moves an anchor and both of its handles together. */
+/**
+ * Moves an anchor and both of its handles together.
+ * @param {unknown} pt
+ * @param {unknown} nx
+ * @param {unknown} ny
+ * @returns {Anchor}
+ */
 export function moveAnchor(pt, nx, ny) {
   const a = normalizeAnchor(pt);
   const x = finite(nx, a.x);
@@ -114,6 +164,14 @@ export function moveAnchor(pt, nx, ny) {
 /**
  * Drags one cubic handle. When the anchor is smooth, the opposite handle is
  * mirrored across the anchor unless `breakSymmetry` is true.
+ */
+/**
+ * @param {unknown} pt
+ * @param {unknown} which
+ * @param {unknown} hx
+ * @param {unknown} hy
+ * @param {{ breakSymmetry?: boolean }} [options]
+ * @returns {Anchor}
  */
 export function moveHandle(pt, which, hx, hy, { breakSymmetry = false } = {}) {
   const a = normalizeAnchor(pt);
@@ -142,6 +200,11 @@ export function moveHandle(pt, which, hx, hy, { breakSymmetry = false } = {}) {
 
 /* ─────────────────────────── SVG path serialization ─────────────────────────── */
 
+/**
+ * @param {Anchor} a
+ * @param {Anchor} b
+ * @returns {boolean}
+ */
 function segmentIsLine(a, b) {
   return collapsed(a.outX, a.outY, a.x, a.y) && collapsed(b.inX, b.inY, b.x, b.y);
 }
@@ -150,9 +213,15 @@ function segmentIsLine(a, b) {
  * Serializes anchors into a minimal SVG path string. Straight segments that
  * keep both handles collapsed use `L`; curved segments use `C`.
  */
+/**
+ * @param {unknown} points
+ * @param {{ closed?: boolean, precision?: number }} [options]
+ * @returns {string}
+ */
 export function pointsToSvgPath(points, { closed = false, precision = 1 } = {}) {
   const pts = normalizePoints(points);
   if (!pts.length) return '';
+  /** @param {number} n */
   const fmt = (n) => formatNumber(n, precision);
   const parts = [`M ${fmt(pts[0].x)} ${fmt(pts[0].y)}`];
   for (let i = 1; i < pts.length; i += 1) {
@@ -186,9 +255,14 @@ const PATH_COMMANDS = new Set(['M', 'L', 'H', 'V', 'C', 'S', 'Q', 'T', 'Z']);
  * S/s, Q/q, T/t, Z/z) into editable anchors and a closed flag. Quadratic
  * commands are converted exactly to cubic handles.
  */
+/**
+ * @param {unknown} d
+ * @returns {{ points: Anchor[], closed: boolean }}
+ */
 export function parseSvgPathToPoints(d) {
   const src = String(d ?? '');
   const len = src.length;
+  /** @type {Anchor[]} */
   const points = [];
   let closed = false;
   let index = 0;
@@ -199,8 +273,11 @@ export function parseSvgPathToPoints(d) {
   let subpathStartIndex = -1;
   let activeAnchorIndex = -1;
   let lastCommand = '';
+  /** @type {{ x: number, y: number } | null} */
   let previousCubicControl = null;
+  /** @type {{ x: number, y: number } | null} */
   let previousQuadControl = null;
+  /** @type {string | null} */
   let command = null;
 
   const skipSeparators = () => {
@@ -221,6 +298,10 @@ export function parseSvgPathToPoints(d) {
     return Number.isFinite(value) ? value : null;
   };
 
+  /**
+   * @param {number} count
+   * @returns {number[]}
+   */
   const readArgs = (count) => {
     const values = [];
     for (let k = 0; k < count; k += 1) {
@@ -233,6 +314,11 @@ export function parseSvgPathToPoints(d) {
     return values;
   };
 
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @returns {void}
+   */
   const pushLine = (x, y) => {
     points.push({ x, y, inX: x, inY: y, outX: x, outY: y, smooth: false });
     activeAnchorIndex = points.length - 1;
@@ -276,6 +362,7 @@ export function parseSvgPathToPoints(d) {
     }
 
     const upper = command.toUpperCase();
+    /** @type {boolean} */
     const relative = command === command.toLowerCase();
     const baseX = currentX;
     const baseY = currentY;
@@ -417,6 +504,12 @@ export function parseSvgPathToPoints(d) {
 
 /* ─────────────────────────── freehand smoothing ─────────────────────────── */
 
+/**
+ * @param {Vec2} p
+ * @param {Vec2} a
+ * @param {Vec2} b
+ * @returns {number}
+ */
 function perpendicularDistance(p, a, b) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -427,6 +520,11 @@ function perpendicularDistance(p, a, b) {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
+/**
+ * @param {Vec2[]} points
+ * @param {number} tolerance
+ * @returns {Vec2[]}
+ */
 function simplifyRdpOpen(points, tolerance) {
   if (points.length <= 2 || !(tolerance > 0)) {
     return points.map((p) => ({ x: p.x, y: p.y }));
@@ -434,9 +532,10 @@ function simplifyRdpOpen(points, tolerance) {
   const keep = new Array(points.length).fill(false);
   keep[0] = true;
   keep[points.length - 1] = true;
+  /** @type {Array<[number, number]>} */
   const stack = [[0, points.length - 1]];
   while (stack.length) {
-    const [start, end] = stack.pop();
+    const [start, end] = /** @type {[number, number]} */ (stack.pop());
     let maxDistance = 0;
     let maxIndex = -1;
     for (let i = start + 1; i < end; i += 1) {
@@ -454,6 +553,12 @@ function simplifyRdpOpen(points, tolerance) {
   return points.filter((_, i) => keep[i]).map((p) => ({ x: p.x, y: p.y }));
 }
 
+/**
+ * @param {Vec2[]} points
+ * @param {number} tolerance
+ * @param {boolean} closed
+ * @returns {Vec2[]}
+ */
 function simplifyPolyline(points, tolerance, closed) {
   if (points.length <= 2 || !(tolerance > 0)) {
     return points.map((p) => ({ x: p.x, y: p.y }));
@@ -480,8 +585,15 @@ function simplifyPolyline(points, tolerance, closed) {
  * Bézier anchors using Ramer-Douglas-Peucker simplification followed by a
  * Catmull-Rom to cubic Bézier conversion.
  */
+/**
+ * @param {unknown} rawPoints
+ * @param {{ tolerance?: number, closed?: boolean }} [options]
+ * @returns {Anchor[]}
+ */
 export function smoothPolylineToBezier(rawPoints, { tolerance = 2.5, closed = false } = {}) {
+  /** @type {unknown[]} */
   const source = Array.isArray(rawPoints) ? rawPoints : [];
+  /** @type {Vec2[]} */
   const cleaned = [];
   for (const raw of source) {
     let x;
@@ -490,8 +602,9 @@ export function smoothPolylineToBezier(rawPoints, { tolerance = 2.5, closed = fa
       x = finite(raw[0], NaN);
       y = finite(raw[1], NaN);
     } else if (raw && typeof raw === 'object') {
-      x = finite(raw.x, NaN);
-      y = finite(raw.y, NaN);
+      const point = /** @type {{ x?: unknown, y?: unknown }} */ (raw);
+      x = finite(point.x, NaN);
+      y = finite(point.y, NaN);
     } else {
       continue;
     }
@@ -525,6 +638,7 @@ export function smoothPolylineToBezier(rawPoints, { tolerance = 2.5, closed = fa
     }));
   }
 
+  /** @type {Anchor[]} */
   const anchors = [];
   const count = simplified.length;
   for (let i = 0; i < count; i += 1) {
@@ -556,6 +670,12 @@ export function smoothPolylineToBezier(rawPoints, { tolerance = 2.5, closed = fa
 
 /* ─────────────────────────── hit testing + editing ─────────────────────────── */
 
+/**
+ * @param {Anchor} a
+ * @param {Anchor} b
+ * @param {number} t
+ * @returns {number[]}
+ */
 function cubicPoint(a, b, t) {
   const mt = 1 - t;
   const w0 = mt * mt * mt;
@@ -568,6 +688,15 @@ function cubicPoint(a, b, t) {
   ];
 }
 
+/**
+ * @param {number} ax
+ * @param {number} ay
+ * @param {number} bx
+ * @param {number} by
+ * @param {number} px
+ * @param {number} py
+ * @returns {number}
+ */
 function closestLineParam(ax, ay, bx, by, px, py) {
   const dx = bx - ax;
   const dy = by - ay;
@@ -577,6 +706,13 @@ function closestLineParam(ax, ay, bx, by, px, py) {
   return Math.max(0, Math.min(1, t));
 }
 
+/**
+ * @param {Anchor} a
+ * @param {Anchor} b
+ * @param {number} px
+ * @param {number} py
+ * @returns {{ t: number, x: number, y: number, dist: number }}
+ */
 function closestOnSegment(a, b, px, py) {
   if (segmentIsLine(a, b)) {
     const t = closestLineParam(a.x, a.y, b.x, b.y, px, py);
@@ -612,6 +748,13 @@ function closestOnSegment(a, b, px, py) {
  * Finds the nearest editable target within `radius` of (x, y).
  * Priority: anchor -> visible handle -> curve segment.
  */
+/**
+ * @param {unknown} points
+ * @param {unknown} x
+ * @param {unknown} y
+ * @param {{ closed?: boolean, radius?: number }} [options]
+ * @returns {HitTestResult | null}
+ */
 export function hitTestVector(points, x, y, { closed = false, radius = 10 } = {}) {
   const pts = normalizePoints(points);
   const px = finite(x, NaN);
@@ -619,6 +762,7 @@ export function hitTestVector(points, x, y, { closed = false, radius = 10 } = {}
   if (!pts.length || !Number.isFinite(px) || !Number.isFinite(py)) return null;
   const maxDistance = Math.max(0, finite(radius, 10));
 
+  /** @type {{ index: number, distance: number } | null} */
   let anchorHit = null;
   for (let i = 0; i < pts.length; i += 1) {
     const p = pts[i];
@@ -632,6 +776,7 @@ export function hitTestVector(points, x, y, { closed = false, radius = 10 } = {}
     return { kind: 'anchor', index: anchorHit.index, point: { x: p.x, y: p.y } };
   }
 
+  /** @type {{ index: number, kind: string, distance: number, x: number, y: number } | null} */
   let handleHit = null;
   for (let i = 0; i < pts.length; i += 1) {
     const p = pts[i];
@@ -656,6 +801,7 @@ export function hitTestVector(points, x, y, { closed = false, radius = 10 } = {}
   const segmentCount = closed
     ? (pts.length > 1 ? pts.length : 0)
     : Math.max(0, pts.length - 1);
+  /** @type {{ t: number, x: number, y: number, dist: number, index: number } | null} */
   let segmentHit = null;
   for (let i = 0; i < segmentCount; i += 1) {
     const a = pts[i];
@@ -676,6 +822,12 @@ export function hitTestVector(points, x, y, { closed = false, radius = 10 } = {}
   return null;
 }
 
+/**
+ * @param {number} a
+ * @param {number} b
+ * @param {number} t
+ * @returns {number}
+ */
 function lerp(a, b, t) {
   return a + (b - a) * t;
 }
@@ -684,6 +836,13 @@ function lerp(a, b, t) {
  * Inserts a new anchor at parameter `t` on a segment using De Casteljau
  * subdivision, leaving the cubic curve's shape unchanged. For a straight
  * segment the inserted anchor stays a clean corner point on the line.
+ */
+/**
+ * @param {unknown} points
+ * @param {unknown} segmentIndex
+ * @param {unknown} [t]
+ * @param {boolean} [closed]
+ * @returns {Anchor[]}
  */
 export function insertAnchorOnSegment(points, segmentIndex, t = 0.5, closed = false) {
   const pts = normalizePoints(points);
@@ -740,7 +899,12 @@ export function insertAnchorOnSegment(points, segmentIndex, t = 0.5, closed = fa
 
 /* ─────────────────────────── bounds + SVG markup ─────────────────────────── */
 
-/** Bounds covering anchors and both control handles, padded on every side. */
+/**
+ * Bounds covering anchors and both control handles, padded on every side.
+ * @param {unknown} points
+ * @param {unknown} [pad]
+ * @returns {{ minX: number, minY: number, width: number, height: number }}
+ */
 export function computeVectorBounds(points, pad = 16) {
   const pts = normalizePoints(points);
   const padding = Math.max(0, finite(pad, 16));
@@ -770,6 +934,16 @@ export function computeVectorBounds(points, pad = 16) {
 /**
  * Builds a self-contained inline SVG for a vector path. Every dynamic
  * attribute value is escaped through `escapeHtml`.
+ * @param {{
+ *   points?: unknown,
+ *   closed?: boolean,
+ *   stroke?: unknown,
+ *   strokeWidth?: unknown,
+ *   fill?: unknown,
+ *   label?: unknown,
+ *   nodeId?: unknown
+ * }} [options]
+ * @returns {string}
  */
 export function buildVectorSvgMarkup({
   points = [],

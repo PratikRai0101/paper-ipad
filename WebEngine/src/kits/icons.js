@@ -5,6 +5,11 @@
 
 import { escapeHtml } from '../codegen.js';
 
+/**
+ * @param {string} body
+ * @param {{ size?: number | string, color?: string, strokeWidth?: number | string }} [options]
+ * @returns {string}
+ */
 function buildIconSvg(body, { size = 20, color = 'currentColor', strokeWidth = 1.8 } = {}) {
   const numericSize = Number(size);
   const resolvedSize = Number.isFinite(numericSize) && numericSize > 0 ? numericSize : 20;
@@ -559,7 +564,12 @@ export function searchIcons(query = '', category = '') {
   });
 }
 
-/** Renders an icon as a standalone inline SVG string. Unknown ids return ''. */
+/**
+ * Renders an icon as a standalone inline SVG string. Unknown ids return ''.
+ * @param {string} iconId
+ * @param {{ size?: number | string, color?: string, strokeWidth?: number | string }} [options]
+ * @returns {string}
+ */
 export function renderIconSvg(iconId, { size = 20, color = 'currentColor', strokeWidth = 1.8 } = {}) {
   const id = String(iconId ?? '').trim().toLowerCase();
   const icon = ICON_BY_ID.get(id);

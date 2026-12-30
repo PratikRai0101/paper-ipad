@@ -179,6 +179,7 @@ export function isShaderNode(el) {
  * @returns {RemixNode[]}
  */
 export function childElements(el) {
+  /** @type {RemixNode[]} */
   const result = [];
   if (!el) return result;
   const children = el.children || el.childNodes;
