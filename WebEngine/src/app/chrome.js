@@ -83,7 +83,7 @@ export function createChrome(app) {
 
     document.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'pen') { penDownBtn = null; return; }
-      const btn = e.target.closest?.('button');
+      const btn = /** @type {HTMLButtonElement | null} */ (e.target instanceof Element ? e.target.closest('button') : null);
       if (btn && !btn.disabled && !btn.closest('.paper-artboard')) {
         penDownBtn = btn;
         penDownX = e.clientX;

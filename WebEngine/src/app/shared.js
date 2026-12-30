@@ -49,11 +49,14 @@ export function layerText(html) {
   doc.querySelectorAll('script, style').forEach((el) => el.remove());
   const words = document.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   const out = [];
-  while (words.nextNode()) if (words.currentNode.data.trim()) out.push(words.currentNode.data.trim());
+  while (words.nextNode()) {
+    const node = words.currentNode;
+    if (node instanceof Text && node.data.trim()) out.push(node.data.trim());
+  }
   return out.join(' ').replace(/\s+/g, ' ');
 }
 
-/** Adjustment sliders: field id, filter key, label, range and unit */
+/** Adjustment sliders: field id, filter key, label, range and unit @type {Array<[string, string, string, number, number, string]>} */
 export const FILTER_SLIDERS = [
   ['inpFilterBrightness', 'brightness', 'Brightness', 50, 150, '%'],
   ['inpFilterContrast', 'contrast', 'Contrast', 50, 175, '%'],

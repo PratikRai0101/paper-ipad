@@ -98,7 +98,7 @@ export function safeFragment(scene, html) {
   }));
   const tpl = document.createElement('template');
   tpl.innerHTML = scene.sanitizeHtml(staged.innerHTML);
-  tpl.content.querySelectorAll('*').forEach((el) => {
+  /** @type {NodeListOf<HTMLElement>} */ (tpl.content.querySelectorAll('*')).forEach((el) => {
     if (el.matches('.comment-pin, .ab-label')) { el.remove(); return; }
     APP_CLASSES.forEach((name) => el.classList.remove(name));
     if (el.getAttribute('class') === '') el.removeAttribute('class');
@@ -123,13 +123,20 @@ export function safeFragment(scene, html) {
 
 /* ─────────────────────────── instances ─────────────────────────── */
 
+/**
+ * @param {any} scene
+ * @param {any} doc
+ * @param {{ name: string }} comp
+ * @param {Record<string, any>} props
+ * @returns {HTMLElement}
+ */
 export function drawInstance(scene, doc, comp, props) {
   const html = jsxToSafeHtml('<PaperInstance {...p} />', {
     components: [...doc.listComponents(), { ...comp, name: 'PaperInstance' }],
     locals: { p: props },
     slotMarkers: true
   });
-  const root = safeFragment(scene, html).firstElementChild;
+  const root = /** @type {HTMLElement} */ (safeFragment(scene, html).firstElementChild);
   if (!root) throw new Error(`Component "${comp.name}" draws nothing.`);
   root.dataset.label = comp.name;
   return root;
@@ -255,7 +262,7 @@ export function redrawInstance(scene, doc, instance, props = null) {
     if (label) fresh.prepend(label);
   }
   const overrides = doc.overrides.get(instance.dataset.nodeId);
-  const byId = new Map([fresh, ...fresh.querySelectorAll('[data-node-id]')].map((el) => [el.dataset.nodeId, el]));
+  const byId = new Map([fresh, .../** @type {NodeListOf<HTMLElement>} */ (fresh.querySelectorAll('[data-node-id]'))].map((el) => [el.dataset.nodeId, el]));
   for (const [partId, patch] of overrides || []) {
     const part = byId.get(partId);
     if (part) applyPatch(scene, part, patch);

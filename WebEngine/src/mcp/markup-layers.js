@@ -83,10 +83,10 @@ function openingTag(node, changes) {
   return `<${node.name}${written}${node.selfClosed ? ' /' : ''}>`;
 }
 
-const readStyle = (css) => new Map(splitTopLevel(css || '', ';').map((part) => {
+const readStyle = (css) => new Map(/** @type {Array<[string, string]>} */ (splitTopLevel(css || '', ';').map((part) => {
   const colon = part.indexOf(':');
   return [part.slice(0, colon).trim(), part.slice(colon + 1).trim()];
-}).filter(([prop, value]) => prop && value));
+}).filter(([prop, value]) => prop && value)));
 const writeStyle = (style) => [...style].map(([prop, value]) => `${prop}: ${value};`).join(' ') || null;
 
 /** Styles from an agent as CSS declarations. Refuses what the sanitizer would drop. */
@@ -264,6 +264,7 @@ export class MarkupLayers {
     return { html: out, idMap, roots: layersOf(parseMarkup(out)).map(nodeIdOf) };
   }
 
+  /** @param {{ page: any, node: any }} target */
   describe({ page, node }) {
     const ref = attr(node, 'data-component-ref');
     const comp = ref ? this.doc.getComponent(ref) : null;
@@ -305,6 +306,10 @@ export class MarkupLayers {
     return page && !page.divider ? { page, node: this.root(page), isPage: true } : this.lookup(id);
   }
 
+  /**
+   * @param {{ page: any, node: any, isPage?: boolean }} target
+   * @param {number} depth
+   */
   summary({ page, node, isPage }, depth) {
     const kids = layersOf(node);
     const about = isPage ? { nodeId: page.id, name: page.title, type: 'page', pageId: page.id } : this.describe({ page, node });
@@ -357,6 +362,10 @@ export class MarkupLayers {
     };
   }
 
+  /**
+   * @param {any} page
+   * @param {{ id?: string, name?: string, x?: number, y?: number, declarations?: any[], html?: string }} options
+   */
   addBoard(page, { id, name = 'Artboard', x, y, declarations = [], html = '' }) {
     if (id && this.ids().has(id)) throw new Error(`A node with id "${id}" already exists.`);
     const spot = this.freeSpot(page);
@@ -421,6 +430,11 @@ export class MarkupLayers {
   }
 
   /** Markup of a layer for its new place: artboards have a position on the page, other layers don't */
+  /**
+   * @param {string} html
+   * @param {any} page
+   * @param {{ onPage: boolean, name?: string }} options
+   */
   fitted(html, page, { onPage, name }) {
     const [node] = parseMarkup(html).children;
     if (!node || onPage === isBoard(node)) return html;

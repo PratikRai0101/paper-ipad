@@ -16,6 +16,11 @@ import { componentPropsError } from './mcp/component-source.js';
 import { shaderDefaults } from './shaders/catalog.js';
 import { READ_ONLY, PAGE_TOOLS, TOKEN_TOOLS, TEXT_EXPORTS, MAX_LISTED, SYSTEM_FONTS, GOOGLE_FONTS, GOOGLE_FONT_MAP, LOADED_GOOGLE_FONTS, wildcardMatch, parsePxNumber, INLINE_TEXT_TAGS, authoredStyleMap, expandShorthandProperties, shorthandCovers, cleanRichTextFragment, tokenProblem, errorResult, finite, px, isArtboard, layers, fileName, regionInside, cropSvg } from './mcp/adapter-dom.js';
 
+/** @typedef {import('./mcp/types.js').McpToolName} McpToolName */
+/** @typedef {import('./mcp/types.js').McpToolResult} McpToolResult */
+/** @typedef {import('./mcp/types.js').McpContent} McpContent */
+/** @typedef {Window & { __paperBridge: { mcpGetSelection(): string, mcpGetTree(): string } }} McpBridgeWindow */
+
 export { isAppVariable, tokenProblem } from './mcp/adapter-dom.js';
 
 const LEAF_LAYER_TAGS = /^(img|input|svg|hr|video)$/i;
@@ -36,7 +41,13 @@ export class McpAdapter {
 
   /* ─────────────────────────── running a call ─────────────────────────── */
 
-  /** Returns an MCP result, or a Promise of one for exports that draw an image. */
+  /**
+   * Returns an MCP result, or a Promise of one for exports that draw an image.
+   * @param {string | null | undefined} sessionId
+   * @param {McpToolName} name
+   * @param {string | Record<string, any> | null} [rawArgs]
+   * @returns {McpToolResult | Promise<McpToolResult>}
+   */
   callTool(sessionId, name, rawArgs) {
     let args = rawArgs ?? {};
     if (typeof args === 'string') {
@@ -613,9 +624,9 @@ export class McpAdapter {
     return { ...telemetry, selection: selectedNodes, selectedNodes, count: selectedNodes.length };
   }
 
-  mcpGetSelection() { return JSON.parse(window.__paperBridge.mcpGetSelection()); }
+  mcpGetSelection() { return JSON.parse(/** @type {McpBridgeWindow} */ (/** @type {unknown} */ (window)).__paperBridge.mcpGetSelection()); }
 
-  mcpGetTree() { return JSON.parse(window.__paperBridge.mcpGetTree()); }
+  mcpGetTree() { return JSON.parse(/** @type {McpBridgeWindow} */ (/** @type {unknown} */ (window)).__paperBridge.mcpGetTree()); }
 
   getPencilTelemetry() { return this.mcpGetSelection().pencilHover; }
 
@@ -748,7 +759,7 @@ export class McpAdapter {
 
   #fragment(html) {
     const fragment = safeFragment(this.app.scene, html);
-    fragment.querySelectorAll(INSTANCE).forEach((el) => {
+    /** @type {NodeListOf<HTMLElement>} */ (fragment.querySelectorAll(INSTANCE)).forEach((el) => {
       const comp = this.document.getComponent(el.dataset.componentRef);
       if (comp) el.dataset.label = comp.name;
       else ['data-component-ref', 'data-props', 'data-own-props', 'data-component'].forEach((name) => el.removeAttribute(name));
@@ -794,6 +805,11 @@ export class McpAdapter {
     });
   }
 
+  /**
+   * @param {any} root
+   * @param {{ id?: string, name?: string, x?: number, y?: number, width?: number, height?: number, background?: string | null }} options
+   * @param {any} [fragment]
+   */
   #newArtboard(root, { id, name, x, y, width, height, background }, fragment = null) {
     const spot = this.#freeSpot(root);
     const at = { x: finite(x) ? Number(x) : spot.x, y: finite(y) ? Number(y) : spot.y };
@@ -933,7 +949,7 @@ export class McpAdapter {
           }
         };
         if (wasArtboard && added.length === 1) {
-          asArtboard(added[0], { name: name || added[0].dataset.label || prevLabel || 'Artboard', x: at.x, y: at.y });
+          asArtboard(added[0], { name: name || /** @type {HTMLElement} */ (added[0]).dataset.label || prevLabel || 'Artboard', x: at.x, y: at.y });
           copyMissingGeometry(added[0]);
           found.replaceWith(added[0]);
         } else if (wasArtboard) {
@@ -953,7 +969,7 @@ export class McpAdapter {
           found.replaceWith(fragment);
         }
         this.#touch(parent);
-        const primary = added[0]?.dataset.nodeId || targetNodeId;
+        const primary = /** @type {HTMLElement | undefined} */ (added[0])?.dataset.nodeId || targetNodeId;
         const made = this.#idsWithin(added);
         return { ok: true, replacedNodeId: targetNodeId, nodeId: primary, nodeIds: made, createdNodes: this.#createdNodeRows(made), pageId };
       }
@@ -963,7 +979,7 @@ export class McpAdapter {
       if (name) this.#rename(found, name);
       this.#touch(found);
       const made = this.#idsWithin(added);
-      return { ok: true, nodeId: added[0]?.dataset.nodeId || found.dataset.nodeId, nodeIds: made, createdNodes: this.#createdNodeRows(made), parentId: found.dataset.nodeId, pageId };
+      return { ok: true, nodeId: /** @type {HTMLElement | undefined} */ (added[0])?.dataset.nodeId || found.dataset.nodeId, nodeIds: made, createdNodes: this.#createdNodeRows(made), parentId: found.dataset.nodeId, pageId };
     }
 
     const target = this.tool === 'paper_write_html' ? id : nodeId;
@@ -986,6 +1002,11 @@ export class McpAdapter {
     return holder.innerHTML;
   }
 
+  /**
+   * @param {Element} el
+   * @param {Record<string, any>} styles
+   * @param {Record<string, any>} [defaults]
+   */
   #applyElementStyles(el, styles, defaults = {}) {
     const wanted = Object.fromEntries(Object.entries(styles).map(([key, value]) => (
       typeof value === 'number' && !CSS.supports(cssProperty(key), String(value)) ? [key, `${value}px`] : [key, value])));
@@ -994,7 +1015,7 @@ export class McpAdapter {
     if (invalid.length) throw new Error(`Nothing was changed. Not valid CSS here: ${invalid.join('; ')}`);
     applyStyles(el, normalized);
     if (normalized.fontFamily || normalized['font-family']) this.#ensureGoogleFont(normalized.fontFamily || normalized['font-family']);
-    if (isArtboard(el) && 'height' in normalized && !('minHeight' in normalized) && !('min-height' in normalized)) el.style.removeProperty('min-height');
+    if (isArtboard(el) && 'height' in normalized && !('minHeight' in normalized) && !('min-height' in normalized)) /** @type {HTMLElement} */ (el).style.removeProperty('min-height');
     return normalized;
   }
 
@@ -1249,7 +1270,7 @@ export class McpAdapter {
     for (const key of Object.keys(next)) if (next[key] === null) delete next[key];
     recordOverrides(this.app.scene, this.document, instance);
     const el = redrawInstance(this.app.scene, this.document, instance, next);
-    return { ok: true, nodeId: el.dataset.nodeId, componentId: comp.id, props: { ...comp.props, ...next } };
+    return { ok: true, nodeId: /** @type {HTMLElement} */ (el).dataset.nodeId, componentId: comp.id, props: { ...comp.props, ...next } };
   }
 
   /** PlantCard and the like, which come with the app: their props are texts marked with data-prop-bind */
@@ -1282,7 +1303,11 @@ export class McpAdapter {
 
   /* ─────────────────────────── code and files ─────────────────────────── */
 
-  /** The layers a read is about: the ones named, else the page named, else the selection, else the whole page */
+  /**
+   * The layers a read is about: the ones named, else the page named, else the selection, else the whole page
+   * @param {{ nodeId?: string, nodeIds?: string[], pageId?: string }} options
+   * @param {boolean} [useSelection]
+   */
   #targets({ nodeId, nodeIds, pageId }, useSelection = true) {
     const ids = [...new Set([...(nodeIds || []), nodeId].filter(Boolean))];
     if (ids.length) return ids.map((id) => this.#find(id).el);
@@ -1336,6 +1361,7 @@ export class McpAdapter {
       .map((job) => ({ el: this.#find(id).el, format: job.format || 'png', scale: job.scale })));
   }
 
+  /** @returns {McpToolResult | Promise<McpToolResult>} */
   #runExport(name, args) {
     this.app.syncDocument();
     ensureIds(this.app.worldEl);
@@ -1350,11 +1376,11 @@ export class McpAdapter {
         if (!TEXT_EXPORTS[format]) {
           if (!['png', 'jpg', 'webp'].includes(format)) throw new Error(`Can't export "${job.format}".`);
           exportScale(job.scale, file.width, file.height);
-          return { ...file, fileName: `${base}.${format}`, svg: cropSvg(this.layerSvg(el), job.region && file), scale: job.scale };
+          return /** @type {Record<string, any>} */ ({ ...file, fileName: `${base}.${format}`, svg: cropSvg(this.layerSvg(el), job.region && file), scale: job.scale });
         }
         const [ext, mimeType] = TEXT_EXPORTS[format];
         const text = format === 'svg' ? this.layerSvg(el).svg : serializeCode(el, format === 'jsx' ? 'tailwind' : format);
-        return { ...file, fileName: `${base}.${ext}`, mimeType, text };
+        return /** @type {Record<string, any>} */ ({ ...file, fileName: `${base}.${ext}`, mimeType, text });
       });
       this.#closePages(false);
       if (files.every((file) => file.text != null)) return this.#exportResult(files, name);
@@ -1367,9 +1393,10 @@ export class McpAdapter {
     }
   }
 
+  /** @param {Array<Record<string, any>>} files @param {string} name @returns {McpToolResult} */
   #exportResult(files, name) {
-    const rows = files.map(({ svg, scale, text, data, ...file }) => ({ ...file, bytes: text != null ? new Blob([text]).size : Math.floor(data.length * 0.75) }));
-    const contents = files.map((f) => (f.text != null ? { type: 'text', text: f.text } : { type: 'image', data: f.data, mimeType: f.mimeType }));
+    const rows = files.map(({ svg, scale, text, data, ...file }) => /** @type {Record<string, any>} */ ({ ...file, bytes: text != null ? new Blob([text]).size : Math.floor(data.length * 0.75) }));
+    const contents = files.map((f) => /** @type {McpContent} */ (f.text != null ? { type: 'text', text: f.text } : { type: 'image', data: f.data, mimeType: f.mimeType }));
     if (name === 'get_screenshot') {
       return { content: [{ type: 'text', text: JSON.stringify({ ok: true, ...rows[0] }) }, ...contents] };
     }
@@ -1415,6 +1442,10 @@ export class McpAdapter {
   }
 
   /** Puts an instance on the canvas as an artboard and returns it */
+  /**
+   * @param {string} componentId
+   * @param {{ x?: number, y?: number }} [options]
+   */
   insertInstance(componentId, { x, y } = {}) {
     const doc = this.document;
     const comp = doc.getComponent(componentId);

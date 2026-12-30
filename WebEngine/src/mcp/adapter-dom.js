@@ -52,7 +52,7 @@ export function parsePxNumber(val) {
 
 export const BOX_SIDES = ['top', 'right', 'bottom', 'left'];
 export const BOX_CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
-export const SHORTHAND_EXPANSIONS = new Map([
+export const SHORTHAND_EXPANSIONS = new Map(/** @type {Array<[string, string[]]>} */ ([
   ['border', ['border', 'border-color', 'border-width', 'border-style', ...BOX_SIDES.flatMap((side) => [
     `border-${side}`, `border-${side}-color`, `border-${side}-width`, `border-${side}-style`
   ])]],
@@ -77,7 +77,7 @@ export const SHORTHAND_EXPANSIONS = new Map([
   ['grid-row', ['grid-row', 'grid-row-start', 'grid-row-end']],
   ['place-items', ['place-items', 'align-items', 'justify-items']],
   ['place-content', ['place-content', 'align-content', 'justify-content']]
-]);
+]));
 
 export function expandShorthandProperties(prop) {
   const raw = String(prop ?? '').trim();

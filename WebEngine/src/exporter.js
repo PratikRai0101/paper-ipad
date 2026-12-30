@@ -43,10 +43,19 @@ function inlineCopy(el, engine, isRoot) {
   return copy;
 }
 
-/** { svg, width, height }. The page's own <style> blocks and design tokens go along. */
+/**
+ * { svg, width, height }. The page's own <style> blocks and design tokens go along.
+ * @param {Element} el
+ * @param {{
+ *   engine?: { captureCanvas(canvas: Element): HTMLCanvasElement | null } | null,
+ *   tokens?: Array<{ cssVar: string, value: unknown }>,
+ *   styles?: string
+ * }} [options]
+ */
 export function layerToSvg(el, { engine, tokens = [], styles = '' } = {}) {
-  const width = Math.max(1, el.offsetWidth);
-  const height = Math.max(1, el.offsetHeight);
+  const box = /** @type {HTMLElement} */ (el);
+  const width = Math.max(1, box.offsetWidth);
+  const height = Math.max(1, box.offsetHeight);
   const copy = inlineCopy(el, engine, true);
   const vars = tokens.map((t) => `${t.cssVar}:${String(t.value).replace(/[<>{};]/g, '')};`).join('');
   const root = getComputedStyle(document.documentElement);

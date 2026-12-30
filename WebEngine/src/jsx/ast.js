@@ -97,10 +97,17 @@ function parseOpeningTag(src, start) {
   throw new JsxParseError(`Unterminated tag <${name}>`, start);
 }
 
+/**
+ * @param {string} source
+ * @param {object} [options]
+ * @returns {{ type: 'root', children: Array<object>, imports?: Record<string, unknown> }}
+ */
 function parseNodesInternal(source, options = {}) {
   const src = String(source ?? '');
   const state = { src, i: 0, options };
+  /** @type {{ type: 'root', children: Array<object>, imports?: Record<string, unknown> }} */
   const root = { type: 'root', children: [] };
+  /** @type {Array<{ node: any, children: Array<object>, tag: string | null, fragment: boolean }>} */
   const stack = [{ node: root, children: root.children, tag: null, fragment: true }];
   const top = () => stack[stack.length - 1];
   const append = (node) => { top().children.push(node); };
@@ -227,7 +234,7 @@ function parseNodesInternal(source, options = {}) {
 
 /**
  * Parses JSX/HTML source into a plain-object AST.
- * @returns {{ type: 'root', children: Array<object> }}
+ * @returns {{ type: 'root', children: Array<object>, imports?: Record<string, unknown> }}
  */
 export function parseJsxToAst(source, options = {}) {
   const { source: stripped, aliases } = stripPaperComponentImports(source);

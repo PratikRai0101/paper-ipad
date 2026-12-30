@@ -20,7 +20,7 @@ import { FILTER_SLIDERS, kitComponent } from './shared.js';
 
 export function createLibrary(app) {
   const setLeftTab = (tab) => {
-    document.querySelectorAll('#leftTabs button').forEach((b) => b.classList.toggle('active', b.dataset.ltab === tab));
+    /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#leftTabs button')).forEach((b) => b.classList.toggle('active', b.dataset.ltab === tab));
     document.getElementById('paneDesign').classList.toggle('active', tab === 'design');
     document.getElementById('paneComponents').classList.toggle('active', tab === 'components');
     document.getElementById('paneTheme').classList.toggle('active', tab === 'theme');
@@ -51,9 +51,9 @@ export function createLibrary(app) {
       return `<button class="${cls}" style="padding-left:${padLeft}px" data-lid="${escapeHtml(item.id)}"><span>${glyph}</span><span>${escapeHtml(item.label)}</span>${moveBtns}</button>`;
     }).join('');
 
-    container.querySelectorAll('.layer-row').forEach((btn) => {
+    /** @type {NodeListOf<HTMLElement>} */ (container.querySelectorAll('.layer-row')).forEach((btn) => {
       btn.addEventListener('click', (e) => {
-        const mv = e.target.closest?.('[data-lmove]');
+        const mv = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest?.('[data-lmove]'));
         if (mv) {
           e.stopPropagation();
           if (app.scene.reorderSelected(mv.dataset.lmove)) app.tools.emitAudio('snap');
@@ -114,7 +114,7 @@ export function createLibrary(app) {
         <span>${escapeHtml(t.name.replace(/^--(color-)?/, ''))}</span>
       </button>
     `).join('');
-    drop.querySelectorAll('.td-item').forEach((b) => {
+    /** @type {NodeListOf<HTMLElement>} */ (drop.querySelectorAll('.td-item')).forEach((b) => {
       b.addEventListener('click', () => {
         const sel = app.scene.selectedEl;
         if (!sel) return;
@@ -234,7 +234,7 @@ export function createLibrary(app) {
     }
     const holder = document.createElement('div');
     holder.innerHTML = renderIconSvg(icon.id, { size: 24 });
-    const svg = holder.firstElementChild;
+    const svg = /** @type {SVGElement} */ (holder.firstElementChild);
     Object.assign(svg.dataset, { icon: icon.id, nodeId: nextId('icon'), label: icon.name });
     svg.style.flexShrink = '0';
     host.append(svg);
@@ -303,7 +303,7 @@ export function createLibrary(app) {
     const byId = (id) => document.getElementById(id);
     const chip = (attr, value, label, active) => `<button class="pill${active ? ' active' : ''}" ${attr}="${escapeHtml(value)}">${escapeHtml(label)}</button>`;
     byId('compLibraryTabs').addEventListener('click', (e) => {
-      const tab = e.target.closest('[data-lib]')?.dataset.lib;
+      const tab = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-lib]'))?.dataset.lib;
       if (!tab) return;
       byId('compLibraryTabs').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.lib === tab));
       byId('compList').classList.toggle('hidden', tab !== 'local');
@@ -313,27 +313,27 @@ export function createLibrary(app) {
       if (tab === 'icons' && !byId('iconGrid').children.length) renderIcons();
     });
     byId('uiKitGrid').addEventListener('click', (e) => {
-      const kit = UI_KIT_COMPONENTS.find((c) => c.id === e.target.closest('[data-kit]')?.dataset.kit);
+      const kit = UI_KIT_COMPONENTS.find((c) => c.id === /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-kit]'))?.dataset.kit);
       if (kit) insertInstance(kit.name, kit);
     });
 
     const categories = [...new Set(ICON_PACK.map((icon) => icon.category))];
     let category = '';
     const renderIcons = () => {
-      const icons = searchIcons(byId('inpIconSearch').value, category);
+      const icons = searchIcons(/** @type {HTMLInputElement} */ (byId('inpIconSearch')).value, category);
       byId('iconCategories').innerHTML = ['', ...categories].map((c) => chip('data-icon-cat', c, c || 'All', c === category)).join('');
       byId('iconGrid').innerHTML = icons.map((icon) => `<button data-icon-id="${icon.id}" title="${escapeHtml(icon.name)}" aria-label="${escapeHtml(icon.name)}">${renderIconSvg(icon.id, { size: 18, strokeWidth: 1.6 })}</button>`).join('')
         || '<p class="home-empty">No icons found</p>';
     };
     byId('inpIconSearch').addEventListener('input', renderIcons);
     byId('iconCategories').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-icon-cat]');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-icon-cat]'));
       if (!b) return;
       category = b.dataset.iconCat;
       renderIcons();
     });
     byId('iconGrid').addEventListener('click', (e) => {
-      const id = e.target.closest('[data-icon-id]')?.dataset.iconId;
+      const id = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-icon-id]'))?.dataset.iconId;
       if (id) insertIcon(id);
     });
 
@@ -345,10 +345,11 @@ export function createLibrary(app) {
     const tokenGroups = document.getElementById('tokenGroups');
     tokenGroups.addEventListener('input', (e) => {
       // Live preview while the color picker is open. Re-rendering the rows here would close it.
-      if (e.target.type === 'color') document.documentElement.style.setProperty(e.target.dataset.tokEdit, e.target.value);
+      const target = /** @type {HTMLInputElement} */ (e.target);
+      if (target.type === 'color') document.documentElement.style.setProperty(target.dataset.tokEdit, target.value);
     });
     tokenGroups.addEventListener('click', (e) => {
-      const ramp = e.target.closest('[data-tok-ramp]')?.dataset.tokRamp;
+      const ramp = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-tok-ramp]'))?.dataset.tokRamp;
       if (ramp) {
         const { name } = app.scene.tokens.find((t) => t.cssVar === ramp);
         const hex = tokenHex(ramp);
@@ -357,7 +358,7 @@ export function createLibrary(app) {
         app.showToast(added ? `Added ${added} shades of ${name}` : hex ? `${name} already has all its shades` : `${name} has no color to build on`);
         return;
       }
-      const cssVar = e.target.closest('[data-tok-del]')?.dataset.tokDel;
+      const cssVar = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-tok-del]'))?.dataset.tokDel;
       const token = app.scene.tokens.find((t) => t.cssVar === cssVar);
       if (!token) return;
       app.scene.snapshot();
@@ -367,15 +368,16 @@ export function createLibrary(app) {
       app.showToast(`Deleted "${token.name}". Layers that used it keep their look`);
     });
     tokenGroups.addEventListener('change', (e) => {
-      const { tokRename } = e.target.dataset;
+      const target = /** @type {HTMLInputElement} */ (e.target);
+      const { tokRename } = target.dataset;
       if (tokRename) {
-        if (!app.scene.renameToken(tokRename, e.target.value)) app.showToast(e.target.value.trim() ? `"${e.target.value.trim()}" is already taken` : 'A token needs a name');
+        if (!app.scene.renameToken(tokRename, target.value)) app.showToast(target.value.trim() ? `"${target.value.trim()}" is already taken` : 'A token needs a name');
         renderThemeTokens();
         return;
       }
-      const cssVar = e.target.dataset.tokEdit;
+      const cssVar = target.dataset.tokEdit;
       if (!cssVar) return;
-      if (!app.scene.setTokenValue(cssVar, e.target.value)) app.showToast(`"${e.target.value}" isn't a valid value here`);
+      if (!app.scene.setTokenValue(cssVar, target.value)) app.showToast(`"${target.value}" isn't a valid value here`);
       renderThemeTokens();
     });
 
@@ -386,7 +388,7 @@ export function createLibrary(app) {
       app.syncNativeExclusions();
     });
     tokPop.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-newtok]');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-newtok]'));
       if (!b) return;
       app.scene.addToken(b.dataset.newtok);
       renderThemeTokens();

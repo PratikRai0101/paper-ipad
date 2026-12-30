@@ -19,7 +19,7 @@ import {
 export function createInspector(app, { scheduleAutoSave }) {
   const syncInstanceProps = (instance, show) => {
     const box = document.getElementById('instanceProps');
-    const reset = document.getElementById('btnResetOverrides');
+    const reset = /** @type {HTMLButtonElement} */ (document.getElementById('btnResetOverrides'));
     const comp = instance && app.document.getComponent(instance.dataset.componentRef);
     box.classList.toggle('hidden', !comp);
     reset.classList.toggle('hidden', !comp);
@@ -37,7 +37,7 @@ export function createInspector(app, { scheduleAutoSave }) {
         || '<span class="prop-lbl">This component has no props</span>';
     }
     fields.forEach(([, v], i) => {
-      if (typeof v === 'boolean') document.getElementById(`instProp${i}`).checked = v;
+      if (typeof v === 'boolean') /** @type {HTMLInputElement} */ (document.getElementById(`instProp${i}`)).checked = v;
       else show(`instProp${i}`, v ?? '');
     });
   };
@@ -59,7 +59,7 @@ export function createInspector(app, { scheduleAutoSave }) {
       `).join('');
     }
     box.querySelectorAll('.fill-layer').forEach((row, i) => {
-      row.querySelectorAll('[data-fill-color]').forEach((input, n) => { if (input !== document.activeElement) input.value = hexOf(fills[i].colors[n]); });
+      /** @type {NodeListOf<HTMLInputElement>} */ (row.querySelectorAll('[data-fill-color]')).forEach((input, n) => { if (input !== document.activeElement) input.value = hexOf(fills[i].colors[n]); });
       row.querySelector('.unit').textContent = fills[i].kind === 'solid' ? alphaLabel(fills[i].colors[0]) : '';
     });
   };
@@ -86,10 +86,10 @@ export function createInspector(app, { scheduleAutoSave }) {
     const typing = app._inspectedEl === sel ? document.activeElement : null;
     app._inspectedEl = sel;
     const show = (id, value) => {
-      const field = document.getElementById(id);
+      const field = /** @type {HTMLInputElement} */ (document.getElementById(id));
       if (field !== typing) field.value = value;
     };
-    const mark = (segId, isActive) => document.querySelectorAll(`#${segId} button`).forEach((b) => b.classList.toggle('active', isActive(b.dataset)));
+    const mark = (segId, isActive) => /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(`#${segId} button`)).forEach((b) => b.classList.toggle('active', isActive(b.dataset)));
     show('inpRot', Math.round(parseFloat(cs.rotate) || 0));
     show('inpX', Math.round(parseFloat(sel.style.left) || 0));
     show('inpY', Math.round(parseFloat(sel.style.top) || 0));
@@ -98,7 +98,7 @@ export function createInspector(app, { scheduleAutoSave }) {
     show('inpGap', Math.round(parseFloat(cs.gap) || 0));
     show('inpPadX', Math.round(parseFloat(cs.paddingLeft) || 0));
     show('inpPadY', Math.round(parseFloat(cs.paddingTop) || 0));
-    document.getElementById('inpClip').checked = cs.overflow === 'hidden';
+    /** @type {HTMLInputElement} */ (document.getElementById('inpClip')).checked = cs.overflow === 'hidden';
 
     const rad = Math.round(parseFloat(cs.borderRadius) || 0);
     show('inpRadius', rad);
@@ -168,7 +168,7 @@ export function createInspector(app, { scheduleAutoSave }) {
       show('inpVecWidth', Math.round(parseFloat(vs.strokeWidth) * 10) / 10 || 0);
       show('inpVecFill', ((!noFill && rgbToHex(vs.fill)) || '#ffffff').toLowerCase());
       document.getElementById('btnVecNoFill').classList.toggle('active', noFill);
-      document.getElementById('inpVecClosed').checked = /z\s*$/i.test(vector.getAttribute('d') || '');
+      /** @type {HTMLInputElement} */ (document.getElementById('inpVecClosed')).checked = /z\s*$/i.test(vector.getAttribute('d') || '');
     }
 
     mark('flexDirSeg', (d) => d.dir === cs.flexDirection);
@@ -187,7 +187,7 @@ export function createInspector(app, { scheduleAutoSave }) {
       const latinNode = compRoot?.querySelector('[data-prop-bind="latin"]');
       if (nameNode) show('propName', nameNode.textContent);
       if (latinNode) show('propLatin', latinNode.textContent);
-      document.querySelectorAll('[data-prop-for]').forEach((n) => n.classList.toggle('hidden', !(n.dataset.propFor === 'name' ? nameNode : latinNode)));
+      /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-prop-for]')).forEach((n) => n.classList.toggle('hidden', !(n.dataset.propFor === 'name' ? nameNode : latinNode)));
       const dynHost = document.getElementById('legacyDynamicProps');
       if (dynHost) {
         const extraNodes = compRoot
@@ -205,7 +205,7 @@ export function createInspector(app, { scheduleAutoSave }) {
             }).join('');
           } else {
             extraNodes.forEach((n) => {
-              const inp = dynHost.querySelector(`[data-legacy-bind="${CSS.escape(n.dataset.propBind)}"]`);
+              const inp = /** @type {HTMLInputElement | null} */ (dynHost.querySelector(`[data-legacy-bind="${CSS.escape(n.dataset.propBind)}"]`));
               if (inp && document.activeElement !== inp) inp.value = n.textContent;
             });
           }
@@ -226,14 +226,14 @@ export function createInspector(app, { scheduleAutoSave }) {
       show('inpFontSize', Math.round(parseFloat(cs.fontSize) || 14));
       show('inpFontWeight', String(Math.round((parseInt(cs.fontWeight, 10) || 400) / 100) * 100));
       const face = (stack) => stack.replace(/["'\s]/g, '').toLowerCase();
-      const fontSelect = document.getElementById('inpFontFamily');
+      const fontSelect = /** @type {HTMLSelectElement} */ (document.getElementById('inpFontFamily'));
       const rootStyle = getComputedStyle(document.documentElement);
       fontSelect.selectedIndex = [...fontSelect.options].findIndex((o) => face(rootStyle.getPropertyValue(o.value.slice(4, -1))) === face(cs.fontFamily));
       show('inpLetterSpacing', Number(((parseFloat(cs.letterSpacing) || 0) / (parseFloat(cs.fontSize) || 14)).toFixed(3)));
       const tHex = rgbToHex(cs.color) || '#181818';
       show('inpTextColor', tHex);
       show('inpTextHex', tHex.replace('#', ''));
-      document.querySelectorAll('#textAlignSeg button').forEach((b) => {
+      /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#textAlignSeg button')).forEach((b) => {
         b.classList.toggle('active', cs.textAlign.startsWith(b.dataset.talign));
       });
     } else {
@@ -252,7 +252,7 @@ export function createInspector(app, { scheduleAutoSave }) {
     document.getElementById('fillColorField').classList.toggle('hidden', mode === 'gradient' && layers.length < 2 && !cssColor(cs.backgroundColor));
     document.getElementById('inpFillAlpha').textContent = alphaLabel(cs.backgroundColor);
     document.getElementById('shaderUniformBox').classList.toggle('hidden', !hasShader);
-    document.querySelectorAll('#fillModeSeg button').forEach((b) => {
+    /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#fillModeSeg button')).forEach((b) => {
       b.classList.toggle('active', b.dataset.fmode === mode);
     });
     if (hasShader) {
@@ -262,8 +262,8 @@ export function createInspector(app, { scheduleAutoSave }) {
       const speed = Number(sel.dataset.shaderSpeed ?? live?.speed ?? 1);
       show('inpShaderSpeed', Math.round(speed * 100));
       document.getElementById('lblShaderSpeed').textContent = `${speed.toFixed(1)}×`;
-      document.querySelectorAll('#shaderTintRow .tint-dot').forEach((d) => d.classList.toggle('active', d.dataset.stint === (sel.dataset.shaderTint || 'default')));
-      document.querySelectorAll('#shaderTypeGrid button').forEach((b) => {
+      /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#shaderTintRow .tint-dot')).forEach((d) => d.classList.toggle('active', d.dataset.stint === (sel.dataset.shaderTint || 'default')));
+      /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#shaderTypeGrid button')).forEach((b) => {
         b.classList.toggle('active', b.dataset.stype === sel.dataset.shader);
       });
     }
@@ -316,7 +316,8 @@ export function createInspector(app, { scheduleAutoSave }) {
         const sel = app.scene.selectedEl;
         if (!sel) return;
         snapOncePerEdit(id, sel);
-        fn(sel, e.target.value, e.target.checked);
+        const target = /** @type {HTMLInputElement} */ (e.target);
+        fn(sel, target.value, target.checked);
         app.onSceneMutated();
       });
     };
@@ -331,7 +332,7 @@ export function createInspector(app, { scheduleAutoSave }) {
       document.getElementById(id).addEventListener('change', (e) => {
         const sel = app.scene.selectedEl;
         if (!sel) return;
-        const hex = parseHex(e.target.value);
+        const hex = parseHex(/** @type {HTMLInputElement} */ (e.target).value);
         if (hex) {
           app.scene.snapshot();
           fn(sel, hex);
@@ -354,8 +355,8 @@ export function createInspector(app, { scheduleAutoSave }) {
     bindStyle('inpPadX', (el, v) => { el.style.paddingLeft = `${v}px`; el.style.paddingRight = `${v}px`; });
     bindStyle('inpPadY', (el, v) => { el.style.paddingTop = `${v}px`; el.style.paddingBottom = `${v}px`; });
     bindStyle('inpClip', (el, _, chk) => { el.style.overflow = chk ? 'hidden' : 'visible'; });
-    bindStyle('inpRadius', (el, v) => { el.style.borderRadius = `${v}px`; document.getElementById('inpRadiusSlider').value = Math.min(48, v); });
-    bindStyle('inpRadiusSlider', (el, v) => { el.style.borderRadius = `${v}px`; document.getElementById('inpRadius').value = v; });
+    bindStyle('inpRadius', (el, v) => { el.style.borderRadius = `${v}px`; /** @type {HTMLInputElement} */ (document.getElementById('inpRadiusSlider')).value = String(Math.min(48, Number(v) || 0)); });
+    bindStyle('inpRadiusSlider', (el, v) => { el.style.borderRadius = `${v}px`; /** @type {HTMLInputElement} */ (document.getElementById('inpRadius')).value = String(v); });
     for (const [id, prop] of Object.entries(CORNERS)) bindStyle(id, (el, v) => { el.style[prop] = `${Math.max(0, Number(v) || 0)}px`; });
     document.getElementById('btnCorners').addEventListener('click', () => {
       app._cornersOpen = document.getElementById('cornerGrid').classList.contains('hidden');
@@ -381,9 +382,9 @@ export function createInspector(app, { scheduleAutoSave }) {
     bindStyle('inpFontWeight', (el, v) => { el.style.fontWeight = v; });
     bindStyle('inpFontSize', (el, v) => { el.style.fontSize = `${v}px`; });
     bindStyle('inpLetterSpacing', (el, v) => { el.style.letterSpacing = `${v}em`; });
-    bindStyle('inpTextColor', (el, v) => { el.style.color = v; document.getElementById('inpTextHex').value = v.replace('#', '').toUpperCase(); });
+    bindStyle('inpTextColor', (el, v) => { el.style.color = v; /** @type {HTMLInputElement} */ (document.getElementById('inpTextHex')).value = v.replace('#', '').toUpperCase(); });
     document.getElementById('textAlignSeg').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-talign]');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-talign]'));
       if (!b || !app.scene.selectedEl) return;
       app.scene.snapshot();
       document.querySelectorAll('#textAlignSeg button').forEach((x) => x.classList.toggle('active', x === b));
@@ -393,7 +394,7 @@ export function createInspector(app, { scheduleAutoSave }) {
 
     // Shadow & Blur Filters Bindings
     document.getElementById('shadowPresetSeg').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-shadow]');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-shadow]'));
       if (!b || !app.scene.selectedEl) return;
       app.scene.snapshot();
       document.querySelectorAll('#shadowPresetSeg button').forEach((x) => x.classList.toggle('active', x === b));
@@ -411,8 +412,8 @@ export function createInspector(app, { scheduleAutoSave }) {
       const list = withBackdropBlur(effectiveFilters(el).backdropFilter, n) || 'none';
       el.style.backdropFilter = list;
       el.style.webkitBackdropFilter = list;
-      document.getElementById('inpBlur').value = n;
-      document.getElementById('inpBlurSlider').value = Math.min(32, n);
+      /** @type {HTMLInputElement} */ (document.getElementById('inpBlur')).value = String(n);
+      /** @type {HTMLInputElement} */ (document.getElementById('inpBlurSlider')).value = String(Math.min(32, n));
     };
     for (const [id, key] of FILTER_SLIDERS) {
       if (key === 'backdropBlur') bindStyle(id, setBlur);
@@ -426,7 +427,7 @@ export function createInspector(app, { scheduleAutoSave }) {
       }
     }
     document.getElementById('filterPresets').addEventListener('click', (e) => {
-      const preset = FILTER_PRESETS.find((p) => p.id === e.target.closest('[data-filter-preset]')?.dataset.filterPreset);
+      const preset = FILTER_PRESETS.find((p) => p.id === /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-filter-preset]'))?.dataset.filterPreset);
       const sel = app.scene.selectedEl;
       if (!preset || !sel) return;
       app.scene.snapshot();
@@ -462,7 +463,7 @@ export function createInspector(app, { scheduleAutoSave }) {
 
     // Responsive Breakpoint Preview Strip (Desktop 640 / Tablet 440 / Mobile 310 — live CSS reflow!)
     document.getElementById('breakpointStrip')?.addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-bp]');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button[data-bp]'));
       if (!b) return;
       const targetAb = app.scene.selectedEl?.closest('.paper-artboard') || app.worldEl.querySelector('.paper-artboard');
       if (!targetAb) return;
@@ -521,7 +522,7 @@ export function createInspector(app, { scheduleAutoSave }) {
 
     // Flex or Grid
     document.getElementById('layoutModeSeg').addEventListener('click', (e) => {
-      const mode = e.target.closest('[data-lmode]')?.dataset.lmode;
+      const mode = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-lmode]'))?.dataset.lmode;
       const sel = app.scene.selectedEl;
       if (!mode || !sel || getComputedStyle(sel).display.endsWith(mode)) return;
       app.scene.snapshot();
@@ -549,7 +550,7 @@ export function createInspector(app, { scheduleAutoSave }) {
 
     // Flex Direction & 3x3 Matrix
     document.getElementById('flexDirSeg').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-dir]');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-dir]'));
       const sel = app.scene.selectedEl;
       if (!b || !sel) return;
       app.scene.snapshot();
@@ -558,7 +559,7 @@ export function createInspector(app, { scheduleAutoSave }) {
       app.onSceneMutated();
     });
     document.getElementById('alignMatrix').addEventListener('click', (e) => {
-      const b = e.target.closest('button');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button'));
       const sel = app.scene.selectedEl;
       if (!b || !sel) return;
       app.scene.snapshot();
@@ -581,19 +582,20 @@ export function createInspector(app, { scheduleAutoSave }) {
       });
     }
     document.getElementById('legacyDynamicProps')?.addEventListener('input', (e) => {
-      const prop = e.target.dataset?.legacyBind;
+      const target = /** @type {HTMLInputElement} */ (e.target);
+      const prop = target.dataset?.legacyBind;
       const comp = app.scene.selectedEl?.closest('[data-component="true"]');
       if (!prop || !comp) return;
       snapOncePerEdit(`legacyProp.${prop}`, comp);
-      const target = comp.querySelector(`[data-prop-bind="${CSS.escape(prop)}"]`);
-      if (target) {
-        target.textContent = e.target.value;
+      const node = comp.querySelector(`[data-prop-bind="${CSS.escape(prop)}"]`);
+      if (node) {
+        node.textContent = target.value;
         app.onSceneMutated();
       }
     });
     document.getElementById('legacyDynamicProps')?.addEventListener('change', () => { inspSnapKey = ''; });
     document.getElementById('propCompact').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-val]');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-val]'));
       const comp = app.scene.selectedEl?.closest('[data-component="true"]');
       if (!b || !comp) return;
       app.scene.snapshot();
@@ -607,7 +609,7 @@ export function createInspector(app, { scheduleAutoSave }) {
       document.getElementById('colorTokenDropdown').classList.toggle('hidden');
     });
     document.getElementById('fillModeSeg').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-fmode]');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-fmode]'));
       const sel = app.scene.selectedEl;
       if (!b || !sel) return;
       if (b.classList.contains('active')) return; // Already this kind of fill, so nothing to replace
@@ -643,7 +645,7 @@ export function createInspector(app, { scheduleAutoSave }) {
     document.getElementById('btnAddGradientFill').addEventListener('click', () => addFill(gradientLayer('rgba(129, 172, 236, 0.7)', 'rgba(239, 239, 228, 0.2)')));
     const fillStack = document.getElementById('fillStack');
     fillStack.addEventListener('click', (e) => {
-      const del = e.target.closest('[data-fill-del]');
+      const del = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-fill-del]'));
       const sel = app.scene.selectedEl;
       if (!del || !sel) return;
       app.scene.snapshot();
@@ -652,22 +654,23 @@ export function createInspector(app, { scheduleAutoSave }) {
     });
     fillStack.addEventListener('input', (e) => {
       const sel = app.scene.selectedEl;
-      if (e.target.dataset.fillColor === undefined || !sel) return;
-      const index = Number(e.target.closest('[data-fill]').dataset.fill);
-      const n = Number(e.target.dataset.fillColor);
+      const target = /** @type {HTMLInputElement} */ (e.target);
+      if (target.dataset.fillColor === undefined || !sel) return;
+      const index = Number(/** @type {HTMLElement} */ (target.closest('[data-fill]')).dataset.fill);
+      const n = Number(target.dataset.fillColor);
       snapOncePerEdit(`fill${index}.${n}`, sel);
       const shown = fillLayers(getComputedStyle(sel).backgroundImage)[index];
       const next = writtenFills(sel);
-      next[index] = recolorFill(shown, n, keepAlpha(e.target.value, describeFill(shown).colors[n]));
+      next[index] = recolorFill(shown, n, keepAlpha(target.value, describeFill(shown).colors[n]));
       sel.style.backgroundImage = next.join(', ');
       app.onSceneMutated();
     });
     fillStack.addEventListener('change', () => { inspSnapKey = ''; });
     document.getElementById('shaderTypeGrid').innerHTML = SHADER_CATALOG.map((sh) => `<button data-stype="${sh.id}" title="${escapeHtml(sh.desc)}">${escapeHtml(sh.label)}</button>`).join('');
     document.getElementById('shaderTypeGrid').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-stype]');
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-stype]'));
       if (b && app.scene.selectedEl) {
-        app.scene.applyShaderToNode(app.scene.selectedEl, b.dataset.stype, Number(document.getElementById('inpShaderAngle').value || 132), Number(document.getElementById('inpShaderTilt').value || 58));
+        app.scene.applyShaderToNode(app.scene.selectedEl, b.dataset.stype, Number(/** @type {HTMLInputElement} */ (document.getElementById('inpShaderAngle')).value || 132), Number(/** @type {HTMLInputElement} */ (document.getElementById('inpShaderTilt')).value || 58));
       }
     });
     let shaderUndoTimer = null;
@@ -685,17 +688,17 @@ export function createInspector(app, { scheduleAutoSave }) {
       const sel = app.scene.selectedEl;
       if (!sel) return;
       snapShaderOnce(sel);
-      const angle = changed === 'angle' ? Number(value) : Number(document.getElementById('inpShaderAngle').value || 132);
-      const tiltPct = changed === 'tilt' ? Number(value) : Number(document.getElementById('inpShaderTilt').value || 58);
+      const angle = changed === 'angle' ? Number(value) : Number(/** @type {HTMLInputElement} */ (document.getElementById('inpShaderAngle')).value || 132);
+      const tiltPct = changed === 'tilt' ? Number(value) : Number(/** @type {HTMLInputElement} */ (document.getElementById('inpShaderTilt')).value || 58);
       app.tools.applyTiltAzimuthScrub(sel, angle, 90 - (tiltPct / 100) * 80);
       scheduleAutoSave();
     };
-    document.getElementById('inpShaderAngle').addEventListener('input', (e) => applyShaderInputs('angle', e.target.value));
-    document.getElementById('inpShaderTilt').addEventListener('input', (e) => applyShaderInputs('tilt', e.target.value));
+    document.getElementById('inpShaderAngle').addEventListener('input', (e) => applyShaderInputs('angle', /** @type {HTMLInputElement} */ (e.target).value));
+    document.getElementById('inpShaderTilt').addEventListener('input', (e) => applyShaderInputs('tilt', /** @type {HTMLInputElement} */ (e.target).value));
     // Custom Shader Speed (0.0x paused -> 2.5x turbo) & Color Tint Swatches
     const getActiveShaderWrap = () => app.scene.selectedEl?.closest('[data-shader]') || app.worldEl.querySelector('[data-shader]');
     document.getElementById('inpShaderSpeed')?.addEventListener('input', (e) => {
-      const spd = Number(e.target.value) / 100;
+      const spd = Number(/** @type {HTMLInputElement} */ (e.target).value) / 100;
       document.getElementById('lblShaderSpeed').textContent = `${spd.toFixed(1)}×`;
       const wrap = getActiveShaderWrap();
       const canvas = wrap?.querySelector(':scope > canvas.paper-gl-canvas');
@@ -717,14 +720,14 @@ export function createInspector(app, { scheduleAutoSave }) {
       scheduleAutoSave();
     };
     document.getElementById('shaderTintRow')?.addEventListener('click', (e) => {
-      const dot = e.target.closest('[data-stint]');
+      const dot = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-stint]'));
       if (!dot) return;
       document.querySelectorAll('#shaderTintRow .tint-dot').forEach((d) => d.classList.toggle('active', d === dot));
       applyShaderTint(dot.dataset.stint);
     });
     document.getElementById('inpShaderTintColor')?.addEventListener('input', (e) => {
       document.querySelectorAll('#shaderTintRow .tint-dot').forEach((d) => d.classList.remove('active'));
-      applyShaderTint(e.target.value);
+      applyShaderTint(/** @type {HTMLInputElement} */ (e.target).value);
     });
 
     // Zoom Reset (fits all artboards cleanly) & Copy Link
@@ -745,16 +748,16 @@ export function createInspector(app, { scheduleAutoSave }) {
     });
 
     // Desktop M2 Pencil Simulator Controls
-    const simZ = document.getElementById('simZ');
-    const simAz = document.getElementById('simAz');
-    const simTilt = document.getElementById('simTilt');
+    const simZ = /** @type {HTMLInputElement} */ (document.getElementById('simZ'));
+    const simAz = /** @type {HTMLInputElement} */ (document.getElementById('simAz'));
+    const simTilt = /** @type {HTMLInputElement} */ (document.getElementById('simTilt'));
     simZ.addEventListener('input', () => {
       const z = Number(simZ.value) / 100;
       document.getElementById('simZVal').textContent = `${(z * 12).toFixed(1)}mm`;
       app.tools.hoverState.z = z;
       app.tools.renderOverlay();
     });
-    for (const [input, labelId] of [[simAz, 'simAzVal'], [simTilt, 'simTiltVal']]) {
+    for (const [input, labelId] of /** @type {Array<[HTMLInputElement, string]>} */ ([[simAz, 'simAzVal'], [simTilt, 'simTiltVal']])) {
       input.addEventListener('input', () => {
         document.getElementById(labelId).textContent = `${input.value}°`;
         const target = app.scene.selectedEl?.closest('[data-shader]') || app.worldEl.querySelector('[data-shader]');

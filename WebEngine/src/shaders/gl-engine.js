@@ -145,7 +145,7 @@ export class PaperShaderEngine {
     }
     if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2', { ...CONTEXT_OPTIONS, preserveDrawingBuffer: true });
+    const gl = /** @type {WebGL2RenderingContext | null} */ (canvas.getContext('webgl2', { ...CONTEXT_OPTIONS, preserveDrawingBuffer: true }));
     if (!gl) return null;
     const programs = {};
     const forget = () => { for (const key of Object.keys(programs)) delete programs[key]; };

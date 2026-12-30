@@ -15,6 +15,8 @@ import {
   moveAnchor, moveHandle, parseSvgPathToPoints, pointsToSvgPath
 } from './vector-pen.js';
 
+/** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
+
 export const RADIAL_ACTIONS = [
   { id: 'select', label: 'Select' },
   { id: 'sketch', label: 'Sketch' },
@@ -65,7 +67,7 @@ export class PencilTools {
   }
 
   emitAudio(kind, step = 0) {
-    window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'microAudio', kind, step });
+    /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'microAudio', kind, step });
   }
 
   setTool(tool) {
@@ -76,7 +78,7 @@ export class PencilTools {
       this.multiSelected = [];
       document.getElementById('multiSelectBar')?.classList.add('hidden');
     }
-    document.querySelectorAll('#toolRail .rail-tool[data-tool]').forEach((b) => {
+    /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#toolRail .rail-tool[data-tool]')).forEach((b) => {
       b.classList.toggle('active', b.dataset.tool === tool);
     });
     const stage = this.app.stageEl;
@@ -87,7 +89,7 @@ export class PencilTools {
       const sh = this.app.scene.selectedEl?.closest('[data-shader]') || this.app.worldEl.querySelector('[data-shader="fluted-glass"]');
       if (sh) this.app.scene.select(sh);
     }
-    window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'toolChanged', tool });
+    /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'toolChanged', tool });
     this.renderOverlay();
   }
 
@@ -214,7 +216,7 @@ export class PencilTools {
     const tipTarget = topEl?.closest?.('[data-tip]');
     if (tipTarget && tipEl) {
       const r = tipTarget.getBoundingClientRect();
-      tipEl.textContent = tipTarget.dataset.tip;
+      tipEl.textContent = /** @type {HTMLElement} */ (tipTarget).dataset.tip;
       const placeRight = r.left < window.innerWidth - 240;
       tipEl.style.left = placeRight ? `${Math.round(r.right + 10)}px` : `${Math.round(Math.max(12, r.left - (tipEl.offsetWidth || 120) - 10))}px`;
       tipEl.style.top = `${Math.round(r.top + r.height / 2)}px`;
@@ -292,7 +294,7 @@ export class PencilTools {
       const raw = document.elementsFromPoint(clientX, clientY)
         .filter((el) =>
           this.app.worldEl.contains(el) &&
-          Boolean(el.dataset?.nodeId) &&
+          Boolean(/** @type {HTMLElement} */ (el).dataset?.nodeId) &&
           !el.classList.contains('ab-label') &&
           el.tagName !== 'CANVAS'
         )
@@ -430,6 +432,10 @@ export class PencilTools {
     };
   }
 
+  /**
+   * @param {HTMLElement} el
+   * @param {{ angle?: string, tilt?: string, chipText?: string }} options
+   */
   #writeSteering(el, { angle, tilt, chipText }) {
     const set = (key, value) => {
       if (value == null) delete el.dataset[key];
@@ -752,7 +758,7 @@ export class PencilTools {
     }
 
     const hitEl = this.#hitNode(midClientX, midClientY);
-    const existing = hitEl?.closest('.paper-artboard');
+    const existing = /** @type {HTMLElement | null} */ (hitEl?.closest('.paper-artboard'));
     // If drawing inside a Flex Column / Row cell, nest directly into that cell!
     const dropTarget = hitEl?.closest('[data-label^="Col "], [data-label^="Row "], [data-grid-cell]') || existing;
 
@@ -1028,7 +1034,7 @@ export class PencilTools {
     this.lassoTarget = hit;
     this.app.scene.select(hit);
     const bar = document.getElementById('agentPromptBar');
-    const inp = document.getElementById('agentPromptInput');
+    const inp = /** @type {HTMLInputElement} */ (document.getElementById('agentPromptInput'));
     bar.classList.remove('hidden');
     inp.value = '';
     inp.focus();
@@ -1280,7 +1286,7 @@ export class PencilTools {
         this.#editPath(existing, clientX, clientY);
         return;
       }
-      this.pen = { mode: 'draw', points: [], parentId: this.#hitNode(clientX, clientY)?.closest('.paper-artboard')?.dataset.nodeId };
+      this.pen = { mode: 'draw', points: [], parentId: /** @type {HTMLElement | null} */ (this.#hitNode(clientX, clientY)?.closest('.paper-artboard'))?.dataset.nodeId };
       this.app.scene.select(null);
     }
     const { points } = this.pen;
@@ -1424,7 +1430,7 @@ export class PencilTools {
       closed,
       nodeId: nextId('vector')
     });
-    const svg = holder.firstElementChild;
+    const svg = /** @type {SVGElement} */ (holder.firstElementChild);
     svg.style.cssText = `position:absolute;left:${(bounds.minX - origin.x).toFixed(2)}px;top:${(bounds.minY - origin.y).toFixed(2)}px;overflow:visible;`;
     parent.appendChild(svg);
     scene.select(svg);
@@ -1439,7 +1445,7 @@ export class PencilTools {
     while (svg?.ownerSVGElement) svg = svg.ownerSVGElement;
     const paths = svg ? [...svg.querySelectorAll('path')].filter((path) => !path.closest('defs, clipPath, mask, symbol, pattern, marker')) : [];
     if (!paths.length) return null;
-    const under = document.elementsFromPoint(clientX, clientY).find((el) => paths.includes(el));
+    const under = document.elementsFromPoint(clientX, clientY).find((el) => /** @type {Element[]} */ (paths).includes(el));
     if (under) return { svg, path: under };
     let best = null;
     for (const path of paths) {
@@ -1648,12 +1654,17 @@ export class PencilTools {
     this.app.syncNativeExclusions();
   }
 
+  /**
+   * @param {number} clientX
+   * @param {number} clientY
+   * @returns {HTMLElement | null}
+   */
   #hitNode(clientX, clientY) {
     const els = document.elementsFromPoint(clientX, clientY);
-    return els.find((el) =>
+    return /** @type {HTMLElement | null} */ (els.find((el) =>
       this.app.worldEl.contains(el) &&
       !el.classList.contains('ab-label') &&
       el.tagName !== 'CANVAS'
-    ) || null;
+    ) || null);
   }
 }

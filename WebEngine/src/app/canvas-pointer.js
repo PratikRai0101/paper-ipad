@@ -157,7 +157,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
         app.tools._lastHoverTarget = null;
         // The selection action bar is part of this overlay: repainting it on pointerdown would detach
         // the pressed button before click, losing iPadOS keyboard activation.
-        if (!e.target.closest?.('.sel-action-bar')) app.tools.renderOverlay();
+        if (!(e.target instanceof Element) || !e.target.closest('.sel-action-bar')) app.tools.renderOverlay();
       }
     }, true);
 
@@ -605,9 +605,9 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
       }
       // On iPadOS native host, UIHoverGestureRecognizer owns hover (never overwrite real M2 sensors with desktop sliders!)
       if (!app.isNativeHost && e.pointerType === 'mouse') {
-        const simZ = Number(document.getElementById('simZ').value) / 100;
-        const simAz = Number(document.getElementById('simAz').value);
-        const simTilt = Number(document.getElementById('simTilt').value);
+        const simZ = Number(/** @type {HTMLInputElement} */ (document.getElementById('simZ')).value) / 100;
+        const simAz = Number(/** @type {HTMLInputElement} */ (document.getElementById('simAz')).value);
+        const simTilt = Number(/** @type {HTMLInputElement} */ (document.getElementById('simTilt')).value);
         app.tools.handleHover(e.clientX, e.clientY, simZ, simTilt, simAz, 'moved');
       }
     });

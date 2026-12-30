@@ -79,6 +79,18 @@ export class PaperDocument {
     return `page${n}`;
   }
 
+  /**
+   * @param {{
+   *   name?: string,
+   *   title?: string,
+   *   icon?: string | null,
+   *   divider?: boolean,
+   *   html?: string,
+   *   background?: string | null,
+   *   id?: string | null,
+   *   index?: number | null
+   * }} [options]
+   */
   createPage({ name, title, icon, divider = false, html = '', background = null, id = null, index = null } = {}) {
     const pageId = typeof id === 'string' && id.trim() ? checkId(id.trim(), 'page') : this._nextPageId();
     if (this.pages.some((p) => p.id === pageId)) throw new Error(`Page already exists: ${pageId}`);
@@ -1112,7 +1124,10 @@ export class PaperDocument {
     };
   }
 
-  /** Legacy alias; keeps historical default of listing every status. */
+  /**
+   * Legacy alias; keeps historical default of listing every status.
+   * @param {string | Record<string, any>} [filters]
+   */
   listThreads(filters = {}) {
     const f = typeof filters === 'string' ? { pageId: filters } : (isPlainObject(filters) ? filters : {});
     const opts = { ...f };
@@ -1130,6 +1145,7 @@ export class PaperDocument {
     return this.getCommentThread(threadId);
   }
 
+  /** @param {string | Record<string, any>} [options] */
   listCommentThreadAuthors(options = {}) {
     const opts = typeof options === 'string' ? { pageId: options } : (isPlainObject(options) ? options : {});
     const pageId = opts.pageId != null && opts.pageId !== '' ? String(opts.pageId) : null;

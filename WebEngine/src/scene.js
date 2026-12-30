@@ -10,6 +10,11 @@ import { buildDerivedScaleTokens, isDerivedTokenExpr, tokenSafetyProblem, valida
 import { SHADER_CATALOG, shaderDefaults } from './shaders/gl-engine.js';
 import { escapeHtml, isSafeSrcset, isSafeUrl } from './codegen.js';
 
+/**
+ * @typedef {{ group: string, name: string, cssVar: string, value: string, type: string, aliasOf?: string }} DesignToken
+ */
+
+/** @type {DesignToken[]} */
 export const DEFAULT_TOKENS = [
   { group: 'Color', name: '--color-background', cssVar: '--color-background', value: '#FFFFFF', type: 'color' },
   { group: 'Color', name: '--color-surface', cssVar: '--color-surface', value: '#F7F7F6', type: 'color' },
@@ -53,8 +58,12 @@ const ID_LIST_ATTRS = new Set(['for', 'aria-labelledby', 'aria-describedby', 'ar
  * `htmlIds` also renames ids on HTML elements, or only those it returns true for when it is a function. Equal ones stay
  * equal, because a CSS #id rule styles all of them.
  */
+/**
+ * @param {Element | DocumentFragment} root
+ * @param {boolean | ((id: string) => boolean)} [htmlIds]
+ */
 function remapSvgIds(root, htmlIds = false) {
-  const elements = [root, ...root.querySelectorAll('*')];
+  const elements = [root, ...root.querySelectorAll('*')].filter((el) => el instanceof Element);
   const isSvg = (el) => el.namespaceURI === SVG_NS;
   const scopes = new Map();
   const firstInDocument = new Map();
@@ -643,7 +652,10 @@ export class PaperScene {
     });
   }
 
-  /** An empty artboard element, not yet on the canvas */
+  /**
+   * An empty artboard element, not yet on the canvas
+   * @param {{ id?: string, name: string, isComponent?: boolean, x: number, y: number, w: number, bg: string, radius?: number, padX?: number, padY?: number, gap?: number, innerHTML?: string }} options
+   */
   buildArtboard({ id, name, isComponent = false, x, y, w, bg, radius = 0, padX = 16, padY = 16, gap = 12, innerHTML = '' }) {
     const ab = document.createElement('article');
     ab.className = 'paper-artboard';

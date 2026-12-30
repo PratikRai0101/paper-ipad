@@ -4,6 +4,9 @@
 
 import { isPlainObject } from './validate.js';
 
+/** @typedef {import('./types.js').McpToolResult} McpToolResult */
+
+/** @param {any} value @returns {McpToolResult} */
 export function okResult(value) {
   let text;
   if (typeof value === 'string') text = value;
@@ -14,10 +17,12 @@ export function okResult(value) {
   return { content: [{ type: 'text', text }] };
 }
 
+/** @param {any} message @returns {McpToolResult} */
 export function errorResult(message) {
   return { isError: true, content: [{ type: 'text', text: String(message) }] };
 }
 
+/** @param {any} result @returns {McpToolResult} */
 export function formatHookOutput(result) {
   if (result === undefined) return okResult({ ok: true });
   if (result && typeof result === 'object' && Array.isArray(result.content)) return result;
@@ -33,6 +38,7 @@ export function formatHookOutput(result) {
 }
 
 /** An image block when the image's data is at hand, and what is known about it either way */
+/** @param {any} result @returns {McpToolResult} */
 export function imageResult(result) {
   const image = isPlainObject(result) ? result.image : null;
   const embedded = /^data:([^;,]+);base64,(.+)$/is.exec(image?.src ?? image?.url ?? '');

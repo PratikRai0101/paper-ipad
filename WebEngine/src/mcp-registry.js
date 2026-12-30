@@ -23,6 +23,10 @@ import { okResult, errorResult, formatHookOutput, imageResult, getFailure, mutat
 import { plainText, nodeIdOf, isBoard, layersOf, cleanStyles, MarkupLayers } from './mcp/markup-layers.js';
 import { componentModule, isModuleSource, componentInfo } from './mcp/component-source.js';
 
+/** @typedef {import('./mcp/types.js').McpToolName} McpToolName */
+/** @typedef {import('./mcp/types.js').McpToolResult} McpToolResult */
+/** @typedef {import('./mcp/types.js').McpDispatcher} McpDispatcher */
+
 export { MCP_INSTRUCTIONS, CANONICAL_TOOLS, LEGACY_TOOLS, getServerConfig, validateArgs, validateToolCall };
 
 const RESOURCE_HOOKS = {
@@ -37,6 +41,10 @@ const RESOURCE_HOOKS = {
 };
 
 
+/**
+ * @param {Record<string, any>} [adapter]
+ * @returns {McpDispatcher}
+ */
 export function createMcpDispatcher(adapter = {}) {
   const sessions = new Map();
   let fallbackDoc = null;
@@ -100,6 +108,7 @@ export function createMcpDispatcher(adapter = {}) {
     const components = doc.listComponents ? doc.listComponents() : [];
     const tokenItems = (doc.tokens || []).map(paperTokenSummary);
     const url = `paper://open/${encodeURIComponent(doc.name || 'Untitled')}?page=${encodeURIComponent(active || 'page1')}`;
+    /** @type {Record<string, any>} */
     const info = {
       ok: true,
       app: 'Paper for iPad',
@@ -169,7 +178,12 @@ export function createMcpDispatcher(adapter = {}) {
     const touch = (ids) => { for (const id of ids) if (nonEmptyString(id)) state.workingNodes.add(id); };
     const sanitize = (source) => jsxToSafeHtml(source, { components: doc.listComponents(), slotMarkers: Boolean(adapter?.slotMarkers) || !getHook(adapter, ['writeHtml', 'writeJsx', 'mcpUpsertHtml']) });
 
-    /** Runs a hook when the adapter has one, or else `fallback`. Returns an MCP result; `format` turns a plain answer into one. */
+    /**
+     * Runs a hook when the adapter has one, or else `fallback`. Returns an MCP result; `format` turns a plain answer into one.
+     * @param {string[]} names
+     * @param {Record<string, any>} hookArgs
+     * @param {{ fallback?: () => any, edits?: boolean, format?: (result: any) => any, done?: (result: any) => any }} [options]
+     */
     const viaHook = (names, hookArgs, { fallback, edits = false, format = formatHookOutput, done } = {}) => {
       const hook = getHook(adapter, names);
       if (!hook && !fallback) return fail(`${name} is unavailable: adapter.${names[0]} is required.`);
@@ -871,7 +885,7 @@ export function createMcpDispatcher(adapter = {}) {
       }));
     },
     callTool(sessionId, name, args) {
-      if (!TOOL_BY_NAME.has(name)) return errorResult(`Unknown tool: ${name}`);
+      if (!TOOL_BY_NAME.has(/** @type {McpToolName} */ (name))) return errorResult(`Unknown tool: ${name}`);
       const key = sessionId == null ? 'default' : String(sessionId);
       let pages = [];
       let doc;

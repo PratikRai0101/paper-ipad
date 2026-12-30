@@ -875,9 +875,28 @@ function walkElement(el, parentCtx, isRoot, theme, state) {
   }
 }
 
+/**
+ * @typedef {{
+ *   id?: string,
+ *   label?: string,
+ *   description?: string,
+ *   mode?: string,
+ *   colors?: Record<string, string>,
+ *   fonts?: Record<string, string>,
+ *   radius?: string,
+ *   radiusPill?: string,
+ *   [key: string]: unknown
+ * }} RemixTheme
+ */
+
+/**
+ * @param {string | RemixTheme | null | undefined} theme
+ * @returns {(RemixTheme & { colors: Record<string, string>, fonts: Record<string, string>, id: string, label: string, mode: string, radius: string, radiusPill: string }) | null}
+ */
 function resolveTheme(theme) {
   const input = typeof theme === 'string' ? REMIX_THEMES.find((entry) => entry.id === theme) : theme;
   if (!input || typeof input !== 'object') return null;
+  /** @type {RemixTheme} */
   const base = REMIX_THEMES.find((entry) => entry.id === input.id) || {};
   const rawColors = {
     ...(base.colors || {}),

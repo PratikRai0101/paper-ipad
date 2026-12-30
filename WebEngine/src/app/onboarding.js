@@ -5,6 +5,8 @@
  */
 import { SHADER_CATALOG } from '../shaders/gl-engine.js';
 
+/** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
+
 export function bindOnboarding(app) {
   const overlay = document.getElementById('onboardingOverlay');
   const stage = document.getElementById('obStage');
@@ -65,17 +67,17 @@ export function bindOnboarding(app) {
         let userSteerUntil = 0;
 
         pills?.addEventListener('click', (e) => {
-          const b = e.target.closest('[data-obsh]');
+          const b = /** @type {Element} */ (e.target).closest('[data-obsh]');
           if (!b) return;
           e.stopPropagation();
-          activeSh = b.dataset.obsh;
+          activeSh = /** @type {HTMLElement} */ (b).dataset.obsh;
           pills.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
           app.shaderEngine.update(canvas, { type: activeSh });
           if (hud) hud.textContent = activeSh;
         });
 
         box.addEventListener('pointermove', (e) => {
-          if (e.target.closest('#obShaderPills')) return;
+          if (/** @type {Element} */ (e.target).closest('#obShaderPills')) return;
           const r = box.getBoundingClientRect();
           const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
           const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
@@ -142,7 +144,7 @@ export function bindOnboarding(app) {
     // Show Onboarding over the Projects Home dashboard so finishing lands cleanly on Home
     document.getElementById('paperEditor')?.classList.add('hidden');
     document.getElementById('projectsHome')?.classList.remove('hidden');
-    window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'listProjects' });
+    /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'listProjects' });
     overlay.classList.remove('hidden');
     app.syncNativeExclusions();
   };

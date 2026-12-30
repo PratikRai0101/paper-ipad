@@ -593,7 +593,7 @@ function renderNodes(nodes, ctx, opts = {}) {
 
 /**
  * Convert JSX (or HTML-like JSX) source or a parsed AST into sanitized HTML.
- * @param {string|object} input JSX source or a parsed AST from `parseJsxToAst`.
+ * @param {string | { type?: string, children?: Array<object>, imports?: object }} input JSX source or a parsed AST from `parseJsxToAst`.
  * @param {{
  *   components?: object|Array|Map,
  *   imports?: object,

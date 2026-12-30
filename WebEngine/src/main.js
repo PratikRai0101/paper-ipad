@@ -27,6 +27,9 @@ import { createCanvasPointer } from './app/canvas-pointer.js';
 import { createChrome } from './app/chrome.js';
 import { createBridge } from './app/bridge.js';
 
+/** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
+/** @typedef {Window & { __paperApp?: PaperApp }} PaperAppWindow */
+
 class PaperApp {
   constructor() {
     document.body.dataset.theme = 'light';
@@ -52,7 +55,7 @@ class PaperApp {
     this._pendingDeepLink = null;
     this._remixSeed = 0;
     this._home = { tab: 'recents', folder: null, query: '', resources: null };
-    this.isNativeHost = Boolean(window.webkit?.messageHandlers?.paperNative);
+    this.isNativeHost = Boolean(/** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative);
     // Pages, components and comment threads live here. Layers live in the DOM and tokens in the scene; syncDocument() copies them over.
     this.document = new PaperDocument({ pages: DEFAULT_PAGES });
     this.agent = new McpAdapter(this);
@@ -145,7 +148,7 @@ class PaperApp {
     });
 
     if (this.isNativeHost) {
-      window.webkit.messageHandlers.paperNative.postMessage({ type: 'engineReady' });
+      /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'engineReady' });
     } else {
       this.#restoreLocalFallback();
       this._allowAutoSave = true;
@@ -361,8 +364,8 @@ class PaperApp {
     if (id === this.activePage) return this.scene.serialize();
     if (typeof this.pageSnapshots[id] === 'string') return this.pageSnapshots[id];
     if (id !== 'page2') return '';
-    this._shaderKitHtml ||= this.scene.shaderKitHtml();
-    return this._shaderKitHtml;
+    /** @type {{ _shaderKitHtml?: string }} */ (this)._shaderKitHtml ||= this.scene.shaderKitHtml();
+    return /** @type {{ _shaderKitHtml?: string }} */ (this)._shaderKitHtml;
   }
 
   pagesChanged() {
@@ -392,7 +395,7 @@ class PaperApp {
     } catch {}
     const sr = withThumbnail && this.#isEditorVisible() ? this.stageEl.getBoundingClientRect() : null;
     const rect = sr && sr.width > 80 && sr.height > 80 ? { x: sr.left, y: sr.top, w: sr.width, h: sr.height } : null;
-    window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'saveProject', ...snap, rect });
+    /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'saveProject', ...snap, rect });
     return snap;
   }
 
@@ -429,7 +432,7 @@ class PaperApp {
         if (this._pendingRename) this.#settleRename(from, 'Rename timed out, so the old name was kept');
       }, RENAME_TIMEOUT_MS)
     };
-    window.webkit.messageHandlers.paperNative.postMessage({ type: 'renameProject', oldName: from, newName: next });
+    /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'renameProject', oldName: from, newName: next });
   }
 
   #settleRename(name, err = null) {
@@ -488,7 +491,7 @@ class PaperApp {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       // Built now, not on tap: an agent may have edited the canvas in between. Without a snapshot, native only navigates.
       const snap = this._pendingRename ? null : this.#buildSnapshot();
-      window.webkit.messageHandlers.paperNative.postMessage({
+      /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({
         type: 'captureThumbnailAndGoHome',
         name: '',
         ...snap,
@@ -540,7 +543,7 @@ class PaperApp {
       shaderId,
       timer: setTimeout(() => this.#openFailed(`Could not open "${name}"`), OPEN_TIMEOUT_MS)
     };
-    window.webkit.messageHandlers.paperNative.postMessage({ type: 'openProject', name });
+    /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'openProject', name });
   }
 
   #finishOpening() {
@@ -558,7 +561,7 @@ class PaperApp {
     if (!this._allowAutoSave) this._lastSavedDocName = null;
     this._allowAutoSave = true;
     this.#showHome();
-    window.webkit?.messageHandlers?.paperNative?.postMessage({ type: 'listProjects' });
+    /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'listProjects' });
     this.showToast(message);
   }
 
@@ -577,7 +580,7 @@ class PaperApp {
 
   #createNewFile() {
     // Pick guaranteed-unique sequential name so new files NEVER overwrite existing projects
-    const existingNames = new Set((this._savedProjectsCache || []).map((p) => String(p.name || '').toLowerCase()));
+    const existingNames = new Set((/** @type {{ _savedProjectsCache?: Array<{ name?: string }> }} */ (this)._savedProjectsCache || []).map((p) => String(p.name || '').toLowerCase()));
     if (this._lastSavedDocName) existingNames.add(this._lastSavedDocName.toLowerCase());
     let idx = 1;
     while (existingNames.has(`untitled ${idx}`)) idx += 1;
@@ -635,8 +638,8 @@ class PaperApp {
     const own = this.pageColors[this.activePage];
     const hex = own || `#${THEME_PAGE_HEX.light}`;
     this.stageEl.style.backgroundColor = own || '';
-    document.getElementById('inpPageBgColor').value = hex;
-    document.getElementById('inpPageBgHex').value = hex.replace('#', '').toUpperCase();
+    /** @type {HTMLInputElement} */ (document.getElementById('inpPageBgColor')).value = hex;
+    /** @type {HTMLInputElement} */ (document.getElementById('inpPageBgHex')).value = hex.replace('#', '').toUpperCase();
   }
 
   /** Switches pages (Page 1 <-> Shader Kit gallery <-> added pages) */
@@ -650,7 +653,7 @@ class PaperApp {
     this.activePage = pageId;
     this.document.activePageId = pageId;
     this.#showPageColor();
-    document.querySelectorAll('#pagesList .page-row').forEach((r) => r.classList.toggle('active', r.dataset.page === pageId));
+    /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#pagesList .page-row')).forEach((r) => r.classList.toggle('active', r.dataset.page === pageId));
 
     if (typeof this.pageSnapshots[pageId] === 'string') {
       this.worldEl.innerHTML = this.pageSnapshots[pageId];
@@ -776,10 +779,11 @@ class PaperApp {
     }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const ab of abs) {
-      const x = parseFloat(ab.style.left) || 0;
-      const y = parseFloat(ab.style.top) || 0;
-      const w = ab.offsetWidth || parseFloat(ab.style.width) || 300;
-      const h = ab.offsetHeight || 360;
+      const box = /** @type {HTMLElement} */ (ab);
+      const x = parseFloat(box.style.left) || 0;
+      const y = parseFloat(box.style.top) || 0;
+      const w = box.offsetWidth || parseFloat(box.style.width) || 300;
+      const h = box.offsetHeight || 360;
       minX = Math.min(minX, x); minY = Math.min(minY, y);
       maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
     }
@@ -829,7 +833,7 @@ class PaperApp {
         }
       });
     }
-    window.webkit.messageHandlers.paperNative.postMessage({ type: 'floatingRects', rects });
+    /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'floatingRects', rects });
   }
 
   applyCamera() {
@@ -842,14 +846,14 @@ class PaperApp {
   /** Ultra-fast 120fps update path during live resize/drag — updates only overlay + 4 numeric inputs (no Layers/OKLCH/Code DOM thrash!) */
   onFastGeometryMove(el) {
     if (el) {
-      const inpX = document.getElementById('inpX');
-      const inpY = document.getElementById('inpY');
-      const inpW = document.getElementById('inpW');
-      const inpH = document.getElementById('inpH');
-      if (inpX) inpX.value = Math.round(parseFloat(el.style.left) || 0);
-      if (inpY) inpY.value = Math.round(parseFloat(el.style.top) || 0);
-      if (inpW) inpW.value = el.style.width ? Math.round(parseFloat(el.style.width)) : 'Fit';
-      if (inpH) inpH.value = el.style.height ? Math.round(parseFloat(el.style.height)) : 'Fit';
+      const inpX = /** @type {HTMLInputElement} */ (document.getElementById('inpX'));
+      const inpY = /** @type {HTMLInputElement} */ (document.getElementById('inpY'));
+      const inpW = /** @type {HTMLInputElement} */ (document.getElementById('inpW'));
+      const inpH = /** @type {HTMLInputElement} */ (document.getElementById('inpH'));
+      if (inpX) inpX.value = String(Math.round(parseFloat(el.style.left) || 0));
+      if (inpY) inpY.value = String(Math.round(parseFloat(el.style.top) || 0));
+      if (inpW) inpW.value = el.style.width ? String(Math.round(parseFloat(el.style.width))) : 'Fit';
+      if (inpH) inpH.value = el.style.height ? String(Math.round(parseFloat(el.style.height))) : 'Fit';
     }
     this.tools.renderOverlay();
   }
@@ -897,7 +901,7 @@ class PaperApp {
 
   #bindKeyboard() {
     window.addEventListener('keydown', (e) => {
-      if (e.target.matches('input, textarea, select, button, a, [role="button"], [contenteditable="true"]')) return;
+      if (/** @type {Element} */ (e.target).matches('input, textarea, select, button, a, [role="button"], [contenteditable="true"]')) return;
       if (this.tools.penKey(e)) {
         e.preventDefault();
         return;
@@ -958,5 +962,5 @@ class PaperApp {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.__paperApp = new PaperApp();
+  /** @type {PaperAppWindow} */ (window).__paperApp = new PaperApp();
 });

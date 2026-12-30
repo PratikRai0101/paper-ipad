@@ -5,6 +5,11 @@
 
 import { getGuide, GUIDE_TOPICS } from '../guides.js';
 
+/** @typedef {import('./types.js').CanonicalMcpToolName} CanonicalMcpToolName */
+/** @typedef {import('./types.js').LegacyMcpToolName} LegacyMcpToolName */
+/** @typedef {import('./types.js').McpToolName} McpToolName */
+/** @typedef {{ name: McpToolName, title: string, description: string, inputSchema: Record<string, any>, annotations: Record<string, boolean> }} McpToolDefinition */
+
 export const MCP_INSTRUCTIONS = getGuide('paper-mcp-instructions').content;
 
 /* ─────────────────────────── schemas ─────────────────────────── */
@@ -23,6 +28,14 @@ const inFile = (properties = {}, required = []) => strict({ ...FILE, ...properti
 const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const EDIT = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const REPLACE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
+/**
+ * @param {McpToolName} name
+ * @param {string} title
+ * @param {Record<string, boolean>} annotations
+ * @param {string} description
+ * @param {Record<string, any>} inputSchema
+ * @returns {McpToolDefinition}
+ */
 const tool = (name, title, annotations, description, inputSchema) => ({ name, title, description, inputSchema, annotations: { ...annotations } });
 
 const nodeIds = (description, extra = {}) => A(description, S('Node id.'), extra);
@@ -49,6 +62,7 @@ updateProps.$defs = {
   __schema0: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }, { type: 'array', items: PROP_VALUE }, mapOf(PROP_VALUE)] }
 };
 
+/** @type {McpToolDefinition[]} */
 export const CANONICAL_TOOLS = [
   /* ── 1. Inspection (10) ─────────────────────────────────────────────── */
   tool('get_basic_info', 'Get basic info', READ,
@@ -380,6 +394,7 @@ export const CANONICAL_TOOLS = [
 /** Older names, kept for agents that were set up with them. They ignore arguments they don't know. */
 const loose = (properties = {}, required = []) => ({ type: 'object', properties, required });
 
+/** @type {McpToolDefinition[]} */
 export const LEGACY_TOOLS = [
   tool('paper_get_tree', 'Get tree (legacy)', READ, 'Older alias: list the layers on the page.', loose()),
   tool('paper_get_selection', 'Get selection (legacy)', READ, 'Older alias: read the selected layer and live Apple Pencil hover data.', loose()),

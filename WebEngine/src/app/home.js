@@ -7,6 +7,8 @@ import { escapeHtml } from '../codegen.js';
 import { SHADER_CATALOG } from '../shaders/gl-engine.js';
 import { layerText, projectKey } from './shared.js';
 
+/** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
+
 export function createHome(app, { openProject, cancelPendingSave, createNewFile }) {
   /* ─────────────────────────── Projects Home: folders, tags, archive, search ─────────────────────────── */
 
@@ -212,7 +214,7 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
               cancelPendingSave();
               app._lastSavedDocName = null;
             }
-            if (app.isNativeHost) window.webkit.messageHandlers.paperNative.postMessage({ type: 'deleteProject', name });
+            if (app.isNativeHost) /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'deleteProject', name });
             else deleteWebProject(name);
             app.showToast(`Deleted "${name}"`);
             return;
@@ -280,7 +282,7 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
   /** Changes a folder, tag or archive state: native saves it and sends the new list back, the browser does both here */
   const homeAction = (type, payload) => {
     if (app.isNativeHost) {
-      window.webkit.messageHandlers.paperNative.postMessage({ type, ...payload });
+      /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type, ...payload });
       return;
     }
     editHomeMeta((meta) => {
@@ -300,12 +302,12 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
     const byId = (id) => document.getElementById(id);
     const rerender = () => renderSavedProjectsList(JSON.stringify(app._savedProjectsCache || []));
     byId('inpHomeSearch').addEventListener('input', (e) => {
-      app._home.query = e.target.value.trim();
+      app._home.query = /** @type {HTMLInputElement} */ (e.target).value.trim();
       rerender();
     });
     byId('btnToggleFolders').addEventListener('click', (e) => {
       const open = byId('homeFoldersList').classList.toggle('hidden');
-      e.currentTarget.setAttribute('aria-expanded', String(!open));
+      /** @type {HTMLElement} */ (e.currentTarget).setAttribute('aria-expanded', String(!open));
     });
     /** Swaps in a text field, and passes on what was typed unless it was left empty or cancelled */
     const askInline = (host, attrs, done) => {
@@ -334,17 +336,17 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       askInline(list, { id: 'inpNewHomeFolder', className: 'p-text-in', placeholder: 'Folder name', maxLength: 60 }, (name) => homeAction('createHomeFolder', { name }));
     });
     byId('homeFoldersList').addEventListener('click', (e) => {
-      const row = e.target.closest('[data-home-folder]');
+      const row = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-home-folder]'));
       if (row) app._setHomeTab('projects', row.dataset.homeFolder);
     });
     const tools = (e) => {
-      const box = e.target.closest('.card-tools');
-      return box && { box, resourceId: box.dataset.resourceId, tags: [...box.querySelectorAll('[data-del-tag]')].map((b) => b.dataset.delTag) };
+      const box = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('.card-tools'));
+      return box && { box, resourceId: box.dataset.resourceId, tags: [.../** @type {NodeListOf<HTMLElement>} */ (box.querySelectorAll('[data-del-tag]'))].map((b) => b.dataset.delTag) };
     };
     const main = document.querySelector('.home-main');
     main.addEventListener('click', (e) => {
       const card = tools(e);
-      const button = card && e.target.closest('button');
+      const button = card && /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button'));
       if (!button) return;
       const { box, resourceId, tags } = card;
       if (button.dataset.delTag) homeAction('setResourceTags', { resourceId, tags: tags.filter((t) => t !== button.dataset.delTag) });
@@ -357,8 +359,9 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       }
     });
     main.addEventListener('change', (e) => {
-      if (!e.target.matches('[data-move-folder]')) return;
-      homeAction('moveHomeResource', { resourceId: tools(e).resourceId, parentId: e.target.value || null });
+      const target = /** @type {HTMLInputElement} */ (e.target);
+      if (!target.matches('[data-move-folder]')) return;
+      homeAction('moveHomeResource', { resourceId: tools(e).resourceId, parentId: target.value || null });
     });
   };
 
@@ -384,7 +387,7 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
         </button>
       `).join('');
 
-      grid.querySelectorAll('[data-launch-shader]').forEach((btn) => {
+      /** @type {NodeListOf<HTMLElement>} */ (grid.querySelectorAll('[data-launch-shader]')).forEach((btn) => {
         btn.addEventListener('click', () => {
           openProject('Shader Kit', { templateKey: 'shaders', shaderId: btn.dataset.launchShader });
         });
@@ -393,8 +396,8 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
 
     const setHomeTab = (tab, folder = null) => {
       Object.assign(app._home, { tab, folder });
-      if (app.isNativeHost && !app._home.resources) window.webkit.messageHandlers.paperNative.postMessage({ type: 'listHomeResources' });
-      document.querySelectorAll('.home-nav-item[data-hnav]').forEach((b) => {
+      if (app.isNativeHost && !app._home.resources) /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'listHomeResources' });
+      /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.home-nav-item[data-hnav]')).forEach((b) => {
         b.classList.toggle('active', b.dataset.hnav === tab && !folder);
       });
       const titleEl = document.getElementById('homeTitle');
@@ -427,7 +430,7 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
     };
     app._setHomeTab = setHomeTab;
     bindHome();
-    document.querySelectorAll('.home-nav-item[data-hnav]').forEach((btn) => {
+    /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.home-nav-item[data-hnav]')).forEach((btn) => {
       btn.addEventListener('click', () => setHomeTab(btn.dataset.hnav));
     });
 
@@ -442,10 +445,10 @@ export function createHome(app, { openProject, cancelPendingSave, createNewFile 
       document.getElementById('btnHomeMcp')?.click();
     });
     document.getElementById('projectsHome')?.addEventListener('click', (e) => {
-      if (!e.target.closest('.home-foot')) profPop?.classList.add('hidden');
+      if (!/** @type {Element} */ (e.target).closest('.home-foot')) profPop?.classList.add('hidden');
     });
 
-    document.querySelectorAll('[data-open-project]').forEach((card) => {
+    /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-open-project]')).forEach((card) => {
       card.addEventListener('click', () => {
         const key = card.dataset.openProject;
         const name = key === 'sunlight' ? 'Sunlight App' : (key === 'shaders' ? 'Shader Kit' : 'Barley');

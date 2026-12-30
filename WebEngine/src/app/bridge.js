@@ -21,7 +21,7 @@ export function createBridge(app, hooks) {
 
   /** Native Swift + Metal 120Hz Bridge Contract */
   const exposeNativeBridge = () => {
-    window.__paperBridge = {
+    /** @type {Window & { __paperBridge?: Record<string, (...args: any[]) => unknown> }} */ (window).__paperBridge = {
       setNativeMetrics: (hz, mcpUrl, mcpToken, mcpLive = true) => {
         app.nativeHz = hz;
         document.getElementById('hudHz').textContent = `${Math.round(hz)}Hz`;

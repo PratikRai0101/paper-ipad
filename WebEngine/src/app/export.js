@@ -6,6 +6,8 @@
 import { escapeHtml, serializeCode } from '../codegen.js';
 import { rasterize } from '../exporter.js';
 
+/** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
+
 export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }) {
   /** Opens the browser's print dialog, where "Save as PDF" is, with one artboard per page and nothing else */
   const printBoards = (boards, name) => {
@@ -41,7 +43,7 @@ export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }
       app.syncNativeExclusions();
     });
     document.getElementById('btnCloseExport')?.addEventListener('click', closeExport);
-    const postNative = (message) => window.webkit.messageHandlers.paperNative.postMessage(message);
+    const postNative = (message) => /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage(message);
     const exportName = (el) => (el?.dataset.label || app._lastSavedDocName || 'Paper').replace(/[^\w .-]+/g, '-').trim() || 'Paper';
     const download = (blob, filename) => {
       const a = document.createElement('a');
@@ -131,7 +133,7 @@ export function createExport(app, { afterTitleCommitted, saveCurrentProjectNow }
           return;
         }
         if (app.isNativeHost) {
-          window.webkit.messageHandlers.paperNative.postMessage({ type: 'shareHTML', ...snap });
+          /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'shareHTML', ...snap });
           return;
         }
         const bg = snap.pageBg || '#EEEEEE';
