@@ -21,6 +21,10 @@ export const TOKEN_TYPE_GROUPS = Object.freeze({
   size: 'Layout'
 });
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, any>}
+ */
 export const isPlainObject = (value) =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -64,6 +68,11 @@ export function slugifyUserId(author) {
   return slug || 'user-local';
 }
 
+/**
+ * @param {unknown} author
+ * @param {unknown} [explicit]
+ * @returns {string}
+ */
 export function authorUserIdFor(author, explicit) {
   if (typeof explicit === 'string' && explicit.trim()) return explicit.trim();
   const name = typeof author === 'string' && author.trim() ? author.trim() : 'You';
