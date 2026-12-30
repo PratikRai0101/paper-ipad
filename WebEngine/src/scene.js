@@ -53,7 +53,7 @@ const ID_LIST_ATTRS = new Set(['for', 'aria-labelledby', 'aria-describedby', 'ar
  * `htmlIds` also renames ids on HTML elements, or only those it returns true for when it is a function. Equal ones stay
  * equal, because a CSS #id rule styles all of them.
  */
-export function remapSvgIds(root, htmlIds = false) {
+function remapSvgIds(root, htmlIds = false) {
   const elements = [root, ...root.querySelectorAll('*')];
   const isSvg = (el) => el.namespaceURI === SVG_NS;
   const scopes = new Map();
@@ -434,9 +434,7 @@ export class PaperScene {
     const selectedId = this.selectedEl?.dataset.nodeId;
     if (state) this.restoreState?.(state);
     this.worldEl.innerHTML = html;
-    this.shaderEngine.pruneDisconnected();
-    this.#hydrateCanvases();
-    this.syncUidCounter();
+    this.rehydrateCanvases();
     this.select((selectedId && this.worldEl.querySelector(`[data-node-id="${CSS.escape(selectedId)}"]`)) || this.worldEl.querySelector('.paper-artboard'));
   }
 
@@ -463,7 +461,7 @@ export class PaperScene {
     this.shaderEngine.pruneDisconnected(); // Only a few canvases get their own WebGL context, so free the old page's first
 
     // 1. Barley Editorial Landing Artboard (Exact homage to barley-layout.png)
-    const barley = this.#createArtboard({
+    const barley = this.buildArtboard({
       id: 'ab-barley',
       name: 'Barley',
       x: 46,
@@ -516,7 +514,7 @@ export class PaperScene {
     });
 
     // 2. PlantCard Component (1:1 homage to paper-ui-props.png & components-slots.png!)
-    const plant = this.#createArtboard({
+    const plant = this.buildArtboard({
       id: 'ab-plant-card',
       name: 'PlantCard',
       isComponent: true,
@@ -542,7 +540,7 @@ export class PaperScene {
     });
 
     // 3. Paper Shaders · WebGL2 Artboard (Fluted Glass + Liquid Metal + Mesh + Dither)
-    const shaders = this.#createArtboard({
+    const shaders = this.buildArtboard({
       id: 'ab-shaders',
       name: 'Shaders · WebGL2',
       x: 782,
@@ -621,7 +619,7 @@ export class PaperScene {
     const { angle, tilt } = sh.defaults;
     const pct = Math.round(tilt * 100);
     const name = sh.componentName;
-    return this.#createArtboard({
+    return this.buildArtboard({
       id: `kit-${sh.id}`,
       name,
       x: 42 + (idx % 4) * 246,
@@ -646,11 +644,7 @@ export class PaperScene {
   }
 
   /** An empty artboard element, not yet on the canvas */
-  buildArtboard(options) {
-    return this.#createArtboard(options);
-  }
-
-  #createArtboard({ id, name, isComponent = false, x, y, w, bg, radius = 0, padX = 16, padY = 16, gap = 12, innerHTML = '' }) {
+  buildArtboard({ id, name, isComponent = false, x, y, w, bg, radius = 0, padX = 16, padY = 16, gap = 12, innerHTML = '' }) {
     const ab = document.createElement('article');
     ab.className = 'paper-artboard';
     ab.dataset.nodeId = id || nextId('ab');
@@ -692,7 +686,7 @@ export class PaperScene {
     const { x, y } = this.#spotInView(240, 160);
     let node;
     if (kind === 'plant-card') {
-      node = this.#createArtboard({
+      node = this.buildArtboard({
         name: 'PlantCard', isComponent: true, x, y, w: 224, bg: '#FFFFFF', radius: 20, padX: 14, padY: 14, gap: 10,
         innerHTML: `
           <div data-node-id="${nextId('media')}" data-label="Image" style="height:104px;border-radius:12px;overflow:hidden;background:#F4F2E9;">
@@ -703,7 +697,7 @@ export class PaperScene {
         `
       });
     } else if (kind === 'shader-tile') {
-      node = this.#createArtboard({
+      node = this.buildArtboard({
         name: 'FlutedShader', x, y, w: 240, bg: '#161618', radius: 16, padX: 12, padY: 12, gap: 8,
         innerHTML: `
           <div data-node-id="${nextId('sh')}" data-label="FlutedGlass" data-shader="fluted-glass" data-shader-angle="132" data-shader-tilt="58" style="height:150px;border-radius:10px;overflow:hidden;">
@@ -713,12 +707,12 @@ export class PaperScene {
         `
       });
     } else if (kind === 'button-pill') {
-      node = this.#createArtboard({
+      node = this.buildArtboard({
         name: 'Button', isComponent: true, x, y, w: 180, bg: '#1D2E22', radius: 999, padX: 18, padY: 10, gap: 6,
         innerHTML: `<span data-node-id="${nextId('lbl')}" data-label="Label" style="color:#F4F4EE;font-size:13px;font-weight:600;text-align:center;">Add to garden</span>`
       });
     } else {
-      node = this.#createArtboard({
+      node = this.buildArtboard({
         name: 'FlexRow', x, y, w: 280, bg: '#FFFFFF', radius: 14, padX: 14, padY: 14, gap: 10,
         innerHTML: `
           <div data-node-id="${nextId('row')}" data-label="Row" style="display:flex;gap:10px;">
@@ -748,11 +742,11 @@ export class PaperScene {
   /** Napkin-inspired MCP live HTML artboard ingestion (sanitized) */
   upsertHtmlArtboard(id, name, htmlString, { skipSnapshot = false, trusted = false } = {}) {
     if (!skipSnapshot) this.snapshot();
-    const safeSelectorId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(id)) : String(id).replace(/"/g, '\\"');
+    const safeSelectorId = CSS.escape(String(id));
     let ab = this.worldEl.querySelector(`[data-node-id="${safeSelectorId}"]`);
     if (!ab) {
       const count = this.worldEl.querySelectorAll('.paper-artboard').length;
-      ab = this.#createArtboard({
+      ab = this.buildArtboard({
         id, name: name || 'MCP Artboard',
         x: 60 + (count % 3) * 320, y: 450, w: 340, bg: '#FFFFFF', radius: 16, padX: 16, padY: 16, gap: 10
       });
@@ -784,9 +778,6 @@ export class PaperScene {
   applyShaderToNode(el, shaderType, angle = 132, tilt = 58, skipSnapshot = false) {
     if (!el) return;
     if (!skipSnapshot) this.snapshot();
-    el.dataset.shader = shaderType;
-    el.dataset.shaderAngle = String(Math.round(angle));
-    el.dataset.shaderTilt = String(Math.round(tilt));
     let canvas = el.querySelector(':scope > canvas.paper-gl-canvas');
     if (shaderType === 'none') {
       if (canvas) {
@@ -794,9 +785,14 @@ export class PaperScene {
         canvas.remove();
       }
       delete el.dataset.shader;
+      delete el.dataset.shaderAngle;
+      delete el.dataset.shaderTilt;
       this.onChange('shader');
       return;
     }
+    el.dataset.shader = shaderType;
+    el.dataset.shaderAngle = String(Math.round(angle));
+    el.dataset.shaderTilt = String(Math.round(tilt));
     if (!canvas) {
       if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
       el.style.overflow = 'hidden';
@@ -817,7 +813,6 @@ export class PaperScene {
       tilt: tilt / 100,
       intensity: el.dataset.shaderIntensity != null ? Number(el.dataset.shaderIntensity) : shaderDefaults(shaderType).intensity
     });
-    this.shaderEngine.update(canvas, { type: shaderType, angle, tilt: tilt / 100 });
     this.onChange('shader');
   }
 
@@ -829,7 +824,7 @@ export class PaperScene {
   createArtboardAt(x, y, w = 320, h = 240, name = 'Artboard') {
     this.snapshot();
     const count = this.worldEl.querySelectorAll('.paper-artboard').length + 1;
-    const ab = this.#createArtboard({
+    const ab = this.buildArtboard({
       name: `${name} ${count}`,
       x: Math.round(x),
       y: Math.round(y),
@@ -852,8 +847,8 @@ export class PaperScene {
   }
 
   createFrameAt(x, y, w = 180, h = 100, parentArtboard = null) {
-    this.snapshot();
     if (parentArtboard && parentArtboard.classList.contains('paper-artboard')) {
+      this.snapshot();
       const frame = document.createElement('div');
       frame.dataset.nodeId = nextId('frame');
       frame.dataset.label = 'Flex Frame';
@@ -878,7 +873,7 @@ export class PaperScene {
       span.style.cssText = 'font-size:15px;font-weight:500;color:#181818;line-height:1.4;';
       host.appendChild(span);
     } else {
-      const ab = this.#createArtboard({
+      const ab = this.buildArtboard({
         name: 'Text Frame', x: Math.round(x), y: Math.round(y), w: 220, bg: 'transparent', radius: 6, padX: 8, padY: 6, gap: 4
       });
       ab.style.boxShadow = 'none';
@@ -1012,19 +1007,24 @@ export class PaperScene {
   }
 
   insertImageDataURL(dataURL) {
+    if (!isSafeUrl(dataURL)) return null;
     this.snapshot();
     const hostAb = this.selectedEl?.closest('.paper-artboard');
     const imgWrap = document.createElement('div');
     imgWrap.dataset.nodeId = nextId('img');
     imgWrap.dataset.label = 'Photo';
     imgWrap.style.cssText = 'border-radius:10px;overflow:hidden;background:#F2F2EE;';
-    imgWrap.innerHTML = `<img src="${dataURL}" alt="Imported photo" style="width:100%;height:180px;object-fit:cover;display:block;" />`;
+    const img = document.createElement('img');
+    img.src = dataURL;
+    img.alt = 'Imported photo';
+    img.style.cssText = 'width:100%;height:180px;object-fit:cover;display:block;';
+    imgWrap.appendChild(img);
 
     if (hostAb) {
       hostAb.appendChild(imgWrap);
       this.select(imgWrap);
     } else {
-      const ab = this.#createArtboard({
+      const ab = this.buildArtboard({
         name: 'Photo Frame', ...this.#spotInView(280, 200), w: 280, bg: '#FFFFFF', radius: 14, padX: 10, padY: 10, gap: 8
       });
       ab.appendChild(imgWrap);
@@ -1048,7 +1048,7 @@ export class PaperScene {
       const host = this.selectedEl?.closest('.paper-artboard');
       if (host) host.appendChild(wrap);
       else {
-        const ab = this.#createArtboard({ name: 'SVG Artboard', ...this.#spotInView(240, 160), w: 240, bg: '#FFFFFF', radius: 14, padX: 16, padY: 16, gap: 8 });
+        const ab = this.buildArtboard({ name: 'SVG Artboard', ...this.#spotInView(240, 160), w: 240, bg: '#FFFFFF', radius: 14, padX: 16, padY: 16, gap: 8 });
         ab.appendChild(wrap);
         this.worldEl.appendChild(ab);
       }

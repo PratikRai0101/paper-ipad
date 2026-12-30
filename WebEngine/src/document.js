@@ -7,250 +7,10 @@
  */
 
 import { parseJsxComponentModule, parseJsxToAst } from './jsx-parser.js';
-import { isDerivedTokenExpr, tokenSafetyProblem, validateTokenExpr } from './tokens-expr.js';
-
-const TOKEN_TYPE_GROUPS = Object.freeze({
-  color: 'Color',
-  radius: 'Radius',
-  spacing: 'Spacing',
-  fontSize: 'Typography',
-  fontFamily: 'Typography',
-  fontWeight: 'Typography',
-  lineHeight: 'Typography',
-  letterSpacing: 'Typography',
-  shadow: 'Effect',
-  opacity: 'Effect',
-  borderWidth: 'Border',
-  size: 'Layout'
-});
-
-const isPlainObject = (value) =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
-const RESERVED_IDS = new Set(['__proto__', 'constructor', 'prototype']);
-
-/** Ids become object keys in a saved project, where these names already mean something */
-export const isReservedId = (id) => typeof id === 'string' && RESERVED_IDS.has(id.trim());
-
-function checkId(id, kind) {
-  if (isReservedId(id)) throw new Error(`"${id.trim()}" is a reserved name and can't be used as a ${kind} id.`);
-  return id;
-}
-
-function groupForType(type) {
-  const key = String(type ?? '').trim();
-  if (Object.prototype.hasOwnProperty.call(TOKEN_TYPE_GROUPS, key)) return TOKEN_TYPE_GROUPS[key];
-  const lower = key.toLowerCase();
-  for (const [k, group] of Object.entries(TOKEN_TYPE_GROUPS)) {
-    if (k.toLowerCase() === lower) return group;
-  }
-  if (!key) return 'Other';
-  return key[0].toUpperCase() + key.slice(1);
-}
-
-function tokenCssVarFromName(name) {
-  const raw = String(name ?? '').trim();
-  const body = raw.startsWith('--') ? raw.slice(2) : raw;
-  const slug = body
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return `--${slug || 'token'}`;
-}
-
-function slugifyUserId(author) {
-  const slug = String(author ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return slug || 'user-local';
-}
-
-function authorUserIdFor(author, explicit) {
-  if (typeof explicit === 'string' && explicit.trim()) return explicit.trim();
-  const name = typeof author === 'string' && author.trim() ? author.trim() : 'You';
-  return name === 'You' ? 'user-local' : slugifyUserId(name);
-}
-
-function inferAliasFromValue(value) {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (isDerivedTokenExpr(trimmed)) return null;
-  const varMatch = trimmed.match(/^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/);
-  if (varMatch) return { aliasOf: varMatch[1] };
-  const braceMatch = trimmed.match(/^\{([A-Za-z0-9_-]+)\}$/);
-  if (braceMatch) return { aliasOf: braceMatch[1] };
-  return null;
-}
-
-/** Whether a stored value may be written into a stylesheet. An unresolved alias has none yet, which is harmless. */
-const isSafeTokenValue = (value) => !String(value ?? '').trim() || tokenSafetyProblem(String(value)) === null;
-
-/** Every value must be safe to put in a stylesheet. Derived expressions (color-mix/calc/min/max/clamp) must also be well formed. */
-function checkTokenValue(type, value, name) {
-  const trimmed = String(value ?? '').trim();
-  if (!trimmed) return;
-  const unsafe = tokenSafetyProblem(trimmed);
-  if (unsafe) throw new Error(`Invalid token value for "${name}": ${unsafe}`);
-  const derivedStart = /^(?:color-mix|calc|min|max|clamp)\s*\(/i.test(trimmed);
-  if (!derivedStart && !isDerivedTokenExpr(trimmed)) return;
-  const rawType = String(type ?? '').toLowerCase();
-  const checkType = trimmed.toLowerCase().startsWith('color-mix')
-    ? 'color'
-    : (rawType === 'color' ? '' : type);
-  const problem = validateTokenExpr(checkType, trimmed);
-  if (problem) throw new Error(`Invalid token expression for "${name}": ${problem}`);
-}
-
-function cloneJson(value) {
-  if (value === undefined) return null;
-  try { return JSON.parse(JSON.stringify(value)); } catch { return null; }
-}
-
-function clonePlain(value) {
-  if (!isPlainObject(value)) return {};
-  try { return JSON.parse(JSON.stringify(value)); } catch { return { ...value }; }
-}
-
-function mergePatch(base, patch) {
-  const out = { ...(base || {}) };
-  for (const [key, value] of Object.entries(patch)) {
-    if (isPlainObject(value) && isPlainObject(out[key])) out[key] = mergePatch(out[key], value);
-    else out[key] = value;
-  }
-  return out;
-}
-
-function cloneComponent(comp) {
-  const out = {
-    id: comp.id,
-    name: comp.name,
-    jsx: comp.jsx,
-    props: clonePlain(comp.props || {}),
-    slots: Array.isArray(comp.slots) ? [...comp.slots] : [],
-    link: comp.link === undefined ? null : cloneJson(comp.link)
-  };
-  if (isPlainObject(comp.propMeta) && Object.keys(comp.propMeta).length) out.propMeta = cloneJson(comp.propMeta);
-  if (Array.isArray(comp.declarations) && comp.declarations.length) out.declarations = cloneJson(comp.declarations);
-  return out;
-}
-
-function cloneMessage(msg) {
-  const out = {
-    id: msg.id,
-    author: msg.author,
-    authorUserId: msg.authorUserId || authorUserIdFor(msg.author),
-    text: msg.text,
-    createdAt: msg.createdAt
-  };
-  if (Array.isArray(msg.reactions)) out.reactions = cloneJson(msg.reactions) || [];
-  else out.reactions = [];
-  if (Array.isArray(msg.attachments)) out.attachments = cloneJson(msg.attachments) || [];
-  else out.attachments = [];
-  return out;
-}
-
-function cloneThread(thread) {
-  return {
-    id: thread.id,
-    nodeId: thread.nodeId,
-    pageId: thread.pageId,
-    x: thread.x,
-    y: thread.y,
-    status: thread.status,
-    author: thread.author,
-    authorUserId: thread.authorUserId || authorUserIdFor(thread.author),
-    createdAt: thread.createdAt,
-    updatedAt: thread.updatedAt || thread.createdAt,
-    messages: (thread.messages || []).map(cloneMessage)
-  };
-}
-
-function slugifyComponentName(name) {
-  const slug = String(name ?? '')
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .replace(/[^A-Za-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase() || 'component';
-  return isReservedId(slug) ? `${slug}-component` : slug;
-}
-
-function normalizeComponentProps(raw) {
-  const out = {};
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (typeof item === 'string') {
-        out[item] = undefined;
-      } else if (isPlainObject(item) && typeof item.name === 'string') {
-        if ('defaultValue' in item) out[item.name] = item.defaultValue;
-        else if ('default' in item) out[item.name] = item.default;
-        else out[item.name] = undefined;
-      }
-    }
-  } else if (isPlainObject(raw)) {
-    for (const [key, value] of Object.entries(raw)) {
-      if (isPlainObject(value) && ('defaultValue' in value || 'default' in value)) {
-        out[key] = 'defaultValue' in value ? value.defaultValue : value.default;
-      } else {
-        out[key] = value;
-      }
-    }
-  }
-  return out;
-}
-
-function normalizeSlotsInput(raw) {
-  const out = [];
-  const add = (name) => {
-    const s = String(name ?? '').trim();
-    if (!s || s === 'true' || out.includes(s)) return;
-    out.push(s);
-  };
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (typeof item === 'string') add(item);
-      else if (isPlainObject(item) && typeof item.name === 'string') add(item.name);
-    }
-  } else if (isPlainObject(raw)) {
-    for (const key of Object.keys(raw)) add(key);
-  } else if (typeof raw === 'string') {
-    add(raw);
-  }
-  return out;
-}
-
-function extractSlotsFromJsx(jsx) {
-  const found = [];
-  const add = (name) => {
-    const s = String(name ?? '').trim();
-    if (!s || s === 'true' || found.includes(s)) return;
-    found.push(s);
-  };
-  const src = String(jsx ?? '');
-  const slotTagRe = /<(?:slot|Slot)\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*>/g;
-  let match;
-  while ((match = slotTagRe.exec(src))) add(match[1]);
-  const dataSlotRe = /\bdata-slot\s*=\s*["']([^"']+)["']/g;
-  while ((match = dataSlotRe.exec(src))) add(match[1]);
-  const dataSlotNameRe = /\bdata-slot-name\s*=\s*["']([^"']+)["']/g;
-  while ((match = dataSlotNameRe.exec(src))) add(match[1]);
-  return found;
-}
-
-function buildNameMatcher(pattern) {
-  if (pattern == null || pattern === '') return null;
-  if (pattern instanceof RegExp) return pattern;
-  const text = String(pattern);
-  if (/[*?]/.test(text)) {
-    const escaped = text.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-    return new RegExp(`^${escaped}$`, 'i');
-  }
-  try { return new RegExp(text, 'i'); } catch {
-    return new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-  }
-}
+import {
+  isPlainObject, checkId, groupForType, tokenCssVarFromName, authorUserIdFor, inferAliasFromValue, isSafeTokenValue, checkTokenValue, cloneJson, clonePlain, mergePatch, cloneComponent, cloneThread, slugifyComponentName, normalizeComponentProps, normalizeSlotsInput, extractSlotsFromJsx, buildNameMatcher
+} from './document/helpers.js';
+export { isReservedId } from './document/helpers.js';
 
 export class PaperDocument {
   constructor(options = {}) {
@@ -312,16 +72,6 @@ export class PaperDocument {
 
   /* ───────────────────────────── pages ───────────────────────────── */
 
-  get activePage() {
-    return this.activePageId;
-  }
-
-  set activePage(value) {
-    if (typeof value === 'string' && this.pages.some((p) => p.id === value)) {
-      this.activePageId = value;
-    }
-  }
-
   _nextPageId() {
     let n = Math.max(1, this._pageSeq || 1);
     while (this.pages.some((p) => p.id === `page${n}`)) n += 1;
@@ -366,13 +116,6 @@ export class PaperDocument {
     return this.pages.find((page) => page.id === id) || null;
   }
 
-  setActivePage(pageId) {
-    const page = this.getPage(pageId);
-    if (!page) return null;
-    this.activePageId = page.id;
-    return page;
-  }
-
   /** Edits a page's HTML without changing activePageId (works for inactive pages). */
   setPageHtml(pageId, html) {
     const page = this.getPage(pageId);
@@ -414,11 +157,7 @@ export class PaperDocument {
       const page = existingById.get(id);
       if (page && page.divider) removeSet.add(id);
     }
-    let order = opts.order;
-    if (order === undefined) {
-      // Legacy callers that only remove dividers omit order; keep the remaining order intact.
-      order = this.pages.filter((page) => !(page.divider && removeSet.has(page.id))).map((page) => page.id);
-    }
+    const order = opts.order;
     if (!Array.isArray(order)) throw new TypeError('arrangePages order must be an array of page ids.');
 
     // Validate the entire order before touching the document, so errors make zero changes.
@@ -474,17 +213,6 @@ export class PaperDocument {
       this.activePageId = fallback ? fallback.id : null;
     }
     return this.pages;
-  }
-
-  deletePage(pageId) {
-    const idx = this.pages.findIndex((page) => page.id === String(pageId));
-    if (idx === -1) return false;
-    this.pages.splice(idx, 1);
-    if (!this.pages.some((page) => page.id === this.activePageId)) {
-      const fallback = this.pages.find((page) => !page.divider) || this.pages[0] || null;
-      this.activePageId = fallback ? fallback.id : null;
-    }
-    return true;
   }
 
   /* ───────────────────────────── tokens ───────────────────────────── */
@@ -558,6 +286,41 @@ export class PaperDocument {
     };
   }
 
+  _makeToken(raw, name, requestedCssVar = '') {
+    const type = typeof raw.type === 'string' && raw.type.trim() ? raw.type.trim() : 'color';
+    let valueRaw = raw.value;
+    let aliasOf = raw.aliasOf != null && String(raw.aliasOf).trim() ? String(raw.aliasOf).trim() : null;
+    if (!aliasOf && typeof valueRaw === 'string') {
+      const inferred = inferAliasFromValue(valueRaw);
+      if (inferred) {
+        aliasOf = inferred.aliasOf;
+        valueRaw = undefined;
+      }
+    }
+    if (!aliasOf && (valueRaw === undefined || valueRaw === null || String(valueRaw).trim() === '')) {
+      throw new Error(`Token value is required for "${name}".`);
+    }
+    if (!aliasOf) checkTokenValue(type, valueRaw, name);
+    let cssVar = requestedCssVar;
+    if (cssVar) {
+      if (!/^--[A-Za-z0-9_-]+$/.test(cssVar)) throw new Error(`Invalid token cssVar: ${cssVar}`);
+      if (this.tokens.some((token) => token.cssVar === cssVar)) {
+        throw new Error(`Token cssVar already exists: ${cssVar}`);
+      }
+    } else {
+      cssVar = this._uniqueCssVar(tokenCssVarFromName(name));
+    }
+    return {
+      name,
+      cssVar,
+      type,
+      value: aliasOf ? (valueRaw == null ? '' : String(valueRaw).trim()) : String(valueRaw).trim(),
+      description: typeof raw.description === 'string' ? raw.description : '',
+      aliasOf,
+      group: typeof raw.group === 'string' && raw.group.trim() ? raw.group.trim() : groupForType(type)
+    };
+  }
+
   createTokens(list) {
     if (!Array.isArray(list)) throw new TypeError('createTokens expects an array of token objects.');
     const created = [];
@@ -568,39 +331,8 @@ export class PaperDocument {
       if (this.tokens.some((token) => token.name === name)) {
         throw new Error(`Token already exists: ${name}`);
       }
-      const type = typeof raw.type === 'string' && raw.type.trim() ? raw.type.trim() : 'color';
-      let valueRaw = raw.value;
-      let aliasOf = raw.aliasOf != null && String(raw.aliasOf).trim() ? String(raw.aliasOf).trim() : null;
-      if (!aliasOf && typeof valueRaw === 'string') {
-        const inferred = inferAliasFromValue(valueRaw);
-        if (inferred) {
-          aliasOf = inferred.aliasOf;
-          valueRaw = undefined;
-        }
-      }
-      if (!aliasOf && (valueRaw === undefined || valueRaw === null || String(valueRaw).trim() === '')) {
-        throw new Error(`Token value is required for "${name}".`);
-      }
-      if (!aliasOf) checkTokenValue(type, valueRaw, name);
-      let cssVar = null;
-      if (raw.cssVar != null && String(raw.cssVar).trim()) {
-        cssVar = String(raw.cssVar).trim();
-        if (!/^--[A-Za-z0-9_-]+$/.test(cssVar)) throw new Error(`Invalid token cssVar: ${cssVar}`);
-        if (this.tokens.some((token) => token.cssVar === cssVar)) {
-          throw new Error(`Token cssVar already exists: ${cssVar}`);
-        }
-      } else {
-        cssVar = this._uniqueCssVar(tokenCssVarFromName(name));
-      }
-      const token = {
-        name,
-        cssVar,
-        type,
-        value: aliasOf ? (valueRaw == null ? '' : String(valueRaw).trim()) : String(valueRaw).trim(),
-        description: typeof raw.description === 'string' ? raw.description : '',
-        aliasOf,
-        group: typeof raw.group === 'string' && raw.group.trim() ? raw.group.trim() : groupForType(type)
-      };
+      const requestedCssVar = raw.cssVar != null && String(raw.cssVar).trim() ? String(raw.cssVar).trim() : '';
+      const token = this._makeToken(raw, name, requestedCssVar);
       this.tokens.push(token);
       created.push(token);
     }
@@ -692,8 +424,7 @@ export class PaperDocument {
         if (rawNewName) {
           nextName = rawNewName;
           nextCssVar = tokenCssVarFromName(rawNewName);
-        }
-        if (rawName && rawName !== existing.name && (rawCssVar || !matchedByCssVar)) {
+        } else if (rawName && rawName !== existing.name && (rawCssVar || !matchedByCssVar)) {
           // Legacy rename: an update identified by cssVar may rename its token name.
           nextName = rawName;
         }
@@ -709,7 +440,6 @@ export class PaperDocument {
           existing.name = nextName;
         }
         if (nextCssVar !== existing.cssVar) {
-          if (!/^--[A-Za-z0-9_-]+$/.test(nextCssVar)) throw new Error(`Invalid token cssVar: ${nextCssVar}`);
           if (this.tokens.some((token) => token !== existing && token.cssVar === nextCssVar)) {
             throw new Error(`Token cssVar already exists: ${nextCssVar}`);
           }
@@ -726,42 +456,7 @@ export class PaperDocument {
 
       if (deleting) continue; // Deleting a token that does not exist is a no-op.
       if (!rawName) throw new Error('Token name is required when creating a token.');
-      if (this.tokens.some((token) => token.name === rawName)) {
-        throw new Error(`Token already exists: ${rawName}`);
-      }
-      const type = typeof raw.type === 'string' && raw.type.trim() ? raw.type.trim() : 'color';
-      let valueRaw = raw.value;
-      let aliasOf = explicitAlias;
-      if (!aliasOf && typeof valueRaw === 'string') {
-        const inferred = inferAliasFromValue(valueRaw);
-        if (inferred) {
-          aliasOf = inferred.aliasOf;
-          valueRaw = undefined;
-        }
-      }
-      if (!aliasOf && (valueRaw === undefined || valueRaw === null || String(valueRaw).trim() === '')) {
-        throw new Error(`Token value is required for "${rawName}".`);
-      }
-      if (!aliasOf) checkTokenValue(type, valueRaw, rawName);
-      let cssVar = null;
-      if (rawCssVar) {
-        if (!/^--[A-Za-z0-9_-]+$/.test(rawCssVar)) throw new Error(`Invalid token cssVar: ${rawCssVar}`);
-        if (this.tokens.some((token) => token.cssVar === rawCssVar)) {
-          throw new Error(`Token cssVar already exists: ${rawCssVar}`);
-        }
-        cssVar = rawCssVar;
-      } else {
-        cssVar = this._uniqueCssVar(tokenCssVarFromName(rawName));
-      }
-      const token = {
-        name: rawName,
-        cssVar,
-        type,
-        value: aliasOf ? (valueRaw == null ? '' : String(valueRaw).trim()) : String(valueRaw).trim(),
-        description: typeof raw.description === 'string' ? raw.description : '',
-        aliasOf,
-        group: typeof raw.group === 'string' && raw.group.trim() ? raw.group.trim() : groupForType(type)
-      };
+      const token = this._makeToken(raw, rawName, rawCssVar);
       this.tokens.push(token);
       created.push(token.name);
     }
@@ -814,10 +509,6 @@ export class PaperDocument {
           || matcher.test(token.name)
           || matcher.test(String(token.name).replace(/^--/, ''));
       });
-    } else if (typeof opts.namePattern === 'string' && opts.namePattern.trim()) {
-      const needle = opts.namePattern.trim().toLowerCase();
-      list = list.filter((token) => [token.cssVar, token.name, String(token.cssVar).replace(/^--/, ''), String(token.name).replace(/^--/, '')]
-        .some((value) => String(value ?? '').toLowerCase().includes(needle)));
     }
 
     if (format === 'json') return list.map((token) => this._publicToken(token));
@@ -904,11 +595,11 @@ export class PaperDocument {
       || '';
     if (!name) throw new Error('Component name is required.');
 
-    if (!existing && !saved) checkId(input.id ?? input.componentId, 'component');
     const id = (typeof input.id === 'string' && input.id.trim())
       || (typeof input.componentId === 'string' && input.componentId.trim())
       || (existing && existing.id)
       || slugifyComponentName(name);
+    if (!saved) checkId(id, 'component');
 
     const props = {};
     if (existing) {
@@ -950,8 +641,8 @@ export class PaperDocument {
     }
 
     const comp = { id, name: String(name), jsx: jsxBody, props, slots, link };
-    if (isPlainObject(propMeta) && Object.keys(propMeta).length) comp.propMeta = propMeta;
-    if (Array.isArray(declarations) && declarations.length) comp.declarations = declarations;
+    if (Object.keys(propMeta).length) comp.propMeta = propMeta;
+    if (declarations.length) comp.declarations = declarations;
     return comp;
   }
 
@@ -978,7 +669,7 @@ export class PaperDocument {
     const key = String(identifier);
     if (this.components.has(key)) return this.components.get(key);
     for (const comp of this.components.values()) {
-      if (comp.name === key || comp.id === key) return comp;
+      if (comp.name === key) return comp;
     }
     const lower = key.toLowerCase();
     for (const comp of this.components.values()) {
@@ -1146,10 +837,6 @@ export class PaperDocument {
     return thread;
   }
 
-  addCommentThread(input = {}) {
-    return this.addThread(input);
-  }
-
   addCommentReply(threadId, input, maybeText) {
     if (isPlainObject(threadId) && (threadId.threadId != null || threadId.commentThreadId != null)) {
       const box = threadId;
@@ -1191,14 +878,6 @@ export class PaperDocument {
 
   addReply(threadId, input, maybeText) {
     return this.addCommentReply(threadId, input, maybeText);
-  }
-
-  _threadPreview(thread, previewLength) {
-    const first = Array.isArray(thread.messages) && thread.messages.length ? thread.messages[0] : null;
-    const text = first && typeof first.text === 'string' ? first.text : '';
-    if (!previewLength || previewLength <= 0) return '';
-    if (text.length <= previewLength) return text;
-    return `${text.slice(0, Math.max(0, previewLength - 1))}…`;
   }
 
   commentPageName(pageId) {
@@ -1246,13 +925,7 @@ export class PaperDocument {
       ? this._truncateMessage(raw, previewLength)
       : { text: raw, truncated: false };
     // The preview path truncates to previewLength characters (including the marker), like Paper Desktop.
-    let text = clipped.text;
-    if (previewLength && raw.length > previewLength) {
-      let cut = raw.slice(0, Math.max(0, previewLength - 15));
-      const last = cut.charCodeAt(cut.length - 1);
-      if (last >= 0xD800 && last <= 0xDBFF) cut = cut.slice(0, -1);
-      text = `${cut}... [truncated]`;
-    }
+    const text = clipped.text;
     const author = typeof msg.author === 'string' && msg.author.trim() ? msg.author.trim() : 'You';
     return {
       messageId: msg.id,
@@ -1295,9 +968,7 @@ export class PaperDocument {
       author,
       firstMessagePreview: preview,
       preview: previewText,
-      messages: preview ? [preview] : [],
-      _previewText: previewText,
-      _preview: preview
+      messages: preview ? [preview] : []
     };
   }
 
@@ -1325,12 +996,6 @@ export class PaperDocument {
       replyCount: Math.max(0, messages.length - 1),
       messages
     };
-  }
-
-  _threadSummary(thread, previewLength) {
-    const summary = this.commentThreadSummary(thread, previewLength);
-    const { _previewText, _preview, ...clean } = summary;
-    return clean;
   }
 
   listCommentThreadsPage(options = {}) {
@@ -1370,9 +1035,6 @@ export class PaperDocument {
     let offset = opts.offset == null ? 0 : Math.floor(Number(opts.offset));
     if (!Number.isFinite(offset)) offset = 0;
     offset = Math.max(0, offset);
-    let previewLength = opts.previewLength == null ? 240 : Math.floor(Number(opts.previewLength));
-    if (!Number.isFinite(previewLength)) previewLength = 240;
-    previewLength = Math.max(0, previewLength);
 
     const threads = [...this.commentThreads.values()];
     const filtered = [];
@@ -1450,17 +1112,13 @@ export class PaperDocument {
     };
   }
 
-  listCommentThreads(options = {}) {
-    return this.listCommentThreadsPage(options).threads;
-  }
-
   /** Legacy alias; keeps historical default of listing every status. */
   listThreads(filters = {}) {
     const f = typeof filters === 'string' ? { pageId: filters } : (isPlainObject(filters) ? filters : {});
     const opts = { ...f };
     if (opts.status == null || opts.status === '') opts.status = 'all';
     if (opts.limit == null) opts.limit = 200;
-    return this.listCommentThreads(opts);
+    return this.listCommentThreadsPage(opts).threads;
   }
 
   getCommentThread(threadId) {
@@ -1654,7 +1312,7 @@ export class PaperDocument {
       doc.pages.push({ id: 'page1', title: 'Page 1', icon: null, divider: false, html: '', background: null });
       active = 'page1';
     }
-    if (!active || !doc.pages.some((page) => page.id === active)) {
+    if (!active) {
       const fallback = doc.pages.find((page) => !page.divider) || doc.pages[0];
       active = fallback.id;
     }
@@ -1699,24 +1357,14 @@ export class PaperDocument {
       try { doc._resolveAliases(); } catch { /* keep stored values if a saved file has a broken alias */ }
     }
 
-    const rawComponents = data.components;
-    if (Array.isArray(rawComponents)) {
-      for (const comp of rawComponents) {
+    if (Array.isArray(data.components)) {
+      for (const comp of data.components) {
         if (!isPlainObject(comp)) continue;
         try { doc.upsertComponent(comp, { saved: true }); } catch { /* skip malformed saved components */ }
       }
-    } else if (isPlainObject(rawComponents)) {
-      for (const [key, value] of Object.entries(rawComponents)) {
-        try {
-          if (typeof value === 'string') doc.upsertComponent({ id: key, jsx: value }, { saved: true });
-          else if (isPlainObject(value)) doc.upsertComponent({ ...value, id: value.id || key }, { saved: true });
-        } catch { /* skip malformed saved components */ }
-      }
     }
 
-    const rawOverrides = isPlainObject(data.componentOverrides)
-      ? data.componentOverrides
-      : (isPlainObject(data.overrides) ? data.overrides : null);
+    const rawOverrides = isPlainObject(data.componentOverrides) ? data.componentOverrides : null;
     if (rawOverrides) {
       for (const [instanceId, parts] of Object.entries(rawOverrides)) {
         if (!isPlainObject(parts)) continue;
@@ -1728,60 +1376,27 @@ export class PaperDocument {
       }
     }
 
-    const rawThreads = Array.isArray(data.commentThreads)
-      ? data.commentThreads
-      : (Array.isArray(data.comments) ? data.comments : (Array.isArray(data.threads) ? data.threads : []));
+    const rawThreads = Array.isArray(data.commentThreads) ? data.commentThreads : [];
+    for (const rawThread of rawThreads) {
+      if (!isPlainObject(rawThread)) continue;
+      const loadedMessageIds = [];
+      if (rawThread.messageId != null) loadedMessageIds.push(rawThread.messageId);
+      if (Array.isArray(rawThread.messages)) {
+        for (const msg of rawThread.messages) {
+          if (isPlainObject(msg)) loadedMessageIds.push(msg.id);
+        }
+      }
+      for (const messageId of loadedMessageIds) {
+        const match = typeof messageId === 'string' ? /^msg-(\d+)$/.exec(messageId.trim()) : null;
+        if (match) doc._messageSeq = Math.max(doc._messageSeq, Number(match[1]));
+      }
+    }
     for (const rawThread of rawThreads) {
       if (!isPlainObject(rawThread)) continue;
       const id = typeof rawThread.id === 'string' && rawThread.id.trim() ? rawThread.id.trim() : doc._nextThreadId();
       if (doc.commentThreads.has(id)) continue;
-      const createdAt = typeof rawThread.createdAt === 'string' && rawThread.createdAt
-        ? rawThread.createdAt
-        : doc._commentTimestamp();
-      const author = typeof rawThread.author === 'string' && rawThread.author.trim() ? rawThread.author.trim() : 'You';
-      const authorUserId = authorUserIdFor(author, rawThread.authorUserId);
-      const messages = [];
-      if (Array.isArray(rawThread.messages)) {
-        for (const msg of rawThread.messages) {
-          if (!isPlainObject(msg) || typeof msg.text !== 'string') continue;
-          const msgAuthor = typeof msg.author === 'string' && msg.author.trim() ? msg.author.trim() : author;
-          messages.push({
-            id: typeof msg.id === 'string' && msg.id ? msg.id : doc._nextMessageId(),
-            author: msgAuthor,
-            authorUserId: authorUserIdFor(msgAuthor, msg.authorUserId != null ? msg.authorUserId : (msgAuthor === author ? authorUserId : undefined)),
-            text: msg.text,
-            createdAt: typeof msg.createdAt === 'string' && msg.createdAt ? msg.createdAt : createdAt,
-            reactions: Array.isArray(msg.reactions) ? (cloneJson(msg.reactions) || []) : [],
-            attachments: Array.isArray(msg.attachments) ? (cloneJson(msg.attachments) || []) : []
-          });
-        }
-      } else if (typeof rawThread.text === 'string' && rawThread.text.trim()) {
-        messages.push({
-          id: doc._nextMessageId(),
-          author,
-          authorUserId,
-          text: rawThread.text,
-          createdAt,
-          reactions: [],
-          attachments: []
-        });
-      }
-      let updatedAt = typeof rawThread.updatedAt === 'string' && rawThread.updatedAt ? rawThread.updatedAt : createdAt;
-      for (const msg of messages) if (msg.createdAt > updatedAt) updatedAt = msg.createdAt;
-      doc.commentThreads.set(id, {
-        id,
-        nodeId: rawThread.nodeId != null && rawThread.nodeId !== '' ? String(rawThread.nodeId) : null,
-        pageId: typeof rawThread.pageId === 'string' && rawThread.pageId ? rawThread.pageId : doc.activePageId,
-        x: Number.isFinite(Number(rawThread.x)) ? Number(rawThread.x) : 0,
-        y: Number.isFinite(Number(rawThread.y)) ? Number(rawThread.y) : 0,
-        status: rawThread.status === 'resolved' ? 'resolved' : 'open',
-        author,
-        authorUserId,
-        createdAt,
-        updatedAt,
-        messages
-      });
-      const times = [createdAt, updatedAt, ...messages.map((msg) => msg.createdAt)];
+      const thread = doc.addThread({ ...rawThread, id });
+      const times = [thread.createdAt, thread.updatedAt, ...thread.messages.map((msg) => msg.createdAt)];
       for (const time of times) {
         const ms = Date.parse(time);
         if (Number.isFinite(ms) && ms > (doc._commentClock || 0)) doc._commentClock = ms;

@@ -32,7 +32,6 @@ export function hexToRgb(hex) {
   };
 }
 
-const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
 const linearToSrgb = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
 
 /** OKLCH -> linear sRGB, without gamut clamping (used for gamut checks). */
@@ -121,11 +120,7 @@ function hasBalancedParens(value) {
   for (let i = 0; i < value.length; i += 1) {
     const ch = value[i];
     if (quote) {
-      if (ch === '\\') {
-        i += 1;
-      } else if (ch === quote) {
-        quote = '';
-      }
+      if (ch === quote) quote = '';
       continue;
     }
     if (ch === '"' || ch === "'") quote = ch;
@@ -149,8 +144,7 @@ function topLevelFunction(value) {
   for (let i = open; i < value.length; i += 1) {
     const ch = value[i];
     if (quote) {
-      if (ch === '\\') i += 1;
-      else if (ch === quote) quote = '';
+      if (ch === quote) quote = '';
       continue;
     }
     if (ch === '"' || ch === "'") quote = ch;
@@ -176,8 +170,7 @@ function splitTopLevelCommas(value) {
   for (let i = 0; i < value.length; i += 1) {
     const ch = value[i];
     if (quote) {
-      if (ch === '\\') i += 1;
-      else if (ch === quote) quote = '';
+      if (ch === quote) quote = '';
       continue;
     }
     if (ch === '"' || ch === "'") quote = ch;
@@ -297,15 +290,16 @@ function isColorStopPart(part) {
   }
   if (!text) return 'Missing color in color-mix().';
   if (/^#[0-9a-fA-F]{3,8}$/.test(text)) return null;
-  if (/^(?:[a-zA-Z]+)$/.test(text)) return null;
-  if (/^var\(\s*--[A-Za-z0-9_-]+\s*(?:,[\s\S]*)?\)$/.test(text)) return null;
-  if (/^[a-zA-Z][a-zA-Z0-9-]*\([\s\S]*\)$/.test(text)) {
-    // Balanced already; accept color functions and nested color-mix/calc.
-    const fnName = text.slice(0, text.indexOf('(')).toLowerCase();
-    if (COLOR_FUNCTIONS.has(fnName) || ['calc', 'min', 'max', 'clamp', 'var'].includes(fnName)) return null;
-    return `Unsupported function in color-mix(): ${fnName}().`;
-  }
-  return 'Invalid color in color-mix().';
+  if (/^(?!var$)[a-zA-Z]+$/i.test(text)) return null;
+  // A color stop is a single function call: the whole token must be exactly one
+  // function, so `rgb(255,0,0) junk()` or `var(bad)` are rejected instead of being
+  // swallowed by a greedy match.
+  const top = topLevelFunction(text);
+  if (!top) return 'Invalid color in color-mix().';
+  const fnName = top.name;
+  if (COLOR_FUNCTIONS.has(fnName) || fnName === 'calc' || fnName === 'min' || fnName === 'max' || fnName === 'clamp') return null;
+  if (fnName === 'var') return /^\s*--[A-Za-z0-9_-]+\s*(?:,[\s\S]+)?$/.test(top.args) ? null : 'var() needs a CSS custom property name.';
+  return `Unsupported function in color-mix(): ${fnName}().`;
 }
 
 function validateColorMix(args) {
@@ -425,14 +419,7 @@ function maxChromaFor(L, H) {
   return lo;
 }
 
-function normalizeHex(hex) {
-  const rgb = hexToRgb(hex);
-  if (!rgb) return null;
-  const toHex = (n) => n.toString(16).padStart(2, '0').toUpperCase();
-  return `#${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}`;
-}
-
-/**
+/*
  * Builds an 11-step OKLCH shade ramp from any #RRGGBB color.
  * Chroma is scaled down toward the extremes and clamped to the sRGB gamut so
  * lightness advances monotonically from 50 (lightest) to 950 (darkest).
@@ -440,7 +427,7 @@ function normalizeHex(hex) {
 export function generateOklchScale(baseHex) {
   const rgb = hexToRgb(baseHex);
   if (!rgb) throw new Error(`Invalid hex color: ${String(baseHex)}`);
-  const normalizedBase = normalizeHex(baseHex);
+  const normalizedBase = `#${hexByte(rgb.r / 255)}${hexByte(rgb.g / 255)}${hexByte(rgb.b / 255)}`;
   const base = rgbToOklch(rgb.r, rgb.g, rgb.b);
   const hue = base.H;
 

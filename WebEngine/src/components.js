@@ -172,12 +172,12 @@ function diffPart(now, fresh, isRoot) {
   const [mineParts, freshParts] = [parts(now), parts(fresh)];
   const sameShape = mineParts.length === freshParts.length && mineParts.every((p, i) => p.tagName === freshParts[i].tagName);
   if (now.tagName.toLowerCase() === 'svg') {
-    if (now.innerHTML.length !== fresh.innerHTML.length) patch.html = now.innerHTML;
+    if (now.innerHTML !== fresh.innerHTML) patch.html = now.innerHTML;
   } else if (!sameShape || (mineParts.length && directText(now) !== directText(fresh))) {
     const copy = now.cloneNode(true);
     copy.querySelectorAll(':scope > .ab-label').forEach((n) => n.remove());
     patch.html = copy.innerHTML;
-  } else if (!mineParts.length && directText(now) !== directText(fresh)) patch.text = now.textContent;
+  } else if (!mineParts.length && directText(now) !== directText(fresh)) patch.text = directText(now);
   return patch;
 }
 
@@ -222,7 +222,11 @@ function applyPatch(scene, el, patch) {
     const label = el.querySelector(':scope > .ab-label');
     el.innerHTML = scene.sanitizeSavedHtml(patch.html) ?? '';
     if (label) el.prepend(label);
-  } else if (patch.text != null) el.textContent = patch.text;
+  } else if (patch.text != null) {
+    const chrome = [...el.children].filter((n) => n.matches('.ab-label, .comment-pin, canvas, [data-shader-chip]'));
+    el.textContent = patch.text;
+    if (chrome.length) el.prepend(...chrome);
+  }
   if (el.dataset.shader && !el.querySelector(':scope > canvas.paper-gl-canvas')) {
     el.insertAdjacentHTML('afterbegin', '<canvas class="paper-gl-canvas" style="position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;"></canvas>');
   }
@@ -347,7 +351,7 @@ export function layerToJsx(el, { doc = null, scene = null, template = false, pro
     return `${open}>{${bound}}</${tag}>`;
   }
   const inner = [];
-  const nodes = [...el.childNodes].filter((n) => (n.nodeType === 1 ? !n.matches('.ab-label, .comment-pin') : n.nodeType === 3 && n.textContent.trim()));
+  const nodes = [...el.childNodes].filter((n) => (n.nodeType === 1 ? !n.matches('.ab-label, .comment-pin, canvas, [data-shader-chip]') : n.nodeType === 3 && n.textContent.trim()));
   nodes.forEach((node, i) => {
     if (node.nodeType === 1) { inner.push(layerToJsx(node, next)); return; }
     const raw = node.textContent;

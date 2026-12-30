@@ -18,18 +18,41 @@ export function escapeJsxText(str) {
   return escapeHtml(str).replace(/[{}]/g, (ch) => (ch === '{' ? "{'{'}" : "{'}'}"));
 }
 
+/** Whether every candidate of a `srcset` is a safe URL */
+export function isSafeSrcset(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return true;
+  const everyPartSafe = (url) => url.split(/,(?=\s*[a-z][a-z0-9+.-]*:)/i).every((part) => isSafeUrl(part));
+  let i = 0;
+  while (i < text.length) {
+    // Candidates are separated by commas and whitespace.
+    while (i < text.length && /[\s,]/.test(text[i])) i += 1;
+    if (i >= text.length) break;
+    // A candidate URL runs to the next whitespace and may itself hold commas (a data: URL does).
+    let url = '';
+    while (i < text.length && !/\s/.test(text[i])) {
+      url += text[i];
+      i += 1;
+    }
+    // A trailing comma on a descriptorless URL terminates the candidate rather than
+    // swallowing the URL that follows the comma, so `a.png, javascript:alert(1)`
+    // validates the `javascript:` candidate instead of hiding it in the descriptors.
+    const descriptorless = url.endsWith(',');
+    url = url.replace(/,+$/, '');
+    if (url && !everyPartSafe(url)) return false;
+    if (descriptorless) continue; // No descriptors follow.
+    // Skip the width/density descriptors up to the next comma.
+    while (i < text.length && text[i] !== ',') i += 1;
+    if (i < text.length) i += 1;
+  }
+  return true;
+}
+
 /**
  * Strict URL scheme allowlist for HTML sanitization.
  * Decodes numeric HTML entities and strips all ASCII control characters & whitespace
  * so bypasses like `java&#9;script:alert(1)` or `java\nscript:` are rejected.
  */
-/** Whether every candidate of a `srcset` is a safe URL */
-export function isSafeSrcset(value) {
-  // As browsers read it: a URL runs to the next space, so it may hold commas (data: URLs do), then an optional size runs to the next comma
-  const candidates = String(value ?? '').matchAll(/[\s,]*(\S+)([^,]*)/g);
-  return [...candidates].every(([, url]) => url.split(/,(?=\s*[a-z][a-z0-9+.-]*:)/i).every((part) => isSafeUrl(part.replace(/,+$/, ''))));
-}
-
 export function isSafeUrl(rawVal) {
   if (rawVal == null) return true;
   const safeFromCodePoint = (cp) => (Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '');
@@ -199,16 +222,12 @@ export function styleDeclarations(el, isRoot, options = {}) {
   };
 
   // A root's own place on the canvas means nothing in someone's code. It only has to anchor its children.
-  if (isRoot) {
-    if (includeRootPositioning) {
-      add('position', cs.position, 'static');
-      for (const side of ['left', 'top', 'right', 'bottom']) add(side, authored(side), 'auto');
-      add('z-index', cs.zIndex, 'auto');
-    } else add('position', cs.position && cs.position !== 'static' ? 'relative' : null);
-  } else {
+  if (!isRoot || includeRootPositioning) {
     add('position', cs.position, 'static');
     for (const side of ['left', 'top', 'right', 'bottom']) add(side, authored(side), 'auto');
     add('z-index', cs.zIndex, 'auto');
+  } else {
+    add('position', cs.position && cs.position !== 'static' ? 'relative' : null);
   }
 
   const laidOut = /flex|grid/.test(cs.display || '');
