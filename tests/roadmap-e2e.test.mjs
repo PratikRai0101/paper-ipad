@@ -129,7 +129,7 @@ flow('a frame switches between Flex and Grid, with columns, rows, gaps and spans
 });
 
 flow('crossing slashes sketch a grid, and one slash still sketches a flex split', async (p) => {
-  await p.click('.vertical-rail [data-tool="sketch"], [data-tool="sketch"]');
+  await p.click('[data-tool="sketch"]');
   const r = await rect(p, '[data-node-id="ab"]');
   const x = r.left + r.width / 2;
   const y = r.top + r.height / 2;
@@ -177,7 +177,6 @@ flow('the pen draws curves, closes a path on its first anchor, and edits it afte
   assert.match(drawn.d, /Z\s*$/i);
   assert.equal(await undoDepth(p), depth + 1, 'a path is one undo step');
 
-  // Edit it: with the pen, a press on the path shows its anchors
   await press(p, { key: 'v' });
   await select(p, drawn.id);
   await p.click('#btnEditPath');
@@ -413,7 +412,7 @@ flow('the UI kit inserts live components', async (p) => {
   const inserted = await p.run(() => {
     const app = window.__paperApp;
     const el = app.scene.selectedEl;
-    return { component: el.dataset.component, registered: Boolean(app.document.getComponent('KitButton')), onCanvas: app.worldEl.contains(el), props: Boolean(document.querySelector('#componentPropsSection, #compPropsSection, [data-prop]')) };
+    return { component: el.dataset.component, registered: Boolean(app.document.getComponent('KitButton')), onCanvas: app.worldEl.contains(el) };
   });
   assert.equal(inserted.registered, true);
   assert.equal(inserted.onCanvas, true);
@@ -421,7 +420,7 @@ flow('the UI kit inserts live components', async (p) => {
   assert.equal(await boards(), start + 1);
   assert.equal(await undoDepth(p), depth + 1);
   await p.click('#uiKitGrid .kit-item');
-  assert.equal(await p.run(() => window.__paperApp.document.components.filter?.((c) => c.name === 'KitButton').length ?? 1), 1, 'a component is registered once');
+  assert.equal(await p.run(() => [...window.__paperApp.document.components.values()].filter((c) => c.name === 'KitButton').length), 1, 'a component is registered once');
   assert.deepEqual(await duplicateIds(p), []);
   await undo(p);
   await undo(p);
@@ -492,7 +491,7 @@ for (const [id, what] of [['ab', 'an artboard'], ['box', 'a frame']]) {
     assert.equal(await undoDepth(p), depth + 1);
     await undo(p);
     assert.equal(await p.run(() => document.querySelectorAll('#canvasWorld .paper-artboard').length), 1);
-    assert.equal(await p.run((n) => document.querySelector(`[data-node-id="${n}"]`).textContent.trim().length > 0, 'ab'), before.length > 0);
+    assert.equal(await p.run((n) => document.querySelector(`[data-node-id="${n}"]`).outerHTML, 'ab'), before);
   });
 }
 
@@ -530,7 +529,7 @@ test('the web preview keeps folders, tags, the archive and search in the browser
     }, ids.Beta);
     await p.click('[data-home-folder]');
     assert.deepEqual(await cards(p, 'allProjectsGrid'), ['Beta']);
-    assert.equal(await p.run(() => document.getElementById('homeMainTitle')?.textContent ?? document.querySelector('.home-main h1, .home-main h2').textContent), 'Clients');
+    assert.equal(await p.run(() => document.getElementById('homeTitle').textContent), 'Clients');
     await p.click('[data-hnav="recents"]');
 
     await p.click(`${card(ids.Alpha)} [data-add-tag]`);

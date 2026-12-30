@@ -52,7 +52,6 @@ function installHost(options) {
     return !safe || /^\.+$/.test(safe) ? null : safe;
   };
   const host = {
-    folder,
     disk: { ...options.disk }, // folder -> state JSON
     log: [],
     holdRenames: false,
@@ -123,9 +122,8 @@ function installHost(options) {
 const KEYS = { Enter: ['Enter', 13], Escape: ['Escape', 27] };
 
 class Page {
-  constructor(send, targetId, contextId) {
+  constructor(send, contextId) {
     this.send = send;
-    this.targetId = targetId;
     this.contextId = contextId;
     this.errors = [];
   }
@@ -242,7 +240,7 @@ export async function launchBrowser() {
       const { browserContextId } = await send('Target.createBrowserContext');
       const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId, width: 1366, height: 1024 });
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-      const page = new Page((method, params) => send(method, params, sessionId), targetId, browserContextId);
+      const page = new Page((method, params) => send(method, params, sessionId), browserContextId);
       listeners.set(sessionId, ({ method, params }) => {
         if (method === 'Runtime.exceptionThrown') {
           page.errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);

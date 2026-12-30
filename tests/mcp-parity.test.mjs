@@ -325,7 +325,6 @@ test('jsx parser expands registered components with props, defaults, slots, and 
   const pillDefault = jsxToSafeHtml('<Pill />', { components: registered });
   assert.ok(pillDefault.includes('>Take</button>'));
 
-  // Component that returns multiple roots is wrapped with the instance markers.
   const wrapped = jsxToSafeHtml('<Wrapper><span>A</span><span>B</span></Wrapper>', { components });
   assert.ok(wrapped.startsWith('<div class="wrapper"'));
   assert.ok(wrapped.includes('data-component-ref="wrapper"'));
@@ -621,7 +620,7 @@ test('PaperDocument tokens support typed creation, formats, aliases, updates, an
   assert.equal(doc.getTokens().find((t) => t.name === 'text-display'), undefined);
   assert.ok(!doc.getTokens({ format: 'css' }).includes('--text-display'));
 
-  // Alias target lookups by cssVar and circular alias/rollback errors.
+  // Circular alias rollback, unknown alias target and duplicate name errors.
   assert.throws(() => doc.setTokens([
     { name: 'color-base', aliasOf: 'color-accent' },
     { name: 'color-accent', aliasOf: 'color-base' }
@@ -1573,12 +1572,6 @@ test('without a canvas, the legacy tools still draw, style and shade', () => {
 
 /* ─────────────────────────── attribute names, defaults, ids ─────────────────────────── */
 
-/** The parser answers with a string or an object holding one, depending on the call */
-const htmlOf = (jsx, options) => {
-  const result = jsxToSafeHtml(jsx, options);
-  return typeof result === 'string' ? result : result.html;
-};
-
 test('spread props cannot smuggle in attributes through odd names', () => {
   for (const spread of [
     '{" href":"javascript:alert(1)"}', '{" onerror":"alert(1)"}', '{" style":"position:fixed;inset:0"}',
@@ -1586,12 +1579,12 @@ test('spread props cannot smuggle in attributes through odd names', () => {
     '{"onError":"alert(1)"}', '{"SRCDOC":"<b>x</b>"}', '{"href":"javascript:alert(1)"}', '{"srcSet":"javascript:alert(1) 1x"}'
   ]) {
     for (const tag of ['a', 'img', 'FlutedGlass']) {
-      const html = htmlOf(`<${tag} {...${spread}} />`);
+      const html = jsxToSafeHtml(`<${tag} {...${spread}} />`);
       assert.match(html, /</, `${tag} still renders`);
       assert.doesNotMatch(html, /javascript:|alert|onerror|onclick|srcdoc|position:\s*fixed/i, `${tag} ${spread}`);
     }
   }
-  const safe = htmlOf('<a {...{"href":"https://example.com","data-x":"1","aria-label":"Go","style":{"color":"red"}}}>x</a>');
+  const safe = jsxToSafeHtml('<a {...{"href":"https://example.com","data-x":"1","aria-label":"Go","style":{"color":"red"}}}>x</a>');
   assert.match(safe, /href="https:\/\/example\.com"/);
   assert.match(safe, /data-x="1"/);
   assert.match(safe, /aria-label="Go"/);
@@ -1608,7 +1601,7 @@ test('shader tags and guides use the defaults of their own shader', () => {
   for (const { id, defaults } of SHADER_CATALOG) {
     const { angle, tilt, speed, intensity, scale } = defaults;
     const expected = { angle, tilt: Math.round(tilt * 100), speed, intensity, scale };
-    const html = htmlOf(`<${names[id]} />`);
+    const html = jsxToSafeHtml(`<${names[id]} />`);
     assert.match(html, new RegExp(`data-shader-angle="${expected.angle}"`), id);
     assert.match(html, new RegExp(`data-shader-tilt="${expected.tilt}"`), id);
     const guide = getGuide(`components/shaders/${names[id]}`);
@@ -1616,7 +1609,7 @@ test('shader tags and guides use the defaults of their own shader', () => {
     assert.equal(guide.props.angle.default, expected.angle);
     assert.equal(guide.props.speed.default, expected.speed);
   }
-  assert.match(htmlOf('<Voronoi />'), /data-shader-angle="45"[^>]*data-shader-tilt="55"/);
+  assert.match(jsxToSafeHtml('<Voronoi />'), /data-shader-angle="45"[^>]*data-shader-tilt="55"/);
 });
 
 test('instances remember the props they were given, even ones equal to a default', () => {

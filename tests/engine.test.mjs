@@ -128,7 +128,7 @@ test('roundedOr keeps a stored 0 and falls back on missing or invalid values', (
   assert.equal(roundedOr('1} onError={x', 132), 132);
 });
 
-function makeTailwindElement({ tagName = 'DIV', computed = {}, inline = {} } = {}) {
+function makeTailwindElement({ tagName = 'DIV', inline = {} } = {}) {
   const inlineStyle = {
     getPropertyValue: (prop) => inline[prop] ?? '',
     [Symbol.iterator]: function* iterateInline() {
@@ -161,7 +161,6 @@ test('serializeCode tailwind exports CSS Grid utilities for tracks, spans and ga
       color: 'rgb(0, 0, 0)'
     });
     const grid = makeTailwindElement({
-      computed: {},
       inline: {
         display: 'grid',
         'grid-template-columns': 'repeat(3, minmax(0, 1fr))',

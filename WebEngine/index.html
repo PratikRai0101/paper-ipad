@@ -7,9 +7,6 @@
   <link rel="stylesheet" href="./styles/paper.css" />
 </head>
 <body class="paper-root" data-theme="light">
-  <!-- =====================================================================
-       VIEW A: PROJECTS HOME DASHBOARD (1:1 Paper Files View, toggleable)
-       ===================================================================== -->
   <div class="projects-home hidden" id="projectsHome">
     <aside class="home-sidebar">
       <div class="home-brand">
@@ -54,7 +51,6 @@
             <span>Personal</span>
           </div>
         </button>
-        <!-- Minimal Native Account Menu (Paper / macOS Dropdown Craft) -->
         <div class="profile-menu hidden" id="profilePopover">
           <div class="pm-header">
             <strong>Pratik Rai</strong>
@@ -143,7 +139,6 @@
       </div>
       </div>
 
-      <!-- Dedicated All Projects View (User's own saved files + New Blank File card, zero duplicate templates!) -->
       <div class="hidden" id="homeAllProjectsSection">
         <div class="home-section-label" id="allProjectsCountHead">Your Files</div>
         <div class="projects-grid" id="allProjectsGrid"></div>
@@ -159,13 +154,8 @@
     </main>
   </div>
 
-  <!-- =====================================================================
-       VIEW B: EXACT 4-COLUMN PAPER DESKTOP EDITOR ARCHITECTURE
-       [Left Sidebar] | [Vertical Tool Rail] | [Infinite Canvas] | [Right Inspector]
-       ===================================================================== -->
   <div class="paper-editor" id="paperEditor">
-    <!-- COL 1: LEFT SIDEBAR -->
-    <aside class="left-sidebar" id="leftSidebar">
+    <aside class="left-sidebar">
       <div class="left-header">
         <button class="doc-brand-btn" id="btnGoHome" title="Back to Projects">
           <svg width="15" height="15" viewBox="0 0 21 21" fill="none" aria-label="Paper">
@@ -183,7 +173,6 @@
         </div>
       </div>
 
-      <!-- Paper Segmented Tabs: Design | Components | Theme -->
       <div class="left-tabs-wrap">
         <div class="p-seg-3" id="leftTabs">
           <button class="active" data-ltab="design">Design</button>
@@ -192,9 +181,8 @@
         </div>
       </div>
 
-      <!-- TAB 1: DESIGN (Pages + Layers Tree) -->
       <div class="left-pane active" id="paneDesign">
-        <div class="side-section pages-sec">
+        <div class="side-section">
           <div class="side-sec-head">
             <span class="chev-lbl">
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2.5 3.8L5 6.3L7.5 3.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -225,13 +213,10 @@
         </div>
       </div>
 
-      <!-- TAB 2: COMPONENTS (Exact 1:1 Paper Components List) -->
       <div class="left-pane" id="paneComponents">
         <div class="pane-subhead">
           <span id="compCountLbl">4 components</span>
-          <div class="subhead-btns">
-            <button class="p-mini-btn" id="btnCreateComponent" title="Create component from the selected layer" aria-label="Create component from the selected layer">+</button>
-          </div>
+          <button class="p-mini-btn" id="btnCreateComponent" title="Create component from the selected layer" aria-label="Create component from the selected layer">+</button>
         </div>
         <div class="library-tabs">
           <div class="p-seg-3" id="compLibraryTabs">
@@ -267,13 +252,10 @@
         </div>
       </div>
 
-      <!-- TAB 3: THEME / TOKENS (Exact 1:1 Paper Theme Tab + Add Token Popover) -->
       <div class="left-pane" id="paneTheme">
         <div class="pane-subhead">
           <span id="tokenCountLbl">12 tokens</span>
-          <div class="subhead-btns">
-            <button class="p-mini-btn" id="btnAddTokenMenu" title="Add Token">+</button>
-          </div>
+          <button class="p-mini-btn" id="btnAddTokenMenu" title="Add Token">+</button>
         </div>
         <div class="token-groups" id="tokenGroups"></div>
       </div>
@@ -287,7 +269,6 @@
       </footer>
     </aside>
 
-    <!-- COL 2: EXACT VERTICAL TOOL RAIL (Docked between Left Sidebar & Canvas) -->
     <nav class="tool-rail" id="toolRail" aria-label="Paper Tools">
       <button class="rail-tool active" data-tool="select" data-tip="Select &amp; CSS X-Ray">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M4 2.4L12.6 8.4L8.3 9.1L6.3 13.5L4 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" /></svg>
@@ -340,15 +321,12 @@
       </button>
     </nav>
 
-    <!-- COL 3: CENTER INFINITE DOM + WEBGL2 CANVAS (#EEEEEE light / #282828 dark) -->
     <main class="canvas-stage" id="canvasStage">
       <div class="canvas-world" id="canvasWorld"></div>
 
-      <!-- Canvas Overlay Plane (Selection bounds, X-Ray guides, Sketch ink, Agent Lasso) -->
       <svg class="overlay-svg" id="overlaySvg" aria-hidden="true"></svg>
       <div class="overlay-hud" id="overlayHud"></div>
 
-      <!-- Floating Focus-Mode Uncollapse & Dual-Metric 120Hz Telemetry Chip -->
       <div class="canvas-top-pills">
         <button class="canvas-pill hidden" id="btnRestorePanels" title="Show Sidebars">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.3" /><line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.3" /></svg>
@@ -361,7 +339,6 @@
         </button>
       </div>
 
-      <!-- Tactile Feedback, Native Haptics & Live M2 Pencil Sensor Popover -->
       <div class="feedback-popover hidden" id="feedbackPopover">
         <div class="fb-head">
           <span>Feedback &amp; Pencil 2</span>
@@ -381,7 +358,6 @@
         <div class="fb-note"><strong>iOS Tick</strong> plays the system tick on snaps and commits. Choose <strong>Haptics</strong> for silent audio.</div>
       </div>
 
-      <!-- Bimanual Left-Edge Thumb Modifier Rail (Freely Draggable + Vertical/Horizontal Flip) -->
       <div class="thumb-rail" id="thumbRail">
         <div class="thumb-grip" id="thumbRailGrip" data-tip="Drag Toolbar (Double-Tap to Flip)" aria-label="Drag Modifier Bar">
           <i></i><i></i><i></i>
@@ -420,7 +396,6 @@
       <!-- M2 Apple Pencil 2 Floating Hover Tooltip (opacity-only, never display:none so taps never drop) -->
       <div class="pencil-tooltip" id="pencilTooltip"></div>
 
-      <!-- Add Token Popover (1:1 Paper add-tokens.png) -->
       <div class="add-token-popover hidden" id="addTokenPopover">
         <button data-newtok="color">Color</button>
         <button data-newtok="radius">Radius</button>
@@ -430,7 +405,6 @@
         <button data-newtok="letterSpacing">Letter spacing</button>
       </div>
 
-      <!-- Universal Single-Protocol Paper MCP Callout Card (1 Endpoint -> Every Agent) -->
       <div class="mcp-callout-card hidden" id="mcpCalloutCard">
         <div class="mcp-callout-body">
           <h3>Local MCP server</h3>
@@ -448,7 +422,6 @@
         </div>
       </div>
 
-      <!-- Floating Multi-Select Action Bar (Bottom-center, single-line, crisp labels) -->
       <div class="multi-select-bar hidden" id="multiSelectBar">
         <span class="ms-count" id="msCountLbl">2 selected</span>
         <button class="ms-btn primary" id="btnGroupRow">Flex Row</button>
@@ -465,7 +438,6 @@
         <button class="ms-btn primary" id="btnPenDone">Done</button>
       </div>
 
-      <!-- Export & Native iPadOS Share Sheet Popover -->
       <div class="export-popover hidden" id="exportPopover">
         <div class="fb-head">
           <span>Export &amp; Share</span>
@@ -497,14 +469,12 @@
         </button>
       </div>
 
-      <!-- Force-to-Drill / Layer Stack Modal Backdrop & Popover -->
       <div class="drill-backdrop hidden" id="drillBackdrop"></div>
       <div class="drill-popover hidden" id="drillPopover"></div>
 
-      <!-- Double-Tap Spring Radial Palette (True Modal + Customizable 6-Slot Ring) -->
       <div class="radial-backdrop hidden" id="radialBackdrop"></div>
       <div class="radial-palette hidden" id="radialPalette">
-        <svg class="radial-svg" width="212" height="212" viewBox="0 0 212 212" fill="none">
+        <svg width="212" height="212" viewBox="0 0 212 212" fill="none">
           <circle cx="106" cy="106" r="98" class="radial-bg" />
           <path id="radialWedge" class="radial-wedge" d="" />
           <circle cx="106" cy="106" r="32" class="radial-hub" />
@@ -527,7 +497,6 @@
         </div>
       </div>
 
-      <!-- Circle-to-Prompt Agent Bar & Live MCP Stream -->
       <div class="agent-prompt-bar hidden" id="agentPromptBar">
         <input type="text" id="agentPromptInput" placeholder="fluted glass, 3-col grid, tighter gap" aria-label="Edit prompt" />
         <button class="agent-send-btn" id="btnAgentSend" aria-label="Apply MCP Mutation">↑</button>
@@ -540,7 +509,6 @@
         <div class="mcp-trace-lines" id="mcpTraceLines"></div>
       </div>
 
-      <!-- Zero-Loss Code & Source .html Drawer -->
       <section class="code-drawer hidden" id="codeDrawer">
         <div class="code-drawer-head">
           <div class="code-tabs" id="codeTabs">
@@ -558,7 +526,7 @@
       </section>
 
       <!-- Desktop Pencil 2 Simulator (Auto-hidden inside native iPadOS host) -->
-      <div class="desktop-sim-bar" id="desktopSimBar">
+      <div class="desktop-sim-bar">
         <span class="sim-title">M2 Pencil 2</span>
         <label class="sim-ctrl">z <input type="range" id="simZ" min="0" max="100" value="28" /><span id="simZVal">3.4mm</span></label>
         <label class="sim-ctrl">Az <input type="range" id="simAz" min="0" max="360" value="132" /><span id="simAzVal">132°</span></label>
@@ -568,12 +536,10 @@
       </div>
     </main>
 
-    <!-- COL 4: EXACT 1:1 PAPER DESKTOP RIGHT INSPECTOR -->
-    <aside class="right-inspector" id="rightInspector">
-      <!-- Top Document / Avatar + Zoom + Copy link ⌘L -->
+    <aside class="right-inspector">
       <div class="insp-top">
         <div class="insp-top-row">
-          <div class="insp-top-left" id="inspHeaderLeft">
+          <div id="inspHeaderLeft">
             <span class="insp-doc-label">Document</span>
           </div>
           <button class="zoom-readout" id="btnZoomReset" title="Reset Zoom (⌘0)">100%</button>
@@ -590,11 +556,10 @@
       </div>
 
       <div class="insp-scroll">
-        <!-- STATE A: UNSELECTED (1:1 mcp-callout-light.png -> Page + MCP) -->
-        <div class="insp-unselected hidden" id="inspUnselected">
+        <div class="hidden" id="inspUnselected">
           <section class="insp-sec">
             <div class="insp-sec-head"><span>Page</span></div>
-            <div class="p-field full">
+            <div class="p-field">
               <input type="color" class="swatch-in" id="inpPageBgColor" value="#EEEEEE" />
               <input type="text" id="inpPageBgHex" value="EEEEEE" />
               <span class="unit">100 %</span>
@@ -606,9 +571,7 @@
           </section>
         </div>
 
-        <!-- STATE B: SELECTED ELEMENT (1:1 barley-layout.png + paper-ui-props.png) -->
-        <div class="insp-selected" id="inspSelected">
-          <!-- Layout Section -->
+        <div id="inspSelected">
           <section class="insp-sec">
             <div class="insp-sec-head">
               <span>Layout</span>
@@ -624,14 +587,12 @@
               <label class="p-field"><span class="lbl">H</span><input type="text" id="inpH" /></label>
             </div>
 
-            <!-- Responsive Breakpoint Preview Strip (Live Real-DOM CSS Reflow!) -->
             <div class="bp-strip" id="breakpointStrip">
               <button data-bp="640">Desktop</button>
               <button data-bp="440" class="active">Tablet</button>
               <button data-bp="310">Mobile</button>
             </div>
 
-            <!-- Flex Subsection with Exact 3x3 Alignment Matrix -->
             <div class="sub-head">
               <span>Children</span>
               <div class="p-seg-2 mode-seg" id="layoutModeSeg">
@@ -683,19 +644,17 @@
             </label>
           </section>
 
-          <!-- Vector Section (a drawing made with the pen) -->
           <section class="insp-sec hidden" id="vectorSection">
             <div class="insp-sec-head"><span>Vector</span><button class="p-text-btn" id="btnEditPath">Edit path</button></div>
             <div class="grid-2">
               <label class="p-field"><input type="color" class="swatch-in" id="inpVecStroke" aria-label="Stroke color" /><span class="fill-kind">Stroke</span></label>
               <label class="p-field"><span class="lbl">Width</span><input type="number" id="inpVecWidth" min="0" max="64" step="0.5" aria-label="Stroke width" /></label>
-              <label class="p-field"><input type="color" class="swatch-in" id="inpVecFill" aria-label="Fill color" /><span class="fill-kind" id="lblVecFill">Fill</span></label>
+              <label class="p-field"><input type="color" class="swatch-in" id="inpVecFill" aria-label="Fill color" /><span class="fill-kind">Fill</span></label>
               <button class="p-text-btn vec-none" id="btnVecNoFill">None</button>
             </div>
             <label class="clip-row"><input type="checkbox" id="inpVecClosed" /><span>Close path</span></label>
           </section>
 
-          <!-- Component Props Section (1:1 paper-ui-props.png) -->
           <section class="insp-sec hidden" id="propsSection">
             <div class="insp-sec-head"><span>Props</span><span class="comp-badge">Component</span></div>
             <div class="prop-field-stack">
@@ -716,7 +675,6 @@
             <button class="copy-link-btn hidden" id="btnResetOverrides">Reset Overrides</button>
           </section>
 
-          <!-- Typography Section (Auto-shown when a text layer is selected) -->
           <section class="insp-sec hidden" id="typoSection">
             <div class="insp-sec-head"><span>Typography</span></div>
             <select class="p-select" id="inpFontFamily">
@@ -747,7 +705,6 @@
             </div>
           </section>
 
-          <!-- Radius Section with Exact Paper Horizontal Slider -->
           <section class="insp-sec">
             <div class="insp-sec-head"><span>Radius</span><button class="p-text-btn" id="btnCorners" title="Set each corner by itself">Corners</button></div>
             <div class="slider-row">
@@ -762,7 +719,6 @@
             </div>
           </section>
 
-          <!-- Blending Section -->
           <section class="insp-sec">
             <div class="insp-sec-head"><span>Blending</span><span class="sec-sym">◉</span></div>
             <div class="grid-2">
@@ -776,8 +732,7 @@
             </div>
           </section>
 
-          <!-- Fill Section (Exact Solid | Gradient | Image + Shader + Color Token Dropdown) -->
-          <section class="insp-sec" id="fillSection">
+          <section class="insp-sec">
             <div class="insp-sec-head">
               <span>Fill</span>
               <button class="p-mini-btn" id="btnToggleTokenDrop" title="Apply Color Token">⊞</button>
@@ -789,7 +744,7 @@
             </div>
             <!-- Fills stacked above the base color, topmost first -->
             <div class="fill-stack" id="fillStack"></div>
-            <div class="p-field full" id="fillColorField">
+            <div class="p-field" id="fillColorField">
               <input type="color" class="swatch-in" id="inpFillColor" value="#EAE8E1" />
               <input type="text" id="inpFillHex" value="EAE8E1" />
               <span class="unit" id="inpFillAlpha">100%</span>
@@ -798,7 +753,6 @@
               <button class="p-text-btn" id="btnAddSolidFill">+ Solid</button>
               <button class="p-text-btn" id="btnAddGradientFill">+ Gradient</button>
             </div>
-            <!-- Color Token Picker Dropdown (1:1 tokens-main.png) -->
             <div class="token-dropdown hidden" id="colorTokenDropdown"></div>
             <!-- Paper WebGL2 Shader Uniform Controls (types are filled in from SHADER_CATALOG) -->
             <div class="shader-box-ui hidden" id="shaderUniformBox">
@@ -824,8 +778,7 @@
             </div>
           </section>
 
-          <!-- Outline / Shadow / Filters Sections -->
-          <section class="insp-sec compact-row">
+          <section class="insp-sec">
             <div class="insp-sec-head"><span>Outline</span><span class="sec-sym">+</span></div>
             <div class="grid-2">
               <label class="p-field"><span class="lbl">W</span><input type="number" id="inpOutlineW" min="0" max="8" value="0" /></label>
@@ -847,21 +800,20 @@
                 <label class="p-field"><span class="lbl">Blur</span><input type="number" id="inpShadowBlur" min="0" aria-label="Shadow blur" /></label>
                 <label class="p-field"><span class="lbl">Spread</span><input type="number" id="inpShadowSpread" aria-label="Shadow spread" /></label>
               </div>
-              <label class="p-field full"><input type="color" class="swatch-in" id="inpShadowColor" /><span class="fill-kind">Color</span><span class="unit" id="lblShadowAlpha">100%</span></label>
+              <label class="p-field"><input type="color" class="swatch-in" id="inpShadowColor" /><span class="fill-kind">Color</span><span class="unit" id="lblShadowAlpha">100%</span></label>
             </div>
             <div class="slider-row">
               <span class="prop-lbl">Blur</span>
               <input type="range" class="p-slider" id="inpBlurSlider" min="0" max="32" value="0" />
               <label class="p-field narrow"><input type="number" id="inpBlur" min="0" max="48" value="0" /></label>
             </div>
-            <div class="adjustments" id="adjustmentsPanel">
+            <div class="adjustments">
               <div class="sub-head"><span>Adjustments</span></div>
               <div class="pill-row" id="filterPresets"></div>
               <div class="adj-grid" id="filterSliders"></div>
             </div>
           </section>
 
-          <!-- Selection Colors (Live OKLCH / Hex Breakdown — Signature Paper Detail!) -->
           <section class="insp-sec last">
             <div class="insp-sec-head"><span>Selection colors</span></div>
             <div class="sel-colors-list" id="selectionColorsList"></div>
@@ -871,7 +823,6 @@
     </aside>
   </div>
 
-  <!-- First-Run Product Guide Modal (Full-Bleed Real App Screenshots + Live Interactive WebGL2) -->
   <div class="onboarding-backdrop hidden" id="onboardingOverlay">
     <div class="onboarding-card">
       <button class="ob-skip-float" id="btnSkipOnboarding">Skip</button>

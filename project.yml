@@ -41,7 +41,6 @@ targets:
         UIRequiresFullScreen: false
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: true
-        CADisableMinimumFrameDurationOnPhone: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations~ipad:

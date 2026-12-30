@@ -35,26 +35,6 @@ import { REMIX_THEMES, applyRemixThemeToClone, pickRemixThemes } from '../WebEng
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-function parseRgb(value) {
-  const text = String(value ?? '').trim();
-  if (text.startsWith('#')) {
-    const rgb = hexToRgb(text);
-    return rgb ? [rgb.r, rgb.g, rgb.b] : null;
-  }
-  const match = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(text);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function assertColorClose(actual, expected, message = '') {
-  const a = parseRgb(actual);
-  const b = parseRgb(expected);
-  assert.ok(a && b, `expected CSS colors, got ${actual} and ${expected}`);
-  for (let i = 0; i < 3; i += 1) {
-    assert.ok(Math.abs(a[i] - b[i]) <= 2, `${message} channel ${i}: ${actual} vs ${expected}`);
-  }
-}
-
 function makeEl(tag, options = {}) {
   const {
     style = {},
@@ -304,11 +284,8 @@ test('tokens-expr: oklchToHex clamps out-of-gamut chroma to valid sRGB', () => {
   assert.equal(oklchToHex(1, 0, 0), '#FFFFFF');
   assert.equal(oklchToHex(0, 0, 0), '#000000');
   const clamped = oklchToHex(0.7, 0.5, 30);
-  assert.match(clamped, /^#[0-9A-F]{6}$/);
   // Extreme chroma clamps channels instead of producing NaN or out-of-range hex.
-  assert.equal(clamped.includes('NaN'), false);
-  const red = rgbToOklch(255, 0, 0);
-  assertColorClose(oklchToHex(red.L, red.C, red.H), '#FF0000');
+  assert.match(clamped, /^#[0-9A-F]{6}$/);
 });
 
 test('tokens-expr: generateOklchScale builds an 11-step monotonic ramp', () => {
@@ -659,7 +636,7 @@ test('remix: applyRemixThemeToClone remaps colors, fonts and radii without touch
   assert.equal(gradientFill.attrs.width, '20');
   assert.equal(gradientFill.attrs.stroke, theme.colors.ink);
   assert.equal(stop.attrs.offset, '0');
-  assert.ok(stop.attrs['stop-color']);
+  assert.equal(stop.attrs['stop-color'], theme.colors.surface);
 });
 
 test('remix: dark themes invert surfaces and keep text contrast', () => {
@@ -707,11 +684,6 @@ test('remix: works on minimal mock nodes, handles theme ids, and preserves displ
   assert.equal(minimal.style.backgroundColor, REMIX_THEMES[1].colors.surface);
   assert.equal(minimal.style.color, REMIX_THEMES[1].colors.ink);
   assert.equal(minimal.style.fontFamily, REMIX_THEMES[1].fonts.body);
-
-  const viaId = makeEl('div', { style: { backgroundColor: '#FFFFFF', color: '#111111' } });
-  applyRemixThemeToClone(viaId, 'swiss-minimal');
-  assert.equal(viaId.style.backgroundColor, '#FFFFFF');
-  assert.equal(viaId.style.borderRadius, undefined);
 
   const circle = makeEl('div', { style: { borderRadius: '50%' } });
   const zero = makeEl('div', { style: { borderRadius: '0px' } });

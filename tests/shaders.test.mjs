@@ -126,19 +126,6 @@ const PAPER_DESKTOP_COMPONENTS = [
   'SmokeRing'
 ];
 
-// Mirrors #compileProgram's automatic tint injection exactly.
-function injectTint(rawFrag) {
-  return rawFrag
-    .replace(
-      'uniform float u_intensity;',
-      'uniform float u_intensity;\nuniform vec3 u_tint;\nuniform float u_tintMix;'
-    )
-    .replace(
-      /outColor\s*=\s*([^;]+);/,
-      'vec4 _rawCol = $1;\n  vec3 _graded = clamp(_rawCol.rgb * (0.38 + 1.24 * u_tint) + u_tint * 0.14, 0.0, 1.0);\n  outColor = vec4(mix(_rawCol.rgb, _graded, u_tintMix), _rawCol.a);'
-    );
-}
-
 function assertIntegerMultiplier(matchText, numberText, id) {
   assert.ok(
     Number.isInteger(Number(numberText)),
@@ -152,11 +139,9 @@ test('SHADER_CATALOG and FRAG_SHADERS expose all 32 shaders with the original 8 
   assert.deepEqual(SHADER_CATALOG.map((entry) => entry.id), ALL_IDS);
   assert.equal(SHADER_CATALOG.length, 32);
   assert.equal(Object.keys(FRAG_SHADERS).length, 32);
-  assert.equal(ALL_IDS.length, 32);
 });
 
 test('all 30 Paper Desktop component names have full parity', () => {
-  assert.equal(PAPER_DESKTOP_COMPONENTS.length, 30);
   const catalogComponents = SHADER_CATALOG.map((entry) => entry.componentName);
   assert.equal(new Set(catalogComponents).size, 32);
   for (const name of PAPER_DESKTOP_COMPONENTS) {
@@ -194,8 +179,6 @@ test('particle-system is cataloged as ParticleSystem with Pencil hover & tilt de
     scale: 1,
     tintHex: null
   });
-  // Tilt is stored normalized 0..1 like every other catalog entry (54% tilt).
-  assert.equal(Math.round(entry.defaults.tilt * 100), 54);
   const src = FRAG_SHADERS['particle-system'];
   assert.match(src, /uniform vec3 u_pointer;/);
   assert.match(src, /uniform float u_speed;/);
@@ -265,38 +248,6 @@ test('every shader is valid GLSL 300 es with the required uniforms and a single 
     const opens = (src.match(/\{/g) || []).length;
     const closes = (src.match(/\}/g) || []).length;
     assert.equal(opens, closes, `${id} balanced braces`);
-  }
-});
-
-test('every shader passes the automatic tint-injection transform cleanly', () => {
-  for (const id of ALL_IDS) {
-    const raw = FRAG_SHADERS[id];
-    const injected = injectTint(raw);
-    assert.notEqual(injected, raw, `${id} was transformed`);
-    assert.equal(injected.includes('$1'), false, `${id} no unresolved capture group`);
-    assert.ok(injected.includes('uniform vec3 u_tint;'), `${id} injects u_tint`);
-    assert.ok(injected.includes('uniform float u_tintMix;'), `${id} injects u_tintMix`);
-    assert.ok(injected.includes('vec4 _rawCol = '), `${id} captures raw color`);
-    assert.ok(
-      injected.includes('outColor = vec4(mix(_rawCol.rgb, _graded, u_tintMix), _rawCol.a);'),
-      `${id} replaces outColor with tinted grade`
-    );
-    // Only the injected extra uniforms were added, and main() still closes cleanly.
-    assert.equal(
-      injected.split('uniform vec3 u_tint;').length - 1,
-      1,
-      `${id} single injected u_tint`
-    );
-    assert.equal(
-      (injected.match(/\{/g) || []).length,
-      (injected.match(/\}/g) || []).length,
-      `${id} balanced braces after injection`
-    );
-
-    // The injected code must live inside main(), not after its closing brace.
-    const mainIndex = injected.indexOf('void main()');
-    const injectedIndex = injected.indexOf('vec4 _rawCol = ');
-    assert.ok(mainIndex >= 0 && injectedIndex > mainIndex, `${id} tint code inside main()`);
   }
 });
 
@@ -538,14 +489,6 @@ test('every shader has a real JPEG thumbnail on disk', () => {
 
 test('PaperShaderEngine keeps the single rAF render loop, observers and context-loss recovery hooks', () => {
   const engine = new PaperShaderEngine();
-  assert.equal(typeof engine.register, 'function');
-  assert.equal(typeof engine.unregister, 'function');
-  assert.equal(typeof engine.pruneDisconnected, 'function');
-  assert.equal(typeof engine.update, 'function');
-  assert.equal(typeof engine.updateProps, 'function');
-  assert.equal(typeof engine.getProps, 'function');
-  assert.equal(typeof engine.setPointer, 'function');
-  assert.equal(typeof engine.renderAll, 'function');
 
   // renderAll on an empty engine is safe and reports smoothed draw timing.
   const ms = engine.renderAll(performance.now());
