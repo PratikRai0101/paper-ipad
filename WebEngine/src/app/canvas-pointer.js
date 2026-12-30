@@ -6,26 +6,48 @@
  */
 import { roundedOr } from '../codegen.js';
 
+/** @typedef {{ el: HTMLElement, corner: string, startX: number, startY: number, origW: number, origH: number, origL: number, origT: number, isPositioned: boolean, moved?: boolean }} ResizeState */
+/** @typedef {{ kind: string, sx: number, sy: number, wx: number, wy: number, parentAb: Element | null }} CreatingBox */
+
+/**
+ * @param {any} app
+ * @param {{ scheduleAutoSave: () => void }} options
+ * @returns {{ bindCanvasPointer: () => void }}
+ */
 export function createCanvasPointer(app, { scheduleAutoSave }) {
   const bindCanvasPointer = () => {
     let draggingPan = false;
+    /** @type {HTMLElement | null} */
     let dragArtboard = null;
+    /** @type {HTMLElement | null} */
     let pendingDragAb = null;
+    /** @type {HTMLElement | SVGElement | null} */
     let dragChild = null;
+    /** @type {HTMLElement | SVGElement | null} */
     let pendingDragChild = null;
     let dragMoved = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
     let holdDrillTimer = null;
+    /** @type {HTMLElement | null} */
     let scrubShader = null;
+    /** @type {{ angle: number, altitude: number } | null} */
     let scrubFrom = null;
     let scrubMoved = false;
+    /** @type {ResizeState | null} */
     let resizing = null;
+    /** @type {CreatingBox | null} */
     let creatingBox = null;
+    /** @type {{ sx: number, sy: number, pointerId: number } | null} */
     let marqueeStart = null;
     let forceDrilling = false;
     let startX = 0, startY = 0, origTx = 0, origTy = 0;
-    let lastTapEl = null, lastTapTs = 0, lastTapX = 0, lastTapY = 0;
+    /** @type {Element | null} */
+    let lastTapEl = null;
+    let lastTapTs = 0, lastTapX = 0, lastTapY = 0;
+    /** @type {HTMLElement | null} */
     let pendingEditText = null;
 
+    /** @param {HTMLElement} el */
     const startInlineTextEdit = (el) => {
       if (!el || el.dataset.inlineEditing === 'true') return;
       app.scene.snapshot();
@@ -36,9 +58,12 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
         const range = document.createRange();
         range.selectNodeContents(el);
         const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
       } catch {}
+      /** @param {KeyboardEvent} ev */
       const onKeyDown = (ev) => {
         if (ev.key === 'Escape') {
           ev.preventDefault();
@@ -56,7 +81,13 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
       el.addEventListener('keydown', onKeyDown);
     };
 
-    /** Double-tap recognizer shared by the sticky-child and normal hit branches. */
+    /**
+     * Double-tap recognizer shared by the sticky-child and normal hit branches.
+     * @param {Element | null} el
+     * @param {number} clientX
+     * @param {number} clientY
+     * @returns {boolean}
+     */
     const isDoubleTap = (el, clientX, clientY) => {
       if (!el) {
         lastTapEl = null;
@@ -74,9 +105,13 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
       return false;
     };
 
-    /** Stationary 460 ms press opens the Layer Stack picker for fingers or light Pencil touches. */
+    /**
+     * Stationary 460 ms press opens the Layer Stack picker for fingers or light Pencil touches.
+     * @param {number} x
+     * @param {number} y
+     */
     const armHoldDrill = (x, y) => {
-      clearTimeout(holdDrillTimer);
+      clearTimeout(/** @type {number} */ (holdDrillTimer));
       holdDrillTimer = setTimeout(() => {
         if (!app.tools.drillState.active && !dragArtboard && !dragChild && !resizing) {
           app._cancelPendingDrags();
@@ -86,7 +121,8 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
     };
 
     // Synchronous click handler for Edit button (guarantees iPadOS WebKit keyboard activation)
-    app.stageEl.addEventListener('click', (e) => {
+    app.stageEl.addEventListener('click', (/** @type {MouseEvent} */ e) => {
+      if (!(e.target instanceof Element)) return;
       const editBtn = e.target.closest('.sel-act-btn[data-sel-act="edit"]');
       if (editBtn && app.scene.selectedEl) {
         e.stopPropagation();
@@ -95,17 +131,18 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
     });
 
     // Desktop dblclick fallback (iPad touch/Pencil double-tap is handled directly in pointerdown/pointerup)
-    app.stageEl.addEventListener('dblclick', (e) => {
+    app.stageEl.addEventListener('dblclick', (/** @type {MouseEvent} */ e) => {
+      if (!(e.target instanceof Element)) return;
       const txt = e.target.closest('h1, h2, h3, p, span, strong, button');
       if (txt && app.tools.activeTool !== 'pen' && app.worldEl.contains(txt) && !txt.closest('.ab-label, .comment-pin')) {
         e.stopPropagation();
         app.scene.select(txt);
-        startInlineTextEdit(txt);
+        if (txt instanceof HTMLElement) startInlineTextEdit(txt);
       }
     });
 
     const resetPointerModes = () => {
-      clearTimeout(holdDrillTimer);
+      clearTimeout(/** @type {number} */ (holdDrillTimer));
       holdDrillTimer = null;
       draggingPan = false;
       dragArtboard = null;
@@ -138,7 +175,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
       }
     };
     app._cancelPendingDrags = () => {
-      clearTimeout(holdDrillTimer);
+      clearTimeout(/** @type {number} */ (holdDrillTimer));
       holdDrillTimer = null;
       pendingDragAb = null;
       pendingDragChild = null;
@@ -148,7 +185,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
     };
 
     // Globally clear any stuck hover X-Ray or tooltip whenever a tap/contact starts anywhere in the app
-    document.addEventListener('pointerdown', (e) => {
+    document.addEventListener('pointerdown', (/** @type {PointerEvent} */ e) => {
       document.getElementById('pencilTooltip')?.classList.remove('visible');
       if (app.tools.hoverState.active) {
         app.tools.hoverState.active = false;
@@ -161,7 +198,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
       }
     }, true);
 
-    app.stageEl.addEventListener('pointerdown', (e) => {
+    app.stageEl.addEventListener('pointerdown', (/** @type {PointerEvent} */ e) => {
       // Multi-touch (2-finger pan/pinch) immediately cancels any single-pointer drag or marquee!
       if (!e.isPrimary) {
         if (app.tools.isDrawing) app.tools.endStroke();
@@ -169,8 +206,10 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
         resetPointerModes();
         return;
       }
-      if (e.target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .mcp-trace-card, .add-token-popover, .radial-palette, .radial-backdrop, .radial-editor, .drill-popover, .drill-backdrop, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
-      if (e.target.closest('[data-inline-editing="true"]')) return;
+      if (!(e.target instanceof Element)) return;
+      const target = e.target;
+      if (target.closest('.thumb-rail, .desktop-sim-bar, .code-drawer, .agent-prompt-bar, .mcp-callout-card, .mcp-trace-card, .add-token-popover, .radial-palette, .radial-backdrop, .radial-editor, .drill-popover, .drill-backdrop, .canvas-top-pills, .comment-pin, .feedback-popover, .export-popover, .onboarding-backdrop, .multi-select-bar')) return;
+      if (target.closest('[data-inline-editing="true"]')) return;
       resetPointerModes();
       app.tools.hideRadial();
       document.getElementById('feedbackPopover')?.classList.add('hidden');
@@ -178,8 +217,9 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
       app.tools.closeDrillModal();
 
       // 0. Floating Selection Action Bar (Move Grip / Edit / Up / Down / Dup / Delete)
-      const selAct = e.target.closest('.sel-act-btn[data-sel-act]');
+      const selAct = target.closest('.sel-act-btn[data-sel-act]');
       if (selAct) {
+        if (!(selAct instanceof HTMLElement)) return;
         e.stopPropagation();
         const act = selAct.dataset.selAct;
         if (act === 'move' && app.scene.selectedEl && !app.scene.selectedEl.classList.contains('paper-artboard')) {
@@ -206,13 +246,16 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
       }
 
       // 1. Corner Resize Handle Drag
-      const handleEl = e.target.closest('.sel-handle[data-handle]');
+      const handleEl = target.closest('.sel-handle[data-handle]');
       if (handleEl && app.scene.selectedEl) {
+        if (!(handleEl instanceof HTMLElement)) return;
+        const corner = handleEl.dataset.handle;
+        if (!corner) return;
         e.stopPropagation();
         const sel = app.scene.selectedEl;
         resizing = {
           el: sel,
-          corner: handleEl.dataset.handle,
+          corner,
           startX: e.clientX,
           startY: e.clientY,
           origW: sel.offsetWidth, // Not the bounding box, which is bigger once a layer is rotated
@@ -230,7 +273,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
 
       // 2. Artboard & Frame Drag-to-Create
       if (app.tools.activeTool === 'artboard' || app.tools.activeTool === 'frame') {
-        const parentAb = app.tools.activeTool === 'frame' ? e.target.closest('.paper-artboard') : null;
+        const parentAb = app.tools.activeTool === 'frame' ? target.closest('.paper-artboard') : null;
         creatingBox = {
           kind: app.tools.activeTool,
           sx: e.clientX - sr.left,
@@ -245,7 +288,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
 
       // 3. Text Creation Tool (Tap -> Place & Focus Inline Editor)
       if (app.tools.activeTool === 'text') {
-        const created = app.scene.createTextAt(wx, wy, e.target);
+        const created = app.scene.createTextAt(wx, wy, target);
         app.tools.emitAudio('commit');
         app.tools.setTool('select');
         startInlineTextEdit(created);
@@ -254,7 +297,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
 
       // 4. Comment Pin Creation Tool (delegated click/edit/history + "Apply with MCP")
       if (app.tools.activeTool === 'comment') {
-        const hitTarget = e.target.closest('[data-node-id]') || app.scene.selectedEl || app.worldEl.querySelector('.paper-artboard');
+        const hitTarget = target.closest('[data-node-id]') || app.scene.selectedEl || app.worldEl.querySelector('.paper-artboard');
         app.scene.addCommentPin(wx, wy, hitTarget);
         app.tools.emitAudio('snap');
         app.tools.setTool('select');
@@ -273,8 +316,8 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
       }
 
       if (app.tools.activeTool === 'shader') {
-        const sh = e.target.closest('[data-shader]');
-        if (sh) {
+        const sh = target.closest('[data-shader]');
+        if (sh instanceof HTMLElement) {
           app.scene.select(sh);
           scrubShader = sh;
           scrubMoved = false;
@@ -317,16 +360,16 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
         }
       }
 
-      const hit = e.target.closest('[data-node-id]');
-      if (hit && app.worldEl.contains(hit)) {
+      const hit = target.closest('[data-node-id]');
+      if ((hit instanceof HTMLElement || hit instanceof SVGElement) && app.worldEl.contains(hit)) {
         // Clicking any single layer immediately clears multi-select!
         if (app.tools.multiSelected.length) {
           app.tools.multiSelected = [];
           document.getElementById('multiSelectBar')?.classList.add('hidden');
         }
         // Detect double-tap on text layers (works reliably with finger AND Apple Pencil on iPadOS WKWebView!)
-        const txt = e.target.closest('h1, h2, h3, p, span, strong, button');
-        const textEl = txt && app.worldEl.contains(txt) && !txt.closest('.ab-label, .comment-pin') ? txt : null;
+        const txt = target.closest('h1, h2, h3, p, span, strong, button');
+        const textEl = txt instanceof HTMLElement && app.worldEl.contains(txt) && !txt.closest('.ab-label, .comment-pin') ? txt : null;
         if (textEl && isDoubleTap(textEl, e.clientX, e.clientY)) {
           app.scene.select(textEl);
           pendingEditText = textEl;
@@ -344,16 +387,16 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
           app.tools.handleForceDrill(e.clientX, e.clientY, mapped, 'began');
           return;
         }
-        if (parentAb) {
+        if (parentAb instanceof HTMLElement) {
           startX = e.clientX; startY = e.clientY;
           dragMoved = false;
           // Stationary press-and-hold (460ms) fallback opens the Layer Stack picker for fingers or light Pencil touches
           armHoldDrill(e.clientX, e.clientY);
           // 1. Artboard title or Artboard background -> drag the whole Artboard immediately (after 5px if pen so Force-to-Drill still works!)
-          if (e.target.classList.contains('ab-label') || hit.classList.contains('paper-artboard')) {
+          if (target.classList.contains('ab-label') || hit.classList.contains('paper-artboard')) {
             origTx = parseFloat(parentAb.style.left) || 0;
             origTy = parseFloat(parentAb.style.top) || 0;
-            if (e.pointerType === 'pen' && !e.target.classList.contains('ab-label')) {
+            if (e.pointerType === 'pen' && !target.classList.contains('ab-label')) {
               pendingDragAb = parentAb;
             } else {
               dragArtboard = parentAb;
@@ -387,7 +430,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
     });
 
     app.stageEl.addEventListener('pointerleave', () => app.tools.updateParticlePointer());
-    app.stageEl.addEventListener('pointermove', (e) => {
+    app.stageEl.addEventListener('pointermove', (/** @type {PointerEvent} */ e) => {
       if (app.tools.activeTool === 'pen' && e.isPrimary) app.tools.penMove(e.clientX, e.clientY);
       // Hover goes through handleHover. This is a finger or Pencil on the glass, or a trackpad on the iPad.
       if (app.isNativeHost || e.pointerType !== 'mouse') app.tools.updateParticlePointer(e.clientX, e.clientY, e.target);
@@ -454,7 +497,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
 
       // Cancel stationary hold-to-drill timer once pointer moves >8px
       if (holdDrillTimer && Math.hypot(e.clientX - startX, e.clientY - startY) > 8) {
-        clearTimeout(holdDrillTimer);
+        clearTimeout(/** @type {number} */ (holdDrillTimer));
         holdDrillTimer = null;
       }
 
@@ -502,6 +545,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
             altitude: 90 - (roundedOr(scrubShader.dataset.shaderTilt, 58) / 100) * 80
           };
         }
+        if (!scrubFrom) return;
         const deg = scrubFrom.angle + dx * 0.9;
         const alt = Math.max(15, Math.min(88, scrubFrom.altitude - dy * 0.35));
         app.tools.applyTiltAzimuthScrub(scrubShader, deg, alt);
@@ -612,8 +656,8 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
       }
     });
 
-    window.addEventListener('pointerup', (e) => {
-      clearTimeout(holdDrillTimer);
+    window.addEventListener('pointerup', (/** @type {PointerEvent} */ e) => {
+      clearTimeout(/** @type {number} */ (holdDrillTimer));
       holdDrillTimer = null;
       app.tools.penUp();
       if (e.pointerType !== 'mouse') app.tools.updateParticlePointer();
@@ -659,7 +703,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
         const count = app.tools.multiSelected.length;
         const bar = document.getElementById('multiSelectBar');
         if (count >= 2 && bar) {
-          document.getElementById('msCountLbl').textContent = `${count} selected`;
+          /** @type {HTMLElement} */ (document.getElementById('msCountLbl')).textContent = `${count} selected`;
           bar.classList.remove('hidden');
           app.tools.emitAudio('snap');
         } else if (count === 1) {
@@ -701,7 +745,7 @@ export function createCanvasPointer(app, { scheduleAutoSave }) {
     });
 
     // Smooth Trackpad Pinch & Pan
-    app.stageEl.addEventListener('wheel', (e) => {
+    app.stageEl.addEventListener('wheel', (/** @type {WheelEvent} */ e) => {
       e.preventDefault();
       if (e.ctrlKey || e.metaKey) {
         const factor = Math.exp(-e.deltaY * 0.004);

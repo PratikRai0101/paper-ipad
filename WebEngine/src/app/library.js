@@ -18,17 +18,40 @@ import { FILTER_PRESETS } from '../filters.js';
 import { fillLayers } from '../fills.js';
 import { FILTER_SLIDERS, kitComponent } from './shared.js';
 
+/**
+ * @typedef {{ cssVar: string, name: string, value: string, type: string, group: string, aliasOf?: string }} DesignToken
+ * @typedef {{ id: string, name: string, category: string, desc: string, jsx: string }} KitComponent
+ * @typedef {{ id: string, label: string, el: Element, depth: number, isComponent: boolean, isSlot: boolean, isArtboard: boolean, isShader: boolean, isFlexRow: boolean, isFlexCol: boolean, isText: boolean }} LayerTreeItem
+ * @typedef {{ id: string, name: string, props?: Record<string, unknown>, slots: unknown[] }} ComponentSummary
+ */
+
+/**
+ * @param {any} app
+ * @returns {{
+ *   setLeftTab: (tab: string) => void,
+ *   renderLayersTree: () => void,
+ *   renderThemeTokens: () => void,
+ *   tokenHex: (cssVar: string) => string | null,
+ *   renderComponentsList: () => void,
+ *   createComponent: () => void,
+ *   insertInstance: (componentId: string, kit?: KitComponent | null) => void,
+ *   insertIcon: (iconId: string) => void,
+ *   bindLibrary: () => void,
+ *   remixSelection: () => void
+ * }}
+ */
 export function createLibrary(app) {
+  /** @param {string} tab */
   const setLeftTab = (tab) => {
     /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#leftTabs button')).forEach((b) => b.classList.toggle('active', b.dataset.ltab === tab));
-    document.getElementById('paneDesign').classList.toggle('active', tab === 'design');
-    document.getElementById('paneComponents').classList.toggle('active', tab === 'components');
-    document.getElementById('paneTheme').classList.toggle('active', tab === 'theme');
+    /** @type {HTMLElement} */ (document.getElementById('paneDesign')).classList.toggle('active', tab === 'design');
+    /** @type {HTMLElement} */ (document.getElementById('paneComponents')).classList.toggle('active', tab === 'components');
+    /** @type {HTMLElement} */ (document.getElementById('paneTheme')).classList.toggle('active', tab === 'theme');
   };
 
   const renderLayersTree = () => {
-    const container = document.getElementById('layersTree');
-    const items = app.scene.getNodeTree();
+    const container = /** @type {HTMLElement} */ (document.getElementById('layersTree'));
+    const items = /** @type {LayerTreeItem[]} */ (app.scene.getNodeTree());
     container.innerHTML = items.map((item) => {
       const isSel = item.el === app.scene.selectedEl;
       const cls = [
@@ -65,7 +88,11 @@ export function createLibrary(app) {
     });
   };
 
-  /** What a color token looks like on screen, as #RRGGBB. Null when its value isn't a color, for example when it uses a missing token. */
+  /**
+   * What a color token looks like on screen, as #RRGGBB. Null when its value isn't a color, for example when it uses a missing token.
+   * @param {string} cssVar
+   * @returns {string | null}
+   */
   const tokenHex = (cssVar) => {
     const probe = document.createElement('i');
     probe.style.cssText = `display:none;color:rgba(1, 2, 3, 0);color:var(${cssVar}, rgba(1, 2, 3, 0))`;
@@ -82,13 +109,16 @@ export function createLibrary(app) {
   };
 
   const renderThemeTokens = () => {
-    const wrap = document.getElementById('tokenGroups');
+    const wrap = /** @type {HTMLElement} */ (document.getElementById('tokenGroups'));
+    const tokens = /** @type {DesignToken[]} */ (app.scene.tokens);
+    /** @type {Map<string, DesignToken[]>} */
     const groups = new Map();
-    for (const t of app.scene.tokens) {
-      if (!groups.has(t.group)) groups.set(t.group, []);
-      groups.get(t.group).push(t);
+    for (const t of tokens) {
+      const group = groups.get(t.group);
+      if (group) group.push(t);
+      else groups.set(t.group, [t]);
     }
-    document.getElementById('tokenCountLbl').textContent = `${app.scene.tokens.length} tokens`;
+    /** @type {HTMLElement} */ (document.getElementById('tokenCountLbl')).textContent = `${tokens.length} tokens`;
     wrap.innerHTML = [...groups.entries()].map(([gName, list]) => `
       <div>
         <div class="tok-group-title">${escapeHtml(gName)}</div>
@@ -106,8 +136,8 @@ export function createLibrary(app) {
     `).join('');
 
     // Color Token Picker Dropdown in Right Inspector Fill section
-    const drop = document.getElementById('colorTokenDropdown');
-    const colorToks = app.scene.tokens.filter((t) => t.type === 'color');
+    const drop = /** @type {HTMLElement} */ (document.getElementById('colorTokenDropdown'));
+    const colorToks = tokens.filter((t) => t.type === 'color');
     drop.innerHTML = colorToks.map((t) => `
       <button class="td-item" data-apply-token="${escapeHtml(t.cssVar)}">
         <span class="td-sw" style="background:var(${escapeHtml(t.cssVar)})"></span>
@@ -130,18 +160,19 @@ export function createLibrary(app) {
 
   /** Components made in this project, listed above the ones that come with the app */
   const renderComponentsList = () => {
-    const list = app.document.listComponents();
+    const list = /** @type {ComponentSummary[]} */ (app.document.listComponents());
     const key = JSON.stringify(list.map((c) => [c.id, c.name, Object.keys(c.props || {}).length, c.slots.length]));
     if (key === app._shownComponents) return;
     app._shownComponents = key;
+    /** @param {number} n @param {string} word */
     const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    document.getElementById('userCompList').innerHTML = list.map((c) => `
+    /** @type {HTMLElement} */ (document.getElementById('userCompList')).innerHTML = list.map((c) => `
       <button class="comp-item" data-insert-user-comp="${escapeHtml(c.id)}" title="Insert an instance">
         <span class="comp-thumb comp-thumb-user">◇</span>
         <span class="comp-item-meta"><strong>${escapeHtml(c.name)}</strong><small>${count(Object.keys(c.props || {}).length, 'prop')} · ${count(c.slots.length, 'slot')}</small></span>
       </button>
     `).join('');
-    document.getElementById('compCountLbl').textContent = `${document.querySelectorAll('#compList .comp-item').length} components`;
+    /** @type {HTMLElement} */ (document.getElementById('compCountLbl')).textContent = `${document.querySelectorAll('#compList .comp-item').length} components`;
   };
 
   const createComponent = () => {
@@ -157,12 +188,15 @@ export function createLibrary(app) {
       app.showToast(`Created component "${instance.dataset.label}"`);
     } catch (err) {
       app.scene.revertTo(step);
-      app.showToast(`Can't make a component from this: ${err.message}`);
+      app.showToast(`Can't make a component from this: ${err instanceof Error ? err.message : String(err)}`);
     }
     return undefined;
   };
 
-  /** Artboards stack their layers and ignore them when working out a width. Kit components are made to sit in a row and hug or fill. */
+  /**
+   * Artboards stack their layers and ignore them when working out a width. Kit components are made to sit in a row and hug or fill.
+   * @param {HTMLElement} el
+   */
   const sizeKitInstance = (el) => {
     const { style } = el;
     if (/flex/.test(style.display)) style.flexDirection ||= 'row';
@@ -176,6 +210,10 @@ export function createLibrary(app) {
     style.width = !fills && Math.abs(hugged - natural) <= 1 ? '' : `${fills ? Math.min(320, Math.max(240, natural)) : natural}px`;
   };
 
+  /**
+   * @param {string} componentId
+   * @param {KitComponent | null} [kit]
+   */
   const insertInstance = (componentId, kit = null) => {
     const step = app.scene.makeStep();
     try {
@@ -193,13 +231,13 @@ export function createLibrary(app) {
       app.scene.select(el);
     } catch (err) {
       app.scene.revertTo(step);
-      app.showToast(err.message);
+      app.showToast(err instanceof Error ? err.message : String(err));
     }
   };
 
   /** The kit list shows each component as it really draws, scaled down. Built the first time it is opened. */
   const renderUiKit = () => {
-    const grid = document.getElementById('uiKitGrid');
+    const grid = /** @type {HTMLElement} */ (document.getElementById('uiKitGrid'));
     if (grid.children.length) return;
     const doc = new PaperDocument();
     grid.innerHTML = UI_KIT_COMPONENTS.map((c) => `
@@ -209,7 +247,8 @@ export function createLibrary(app) {
       </button>`).join('');
     UI_KIT_COMPONENTS.forEach((kit, i) => {
       const box = grid.children[i].firstElementChild;
-      const el = drawInstance(app.scene, doc, doc.upsertComponent(kitComponent(kit)), {});
+      if (!(box instanceof HTMLElement)) return;
+      const el = /** @type {HTMLElement} */ (drawInstance(app.scene, doc, doc.upsertComponent(kitComponent(kit)), {}));
       // Only a picture: without ids, nothing can mistake it for a layer
       for (const node of [el, ...el.querySelectorAll('*')]) for (const { name } of [...node.attributes]) if (name.startsWith('data-')) node.removeAttribute(name);
       box.append(el);
@@ -220,8 +259,10 @@ export function createLibrary(app) {
     });
   };
 
+  /** @param {string} iconId */
   const insertIcon = (iconId) => {
     const icon = ICON_PACK.find((i) => i.id === iconId);
+    if (!icon) return;
     let host = app.scene.selectedEl;
     // A component instance is drawn from its component, so new layers go next to it instead of inside
     while (host && host !== app.worldEl && (host.closest(INSTANCE) || host.closest('svg') || !/^(ARTICLE|DIV|SECTION|MAIN|HEADER|FOOTER|NAV|ASIDE|FORM|LI|UL|OL)$/.test(host.tagName) || host.dataset.shader)) host = host.parentElement;
@@ -253,6 +294,7 @@ export function createLibrary(app) {
     }
     const GAP = 60;
     const board = source.closest('.paper-artboard') || source;
+    /** @param {HTMLElement} el */
     const box = (el) => ({ x: parseFloat(el.style.left) || 0, y: parseFloat(el.style.top) || 0, w: el.offsetWidth, h: el.offsetHeight });
     const from = box(board);
     const [w, h] = [source.offsetWidth, source.offsetHeight];
@@ -263,8 +305,8 @@ export function createLibrary(app) {
     for (const b of others) if (b.x < left + row + GAP && b.x + b.w > left - GAP) left = b.x + b.w + GAP;
 
     // See-through frames take the color behind them along, or a dark theme's light text would land on nothing
-    let behind = source;
-    while (behind !== board && !cssColor(getComputedStyle(behind).backgroundColor)) behind = behind.parentElement;
+    let behind = /** @type {HTMLElement} */ (source);
+    while (behind !== board && !cssColor(getComputedStyle(behind).backgroundColor)) behind = /** @type {HTMLElement} */ (behind.parentElement);
     const themes = pickRemixThemes(3, app._remixSeed);
     app._remixSeed += 1;
     const step = app.scene.makeStep();
@@ -294,18 +336,20 @@ export function createLibrary(app) {
       app.showToast(`Remixed as ${themes.map((t) => t.label).join(', ')}`);
     } catch (err) {
       app.scene.revertTo(step);
-      app.showToast(`Can't remix this: ${err.message}`);
+      app.showToast(`Can't remix this: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
   /** Binds the Components/UI Kit/Icons tabs, token controls and filter slider scaffolding. */
   const bindLibrary = () => {
-    const byId = (id) => document.getElementById(id);
-    const chip = (attr, value, label, active) => `<button class="pill${active ? ' active' : ''}" ${attr}="${escapeHtml(value)}">${escapeHtml(label)}</button>`;
+    /** @param {string} id @returns {HTMLElement} */
+    const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
+    /** @param {string} attr @param {string} value @param {string} label @param {boolean} [active] */
+    const chip = (attr, value, label, active = false) => `<button class="pill${active ? ' active' : ''}" ${attr}="${escapeHtml(value)}">${escapeHtml(label)}</button>`;
     byId('compLibraryTabs').addEventListener('click', (e) => {
       const tab = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-lib]'))?.dataset.lib;
       if (!tab) return;
-      byId('compLibraryTabs').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.lib === tab));
+      /** @type {NodeListOf<HTMLElement>} */ (byId('compLibraryTabs').querySelectorAll('button')).forEach((b) => b.classList.toggle('active', b.dataset.lib === tab));
       byId('compList').classList.toggle('hidden', tab !== 'local');
       byId('uiKitGrid').classList.toggle('hidden', tab !== 'kit');
       byId('iconPackPanel').classList.toggle('hidden', tab !== 'icons');
@@ -317,7 +361,7 @@ export function createLibrary(app) {
       if (kit) insertInstance(kit.name, kit);
     });
 
-    const categories = [...new Set(ICON_PACK.map((icon) => icon.category))];
+    const categories = [...new Set(ICON_PACK.map((icon) => /** @type {string} */ (icon.category)))];
     let category = '';
     const renderIcons = () => {
       const icons = searchIcons(/** @type {HTMLInputElement} */ (byId('inpIconSearch')).value, category);
@@ -329,7 +373,9 @@ export function createLibrary(app) {
     byId('iconCategories').addEventListener('click', (e) => {
       const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-icon-cat]'));
       if (!b) return;
-      category = b.dataset.iconCat;
+      const nextCategory = b.dataset.iconCat;
+      if (nextCategory === undefined) return;
+      category = nextCategory;
       renderIcons();
     });
     byId('iconGrid').addEventListener('click', (e) => {
@@ -342,16 +388,21 @@ export function createLibrary(app) {
       <label class="adj-row"><span class="prop-lbl">${label}</span><input type="range" class="p-slider" id="${id}" min="${min}" max="${max}" step="1" /><span class="unit" id="${id}Lbl"></span></label>`).join('');
 
     // Theme token controls (live preview while color picker open; delete/ramp/rename/change)
-    const tokenGroups = document.getElementById('tokenGroups');
+    const tokenGroups = byId('tokenGroups');
     tokenGroups.addEventListener('input', (e) => {
       // Live preview while the color picker is open. Re-rendering the rows here would close it.
-      const target = /** @type {HTMLInputElement} */ (e.target);
-      if (target.type === 'color') document.documentElement.style.setProperty(target.dataset.tokEdit, target.value);
+      if (!(e.target instanceof HTMLInputElement)) return;
+      const target = e.target;
+      const cssVar = target.dataset.tokEdit;
+      if (target.type === 'color' && cssVar) document.documentElement.style.setProperty(cssVar, target.value);
     });
     tokenGroups.addEventListener('click', (e) => {
+      const tokens = /** @type {DesignToken[]} */ (app.scene.tokens);
       const ramp = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-tok-ramp]'))?.dataset.tokRamp;
       if (ramp) {
-        const { name } = app.scene.tokens.find((t) => t.cssVar === ramp);
+        const found = tokens.find((t) => t.cssVar === ramp);
+        if (!found) return;
+        const { name } = found;
         const hex = tokenHex(ramp);
         const added = hex ? app.scene.addTokenRamp(ramp, hex) : 0;
         renderThemeTokens();
@@ -359,16 +410,17 @@ export function createLibrary(app) {
         return;
       }
       const cssVar = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-tok-del]'))?.dataset.tokDel;
-      const token = app.scene.tokens.find((t) => t.cssVar === cssVar);
+      const token = tokens.find((t) => t.cssVar === cssVar);
       if (!token) return;
       app.scene.snapshot();
-      app.agent.replaceTokens(app.scene.tokens.filter((t) => t !== token)
+      app.agent.replaceTokens(tokens.filter((t) => t !== token)
         .map(({ aliasOf, ...t }) => (aliasOf && aliasOf !== token.name ? { ...t, aliasOf } : t)));
       app.onSceneMutated();
       app.showToast(`Deleted "${token.name}". Layers that used it keep their look`);
     });
     tokenGroups.addEventListener('change', (e) => {
-      const target = /** @type {HTMLInputElement} */ (e.target);
+      if (!(e.target instanceof HTMLInputElement)) return;
+      const target = e.target;
       const { tokRename } = target.dataset;
       if (tokRename) {
         if (!app.scene.renameToken(tokRename, target.value)) app.showToast(target.value.trim() ? `"${target.value.trim()}" is already taken` : 'A token needs a name');
@@ -382,8 +434,8 @@ export function createLibrary(app) {
     });
 
     // Add Token Popover
-    const tokPop = document.getElementById('addTokenPopover');
-    document.getElementById('btnAddTokenMenu').addEventListener('click', () => {
+    const tokPop = byId('addTokenPopover');
+    byId('btnAddTokenMenu').addEventListener('click', () => {
       tokPop.classList.toggle('hidden');
       app.syncNativeExclusions();
     });

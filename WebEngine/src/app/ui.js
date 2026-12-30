@@ -9,7 +9,25 @@
 import { renderMcpSnippet, parseHex, THEME_PAGE_HEX } from './shared.js';
 
 /** @typedef {Window & { webkit?: { messageHandlers?: { paperNative?: { postMessage(message: any): void } } } }} WebkitWindow */
+/**
+ * @typedef {Object} UIHooks
+ * @property {(fn: () => void) => void} afterTitleCommitted
+ * @property {() => void} goHome
+ * @property {() => void} showEditor
+ * @property {() => void} createNewFile
+ * @property {(name: string) => void} setDocTitle
+ * @property {(name: string) => void} requestRename
+ * @property {() => void} scheduleAutoSave
+ * @property {() => void} showPageColor
+ * @property {any} library
+ * @property {any} inspector
+ */
 
+/**
+ * @param {any} app
+ * @param {UIHooks} hooks
+ * @returns {{ bindUI: () => void }}
+ */
 export function createUI(app, hooks) {
   const {
     afterTitleCommitted, goHome, showEditor, createNewFile, setDocTitle,
@@ -17,7 +35,7 @@ export function createUI(app, hooks) {
   } = hooks;
 
   const bindUI = () => {
-    document.getElementById('btnGoHome').addEventListener('click', () => afterTitleCommitted(() => goHome()));
+    /** @type {HTMLElement} */ (document.getElementById('btnGoHome')).addEventListener('click', () => afterTitleCommitted(() => goHome()));
 
     // Rename project in-place on disk (reverts on collision/invalid name)
     const docNameEl = document.getElementById('docName');
@@ -51,23 +69,23 @@ export function createUI(app, hooks) {
 
     // Focus Mode (Collapse / Restore Sidebars)
     const toggleFocus = () => {
-      const ed = document.getElementById('paperEditor');
+      const ed = /** @type {HTMLElement} */ (document.getElementById('paperEditor'));
       const isFocus = ed.classList.toggle('focus-mode');
-      document.getElementById('btnRestorePanels').classList.toggle('hidden', !isFocus);
+      /** @type {HTMLElement} */ (document.getElementById('btnRestorePanels')).classList.toggle('hidden', !isFocus);
       /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'panelsChanged', hidden: isFocus });
       setTimeout(() => app.tools.renderOverlay(), 190);
     };
-    document.getElementById('btnCollapsePanels').addEventListener('click', toggleFocus);
-    document.getElementById('btnRestorePanels').addEventListener('click', toggleFocus);
+    /** @type {HTMLElement} */ (document.getElementById('btnCollapsePanels')).addEventListener('click', toggleFocus);
+    /** @type {HTMLElement} */ (document.getElementById('btnRestorePanels')).addEventListener('click', toggleFocus);
 
     // Pages Switcher (Page 1 <-> Shader Kit gallery + Add Blank Page)
-    document.getElementById('pagesList').addEventListener('click', (e) => {
+    /** @type {HTMLElement} */ (document.getElementById('pagesList')).addEventListener('click', (e) => {
       const row = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('.page-row[data-page]'));
       if (row) app.switchPage(row.dataset.page);
     });
-    document.getElementById('btnAddPage').addEventListener('click', () => {
+    /** @type {HTMLElement} */ (document.getElementById('btnAddPage')).addEventListener('click', () => {
       const doc = app.document;
-      const number = doc.pages.filter((p) => !p.divider).length + 1;
+      const number = /** @type {Array<{ divider?: boolean }>} */ (doc.pages).filter((p) => !p.divider).length + 1;
       let n = number;
       while (n === 2 || doc.getPage(`page${n}`)) n += 1; // An unopened page2 is the Shader Kit
       doc.createPage({ id: `page${n}`, title: `Page ${number}` });
@@ -76,6 +94,7 @@ export function createUI(app, hooks) {
     });
 
     // Editable Page Background Color (Unselected State)
+    /** @param {string} hexStr */
     const setPageCanvasColor = (hexStr) => {
       const clean = parseHex(hexStr);
       if (clean?.length === 7) {
@@ -86,57 +105,63 @@ export function createUI(app, hooks) {
       }
       showPageColor();
     };
-    document.getElementById('inpPageBgColor').addEventListener('input', (e) => setPageCanvasColor(/** @type {HTMLInputElement} */ (e.target).value));
-    document.getElementById('inpPageBgHex').addEventListener('change', (e) => setPageCanvasColor(/** @type {HTMLInputElement} */ (e.target).value));
+    /** @type {HTMLElement} */ (document.getElementById('inpPageBgColor')).addEventListener('input', (e) => {
+      if (e.target instanceof HTMLInputElement) setPageCanvasColor(e.target.value);
+    });
+    /** @type {HTMLElement} */ (document.getElementById('inpPageBgHex')).addEventListener('change', (e) => {
+      if (e.target instanceof HTMLInputElement) setPageCanvasColor(e.target.value);
+    });
 
     // Left Tabs
-    document.getElementById('leftTabs').addEventListener('click', (e) => {
+    /** @type {HTMLElement} */ (document.getElementById('leftTabs')).addEventListener('click', (e) => {
       const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button[data-ltab]'));
       if (b) app.setLeftTab(b.dataset.ltab);
     });
 
     // Components Insert
-    document.getElementById('compList').addEventListener('click', (e) => {
+    /** @type {HTMLElement} */ (document.getElementById('compList')).addEventListener('click', (e) => {
       const target = /** @type {Element} */ (e.target);
       const b = /** @type {HTMLElement | null} */ (target.closest('[data-insert-comp]'));
       if (b) app.scene.insertComponent(b.dataset.insertComp);
       const own = /** @type {HTMLElement | null} */ (target.closest('[data-insert-user-comp]'));
       if (own) library.insertInstance(own.dataset.insertUserComp);
     });
-    document.getElementById('btnCreateComponent').addEventListener('click', () => library.createComponent());
-    document.getElementById('btnResetOverrides').addEventListener('click', () => {
-      inspector.redrawSelected((instance) => app.agent.resetInstance(instance));
+    /** @type {HTMLElement} */ (document.getElementById('btnCreateComponent')).addEventListener('click', () => library.createComponent());
+    /** @type {HTMLElement} */ (document.getElementById('btnResetOverrides')).addEventListener('click', () => {
+      inspector.redrawSelected((/** @type {Element} */ instance) => app.agent.resetInstance(instance));
       app.showToast('Overrides reset');
     });
-    document.getElementById('instanceProps').addEventListener('change', (e) => {
-      const target = /** @type {HTMLInputElement} */ (e.target);
+    /** @type {HTMLElement} */ (document.getElementById('instanceProps')).addEventListener('change', (e) => {
+      if (!(e.target instanceof HTMLInputElement)) return;
+      const target = e.target;
       const { instProp } = target.dataset;
       if (!instProp) return;
       const v = target.type === 'checkbox' ? target.checked : target.type === 'number' ? Number(target.value) || 0 : target.value;
-      inspector.redrawSelected((instance) => app.agent.setProps(instance, { [instProp]: v }));
+      inspector.redrawSelected((/** @type {Element} */ instance) => app.agent.setProps(instance, { [instProp]: v }));
     });
 
     // Vertical Tool Rail
-    document.getElementById('toolRail').addEventListener('click', (e) => {
+    /** @type {HTMLElement} */ (document.getElementById('toolRail')).addEventListener('click', (e) => {
       const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-tool]'));
       if (b) app.tools.setTool(b.dataset.tool);
     });
-    document.getElementById('btnRailCode').addEventListener('click', () => {
-      document.getElementById('codeDrawer').classList.toggle('hidden');
+    /** @type {HTMLElement} */ (document.getElementById('btnRailCode')).addEventListener('click', () => {
+      /** @type {HTMLElement} */ (document.getElementById('codeDrawer')).classList.toggle('hidden');
       app.renderCodeDrawer();
       app.syncNativeExclusions();
     });
 
     // Native Photo Picker (iPadOS PHPickerViewController) + Web File Input Fallback
-    document.getElementById('btnRailImage').addEventListener('click', () => {
+    /** @type {HTMLElement} */ (document.getElementById('btnRailImage')).addEventListener('click', () => {
       if (app.isNativeHost) {
-        /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'pickPhoto' });
+        /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'pickPhoto' });
       } else {
-        document.getElementById('webPhotoInput').click();
+        /** @type {HTMLElement} */ (document.getElementById('webPhotoInput')).click();
       }
     });
-    document.getElementById('webPhotoInput').addEventListener('change', (e) => {
-      const target = /** @type {HTMLInputElement} */ (e.target);
+    /** @type {HTMLElement} */ (document.getElementById('webPhotoInput')).addEventListener('change', (e) => {
+      if (!(e.target instanceof HTMLInputElement)) return;
+      const target = e.target;
       const file = target.files?.[0];
       if (!file) return;
       const reader = new FileReader();
@@ -148,45 +173,45 @@ export function createUI(app, hooks) {
     });
 
     // Paste HTML / SVG / Text from iPadOS UIPasteboard or Browser Clipboard
-    document.getElementById('btnRailPaste').addEventListener('click', async () => {
+    /** @type {HTMLElement} */ (document.getElementById('btnRailPaste')).addEventListener('click', async () => {
       if (app.isNativeHost) {
-        /** @type {WebkitWindow} */ (window).webkit.messageHandlers.paperNative.postMessage({ type: 'pasteClipboard' });
+        /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({ type: 'pasteClipboard' });
       } else {
         try {
           const txt = await navigator.clipboard.readText();
           if (txt) app.scene.pasteClipboardText(txt);
         } catch (err) {
-          app.showToast(`Could not paste from clipboard: ${err.message}`);
+          app.showToast(`Could not paste from clipboard: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
     });
 
     // Universal Single-Protocol MCP Connect Card (1 URL -> Claude Code, T3 Code, Codex, OpenCode, Pi, Cursor, Any MCP)
     const toggleMcpCard = () => {
-      document.getElementById('mcpCalloutCard').classList.toggle('hidden');
+      /** @type {HTMLElement} */ (document.getElementById('mcpCalloutCard')).classList.toggle('hidden');
       renderMcpSnippet(app);
       app.syncNativeExclusions();
     };
-    document.getElementById('btnOpenMcpModal').addEventListener('click', toggleMcpCard);
-    document.getElementById('btnInspConnectAgent').addEventListener('click', toggleMcpCard);
-    document.getElementById('btnHomeMcp').addEventListener('click', () => {
+    /** @type {HTMLElement} */ (document.getElementById('btnOpenMcpModal')).addEventListener('click', toggleMcpCard);
+    /** @type {HTMLElement} */ (document.getElementById('btnInspConnectAgent')).addEventListener('click', toggleMcpCard);
+    /** @type {HTMLElement} */ (document.getElementById('btnHomeMcp')).addEventListener('click', () => {
       // Without an open project (it was deleted or couldn't be read) nothing drawn here, by hand or by an agent, would be saved
       if (app._allowAutoSave && !app._lastSavedDocName) createNewFile();
       showEditor();
-      document.getElementById('mcpCalloutCard').classList.remove('hidden');
+      /** @type {HTMLElement} */ (document.getElementById('mcpCalloutCard')).classList.remove('hidden');
       renderMcpSnippet(app);
       app.syncNativeExclusions();
     });
-    document.getElementById('btnDismissMcp').addEventListener('click', () => {
-      document.getElementById('mcpCalloutCard').classList.add('hidden');
+    /** @type {HTMLElement} */ (document.getElementById('btnDismissMcp')).addEventListener('click', () => {
+      /** @type {HTMLElement} */ (document.getElementById('mcpCalloutCard')).classList.add('hidden');
       app.syncNativeExclusions();
     });
-    document.getElementById('btnCopyMcpUrl').addEventListener('click', () => {
+    /** @type {HTMLElement} */ (document.getElementById('btnCopyMcpUrl')).addEventListener('click', () => {
       const url = app.mcpEndpointUrl || 'http://127.0.0.1:4318/mcp';
       navigator.clipboard?.writeText(url);
-      document.getElementById('btnCopyMcpUrl').textContent = 'Copied!';
+      /** @type {HTMLElement} */ (document.getElementById('btnCopyMcpUrl')).textContent = 'Copied!';
       app.showToast(`Copied universal MCP URL: ${url}`);
-      setTimeout(() => { document.getElementById('btnCopyMcpUrl').textContent = 'Copy URL'; }, 1200);
+      setTimeout(() => { /** @type {HTMLElement} */ (document.getElementById('btnCopyMcpUrl')).textContent = 'Copy URL'; }, 1200);
     });
     document.getElementById('btnCopyMcpJson')?.addEventListener('click', () => {
       const url = app.mcpEndpointUrl || 'http://127.0.0.1:4318/mcp';
@@ -201,16 +226,17 @@ export function createUI(app, hooks) {
         }
       }, null, 2);
       navigator.clipboard?.writeText(jsonCfg);
-      document.getElementById('btnCopyMcpJson').textContent = 'Copied!';
+      /** @type {HTMLElement} */ (document.getElementById('btnCopyMcpJson')).textContent = 'Copied!';
       app.showToast('Copied MCP JSON config with session token');
-      setTimeout(() => { document.getElementById('btnCopyMcpJson').textContent = 'Copy Config'; }, 1200);
+      setTimeout(() => { /** @type {HTMLElement} */ (document.getElementById('btnCopyMcpJson')).textContent = 'Copy Config'; }, 1200);
     });
 
     // Left Thumb Modifier Rail
-    document.getElementById('thumbRail').addEventListener('click', (e) => {
+    /** @type {HTMLElement} */ (document.getElementById('thumbRail')).addEventListener('click', (e) => {
       const modBtn = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-mod]'));
       if (modBtn) {
         const m = modBtn.dataset.mod;
+        if (!m) return;
         if (m === 'alt') {
           const dup = app.scene.duplicateSelected();
           if (dup) app.tools.emitAudio('commit');
@@ -221,14 +247,15 @@ export function createUI(app, hooks) {
         if (m === 'agent' && app.tools.modifiers[m]) app.tools.setTool('agent');
       }
     });
-    document.getElementById('btnUndo').addEventListener('click', () => app.scene.undo());
-    document.getElementById('btnRedo').addEventListener('click', () => app.scene.redo());
-    document.getElementById('btnRailRadial').addEventListener('click', () => app.tools.toggleRadial());
+    /** @type {HTMLElement} */ (document.getElementById('btnUndo')).addEventListener('click', () => app.scene.undo());
+    /** @type {HTMLElement} */ (document.getElementById('btnRedo')).addEventListener('click', () => app.scene.redo());
+    /** @type {HTMLElement} */ (document.getElementById('btnRailRadial')).addEventListener('click', () => app.tools.toggleRadial());
 
     // Tactile Feedback & Pencil Sensor Popover (default: authentic Apple iOS 1157 picker-wheel micro-tick!)
-    const fbPop = document.getElementById('feedbackPopover');
+    const fbPop = /** @type {HTMLElement} */ (document.getElementById('feedbackPopover'));
     let soundProfile = 'system';
 
+    /** @param {string | null} [previewKind] */
     const pushAudioSettings = (previewKind = null) => {
       /** @type {WebkitWindow} */ (window).webkit?.messageHandlers?.paperNative?.postMessage({
         type: 'audioSettings',
@@ -237,19 +264,21 @@ export function createUI(app, hooks) {
         previewKind
       });
     };
-    document.getElementById('btnTelemetry').addEventListener('click', (e) => {
+    /** @type {HTMLElement} */ (document.getElementById('btnTelemetry')).addEventListener('click', (e) => {
       e.stopPropagation();
       fbPop.classList.toggle('hidden');
       app.syncNativeExclusions();
     });
-    document.getElementById('btnCloseFeedback').addEventListener('click', () => {
+    /** @type {HTMLElement} */ (document.getElementById('btnCloseFeedback')).addEventListener('click', () => {
       fbPop.classList.add('hidden');
       app.syncNativeExclusions();
     });
     document.getElementById('soundProfileSeg')?.addEventListener('click', (e) => {
       const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-sprof]'));
       if (!b) return;
-      soundProfile = b.dataset.sprof;
+      const sprof = b.dataset.sprof;
+      if (!sprof) return;
+      soundProfile = sprof;
       document.querySelectorAll('#soundProfileSeg button').forEach((x) => x.classList.toggle('active', x === b));
       pushAudioSettings(soundProfile === 'system' ? 'snap' : null);
     });
@@ -257,6 +286,7 @@ export function createUI(app, hooks) {
     // Delegated Layer Stack / Force-to-Drill Modal Interactions (instant on first Pencil OR finger tap!)
     const drillPopEl = document.getElementById('drillPopover');
     const drillBackdropEl = document.getElementById('drillBackdrop');
+    /** @param {HTMLElement} row */
     const selectDrillRow = (row) => {
       const idx = Number(row.dataset.didx);
       const target = app.tools.drillState.stack?.[idx];
@@ -288,9 +318,9 @@ export function createUI(app, hooks) {
       if (app.isNativeHost || e.pointerType !== 'mouse') return;
       const target = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest?.('[data-tip]'));
       if (!target) return;
-      const tip = document.getElementById('pencilTooltip');
+      const tip = /** @type {HTMLElement} */ (document.getElementById('pencilTooltip'));
       const r = target.getBoundingClientRect();
-      tip.textContent = target.dataset.tip;
+      tip.textContent = target.dataset.tip ?? '';
       const placeRight = r.left < window.innerWidth - 240;
       tip.style.left = placeRight ? `${Math.round(r.right + 10)}px` : `${Math.round(Math.max(12, r.left - (tip.offsetWidth || 120) - 10))}px`;
       tip.style.top = `${Math.round(r.top + r.height / 2)}px`;
@@ -361,35 +391,35 @@ export function createUI(app, hooks) {
 
     // Circle-to-Prompt Send
     const sendPrompt = () => app.tools.runAgentPrompt(/** @type {HTMLInputElement} */ (document.getElementById('agentPromptInput')).value);
-    document.getElementById('btnAgentSend').addEventListener('click', sendPrompt);
-    document.getElementById('agentPromptInput').addEventListener('keydown', (e) => {
+    /** @type {HTMLElement} */ (document.getElementById('btnAgentSend')).addEventListener('click', sendPrompt);
+    /** @type {HTMLElement} */ (document.getElementById('agentPromptInput')).addEventListener('keydown', (e) => {
       if (e.key === 'Enter') sendPrompt();
       if (e.key === 'Escape') {
-        document.getElementById('agentPromptBar').classList.add('hidden');
+        /** @type {HTMLElement} */ (document.getElementById('agentPromptBar')).classList.add('hidden');
         app.syncNativeExclusions();
       }
     });
-    document.getElementById('btnCloseTrace').addEventListener('click', () => {
-      document.getElementById('mcpTraceCard').classList.add('hidden');
+    /** @type {HTMLElement} */ (document.getElementById('btnCloseTrace')).addEventListener('click', () => {
+      /** @type {HTMLElement} */ (document.getElementById('mcpTraceCard')).classList.add('hidden');
       app.syncNativeExclusions();
     });
 
     // Code Drawer
-    document.getElementById('codeTabs').addEventListener('click', (e) => {
+    /** @type {HTMLElement} */ (document.getElementById('codeTabs')).addEventListener('click', (e) => {
       const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-ctab]'));
       if (!b) return;
       app.codeTab = b.dataset.ctab;
       document.querySelectorAll('#codeTabs .code-tab').forEach((t) => t.classList.toggle('active', t === b));
       app.renderCodeDrawer();
     });
-    document.getElementById('btnCloseCode').addEventListener('click', () => {
-      document.getElementById('codeDrawer').classList.add('hidden');
+    /** @type {HTMLElement} */ (document.getElementById('btnCloseCode')).addEventListener('click', () => {
+      /** @type {HTMLElement} */ (document.getElementById('codeDrawer')).classList.add('hidden');
       app.syncNativeExclusions();
     });
-    document.getElementById('btnCopyCode').addEventListener('click', () => {
-      navigator.clipboard?.writeText(document.getElementById('codeOutput').textContent);
-      document.getElementById('btnCopyCode').textContent = 'Copied';
-      setTimeout(() => { document.getElementById('btnCopyCode').textContent = 'Copy'; }, 1000);
+    /** @type {HTMLElement} */ (document.getElementById('btnCopyCode')).addEventListener('click', () => {
+      navigator.clipboard?.writeText(/** @type {HTMLElement} */ (document.getElementById('codeOutput')).textContent);
+      /** @type {HTMLElement} */ (document.getElementById('btnCopyCode')).textContent = 'Copied';
+      setTimeout(() => { /** @type {HTMLElement} */ (document.getElementById('btnCopyCode')).textContent = 'Copy'; }, 1000);
     });
   };
 
